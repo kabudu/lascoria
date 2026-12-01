@@ -8,7 +8,7 @@ Shipped in v0.6.0. Give a saved project a shared goal and a spatial plan, see wh
 
 ## Explore alternatives
 
-In development. Compare two approaches to one mission task from a shared Git baseline. Give each approach its own Muse session, compare the diff and the same check, then record which result to carry forward and why. See the [implementation plan and checklist](docs/explore-alternatives.md).
+Targeted for v0.7.0. Compare two approaches to one mission task from a shared Git baseline. Give each approach its own Muse session, compare the diff and the same check, then record which result to carry forward and why. See the [implementation plan and checklist](docs/explore-alternatives.md).
 
 The proposed items below are candidates for future releases. An item moves into the release-readiness checklist when scheduled, with its own acceptance criteria.
 

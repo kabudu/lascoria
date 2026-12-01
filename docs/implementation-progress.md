@@ -1024,3 +1024,9 @@ The [technical plan and running checklist](parallel-delivery.md) cover the four 
 ## Explore alternatives
 
 The [implementation plan and checklist](explore-alternatives.md) track the two-worktree comparison, revision-bound checks and adoption into Project Mission. The controlled Muse scenario passed through the Rust/Tauri bridge. In the packaged macOS app, both outcomes remained visible at 820 pixels and recording a choice accepted evidence on the correct mission task.
+
+## v0.7.0 release checklist
+
+- [x] Merge [PR #42](https://github.com/kabudu/lascoria/pull/42) after live Muse acceptance, native visual QA and hosted validation on all three platforms.
+- [ ] Verify the signed candidate packages and migration from v0.6.0.
+- [ ] Publish the approved tag and verify the public packages and updater feeds.
