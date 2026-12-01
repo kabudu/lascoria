@@ -47,6 +47,7 @@ const labels: Record<string, string> = {
   stopped: 'Muse stopped',
   unavailable: 'Session unavailable',
   prepareCommit: 'Ready to inspect',
+  upstreamChanged: 'Upstream evidence changed',
   checkRequired: 'Needs a check',
   checking: 'Checking',
   passed: 'Check passed',
@@ -204,6 +205,7 @@ export function MissionAlternatives({
   const sides = data?.approaches;
   const open = Boolean(sides && !data?.closed && !data?.choice);
   const comparable = sides?.every((side) => side.proof);
+  const passing = sides?.some((side) => side.proof?.outcome === 'passed');
   const selected = pick === undefined ? undefined : sides?.[pick];
   const unavailable = data && !sides && !data.available;
   return (
@@ -364,6 +366,11 @@ export function MissionAlternatives({
                       {side.detail}. Open the worktree to inspect and commit the changes.
                     </p>
                   )}
+                  {side.state === 'upstreamChanged' && (
+                    <p className="muted">
+                      Run this approach again with the latest upstream evidence before comparing.
+                    </p>
+                  )}
                   {side.check && !side.check.current && (
                     <p className="muted">The previous check is out of date.</p>
                   )}
@@ -394,6 +401,15 @@ export function MissionAlternatives({
                         onClick={() => openSession(side.sessionId!, side.turnId, side.decision)}
                       >
                         Respond to Muse
+                      </button>
+                    )}
+                    {open && side.state === 'upstreamChanged' && (
+                      <button
+                        className="primary"
+                        disabled={!!busy || !canStart}
+                        onClick={() => void act('alternativeRerun', scope)}
+                      >
+                        Prepare a fresh Muse turn
                       </button>
                     )}
                     {open && side.head && !comparable && (
@@ -593,7 +609,9 @@ export function MissionAlternatives({
                 <footer className="alternative-header">
                   <p className="muted">
                     {comparable
-                      ? 'Carry forward a passing approach, or leave the decision open.'
+                      ? passing
+                        ? 'Carry forward a passing approach, or leave the decision open.'
+                        : 'Both checks failed. Revise an approach or leave the decision open.'
                       : 'Run the shared check on both commits to compare their results.'}
                   </p>
                   <button

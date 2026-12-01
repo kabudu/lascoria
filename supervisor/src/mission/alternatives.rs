@@ -240,25 +240,17 @@ async fn current_upstream(
     project: &str,
     plan: &Plan,
     index: usize,
-) -> Result<BTreeMap<String, String>> {
+) -> Result<Option<BTreeMap<String, String>>> {
     let dependencies = &plan.tasks[index].spec.depends_on;
     if dependencies.is_empty() {
-        return Ok(BTreeMap::new());
+        return Ok(Some(BTreeMap::new()));
     }
     let rows = load_rows(&db.lock().unwrap(), project, plan)?;
     let facts = ready_proofs(db, plan, &rows).await;
-    dependencies
+    Ok(dependencies
         .iter()
-        .map(|id| {
-            Ok((
-                id.clone(),
-                facts
-                    .get(id)
-                    .context("Accept current upstream evidence first")?
-                    .clone(),
-            ))
-        })
-        .collect()
+        .map(|id| Some((id.clone(), facts.get(id)?.clone())))
+        .collect())
 }
 
 pub(crate) async fn prepare_launch(db: &SharedDb, params: &Value, id: &str) -> Result<Value> {
@@ -283,7 +275,8 @@ pub(crate) async fn prepare_launch(db: &SharedDb, params: &Value, id: &str) -> R
             ensure!(exploration.open(), "This exploration is closed");
             let owner = task(&plan, params)?;
             ensure!(
-                current_upstream(db, project, &plan, owner).await? == launch.upstream,
+                current_upstream(db, project, &plan, owner).await?.as_ref()
+                    == Some(&launch.upstream),
                 "Upstream evidence changed. Prepare a fresh Muse turn."
             );
             let (latest, _) = load(&db.lock().unwrap(), project)?;
@@ -298,7 +291,9 @@ pub(crate) async fn prepare_launch(db: &SharedDb, params: &Value, id: &str) -> R
     ensure!(exploration.open(), "This exploration is closed");
     workspace::idle(db, &row)?;
     let owner = task(&plan, params)?;
-    let upstream = current_upstream(db, project, &plan, owner).await?;
+    let upstream = current_upstream(db, project, &plan, owner)
+        .await?
+        .context("Accept current upstream evidence first")?;
     let mut text = format!(
         "{}\n\nMission goal: {}\n\n{}\n\nExplore this approach: {}\n{}\n\nShared acceptance criteria:\n{}\n\nThe developer will run this shared check: {}",
         plan.tasks[owner].spec.title,
@@ -391,6 +386,13 @@ pub(crate) async fn prepare_check(db: &SharedDb, params: &Value, id: &str) -> Re
         observed.is_some_and(|t| t["terminal"] == "completed"),
         "Wait for this Muse turn to complete before checking"
     );
+    ensure!(
+        current_upstream(db, project, &plan, task(&plan, params)?)
+            .await?
+            .as_ref()
+            == Some(&launch.upstream),
+        "Upstream evidence changed. Prepare a fresh Muse turn."
+    );
     let (head, _) = tree(exploration, &row).await?;
     ensure!(
         params["head"] == head,
@@ -441,6 +443,7 @@ async fn observed(
     project: &str,
     exploration: &Exploration,
     approach: &Approach,
+    upstream_current: bool,
 ) -> Result<Value> {
     let (mut result, row, check) = {
         let guard = db.lock().unwrap();
@@ -504,6 +507,10 @@ async fn observed(
             } else {
                 "working"
             });
+            return Ok(result);
+        }
+        if !upstream_current {
+            result["state"] = json!("upstreamChanged");
             return Ok(result);
         }
         let check = latest_check(
@@ -587,13 +594,33 @@ fn excerpt(value: &Value) -> String {
     chars.into_iter().collect()
 }
 
-async fn comparison(db: &SharedDb, project: &str, exploration: &Exploration) -> Result<[Value; 2]> {
+async fn comparison(
+    db: &SharedDb,
+    project: &str,
+    plan: &Plan,
+    owner: usize,
+    exploration: &Exploration,
+) -> Result<[Value; 2]> {
     let _permit = COMPARISONS
         .try_acquire()
         .context("A comparison is already being refreshed")?;
+    let upstream =
+        if exploration.open() && exploration.approaches.iter().any(|a| a.launch.is_some()) {
+            current_upstream(db, project, plan, owner).await?
+        } else {
+            None
+        };
+    let current = |approach: &Approach| {
+        !exploration.open()
+            || approach
+                .launch
+                .as_ref()
+                .is_none_or(|launch| upstream.as_ref() == Some(&launch.upstream))
+    };
+    let [left, right] = &exploration.approaches;
     let (left, right) = tokio::try_join!(
-        observed(db, project, exploration, &exploration.approaches[0]),
-        observed(db, project, exploration, &exploration.approaches[1])
+        observed(db, project, exploration, left, current(left)),
+        observed(db, project, exploration, right, current(right))
     )?;
     Ok([left, right])
 }
@@ -601,13 +628,14 @@ async fn comparison(db: &SharedDb, project: &str, exploration: &Exploration) -> 
 pub(crate) async fn read(db: &SharedDb, params: &Value) -> Result<Value> {
     let project = uuid(&params["projectId"])?;
     let (plan, saved) = load(&db.lock().unwrap(), project)?;
-    let owner = &plan.tasks[task(&plan, params)?];
+    let index = task(&plan, params)?;
+    let owner = &plan.tasks[index];
     let Some(exploration) = plan.alternatives.get(&owner.spec.id) else {
         return Ok(json!({
             "revision":plan.revision, "available":owner.launch.is_none() && repo(&saved).is_ok(), "criteria":owner.spec.criteria
         }));
     };
-    let approaches = comparison(db, project, exploration).await?;
+    let approaches = comparison(db, project, &plan, index, exploration).await?;
     Ok(
         json!({"revision":plan.revision,"base":exploration.base,"criteria":exploration.criteria,
         "criteriaId":exploration.criteria_id,"command":exploration.command,"approaches":approaches,"choice":exploration.choice,"closed":exploration.closed}),
@@ -695,13 +723,12 @@ pub(super) async fn handle(
                 .launch
                 .as_ref()
                 .context("Start the chosen approach first")?;
-            let upstream = current_upstream(db, project, &plan, owner).await?;
-            ensure!(
-                upstream == launch.upstream,
-                "Upstream evidence changed. The approach cannot be adopted with earlier inputs."
-            );
             let expected: [Proof; 2] = serde_json::from_value(params["proofs"].clone())?;
-            let compared = comparison(db, project, exploration).await?;
+            let compared = comparison(db, project, &plan, owner, exploration).await?;
+            ensure!(
+                compared.iter().all(|a| a["state"] != "upstreamChanged"),
+                "Upstream evidence changed. Prepare a fresh Muse turn for each affected approach."
+            );
             ensure!(
                 compared
                     .iter()

@@ -62,6 +62,7 @@ test('compare two isolated Muse approaches and carry one current result into a m
     expect.poll(async () => (await status().catch(() => ({}))).pid).toBe(daemon.pid);
   const projectId = randomUUID();
   const taskId = randomUUID();
+  const upstreamId = randomUUID();
   const project = { projectId, taskId };
   const comparison = () => call('mission/alternativeGet', project);
   const mission = () => call('mission/get', { projectId });
@@ -75,7 +76,7 @@ test('compare two isolated Muse approaches and carry one current result into a m
     title: 'Make the worker safe to retry',
     brief: 'Find a way to prevent duplicate fulfilment.',
     criteria: 'A retried job fulfils the order once.',
-    dependsOn: [],
+    dependsOn: [upstreamId],
     sessionId: null,
   };
   try {
@@ -97,8 +98,29 @@ test('compare two isolated Muse approaches and carry one current result into a m
       projectId,
       revision: 0,
       goal: 'Make fulfilment reliable',
-      tasks: [originalTask],
+      tasks: [
+        originalTask,
+        {
+          id: upstreamId,
+          title: 'Define the retry contract',
+          brief: 'Summarise the retry contract without changing any files.',
+          criteria: 'Describe the observable retry result.',
+          dependsOn: [],
+          sessionId: home.sessionId,
+        },
+      ],
     });
+    const upstream = { projectId, taskId: upstreamId, sessionId: home.sessionId };
+    await call('mission/launch', { ...upstream, revision: (await mission()).plan.revision });
+    await expect
+      .poll(async () => (await mission()).tasks[1].state, { timeout: 30000 })
+      .toBe('readyToAccept');
+    const acceptUpstream = async (note: string) => {
+      const input = { ...upstream, note, revision: (await mission()).plan.revision };
+      const preview = await call('mission/evidencePreview', input);
+      await call('mission/accept', { ...input, preview });
+    };
+    await acceptUpstream('First retry contract.');
     await context.exposeBinding('alternativeBridge', async (_source, command, args) => {
       const input =
         command === 'connect_supervisor'
@@ -179,8 +201,11 @@ test('compare two isolated Muse approaches and carry one current result into a m
     await page.getByRole('button', { name: 'Project Mission', exact: true }).click();
     await expect(dialog.getByRole('heading', { name: 'Explore alternatives' })).toBeVisible();
     await left.getByRole('button', { name: 'Start this approach' }).click();
-    await right.getByRole('button', { name: 'Start this approach' }).click();
     await state(0, 'prepareCommit');
+    await acceptUpstream('Updated retry contract.');
+    await button('Refresh comparison').click();
+    await right.getByRole('button', { name: 'Start this approach' }).click();
+    await state(0, 'upstreamChanged');
     await state(1, 'prepareCommit');
     expect((await comparison()).approaches[0].turnId).toBeTruthy();
     const change = async (cwd: string, text: string) => {
@@ -189,14 +214,30 @@ test('compare two isolated Muse approaches and carry one current result into a m
       await git(cwd, 'commit', '-qm', 'Implement ' + text);
     };
     await change(cwdA, 'unique index');
-    await change(cwdB, 'idempotent');
+    await change(cwdB, 'non-idempotent prototype');
+    await button('Refresh comparison').click();
+    await expect(left.getByText('Upstream evidence changed', { exact: true })).toBeVisible();
+    await expect(left.getByRole('button', { name: 'Run shared check' })).toHaveCount(0);
+    await left.getByRole('button', { name: 'Prepare a fresh Muse turn' }).click();
+    await left.getByRole('button', { name: 'Start this approach' }).click();
+    await state(0, 'checkRequired');
     await button('Refresh comparison').click();
     await left.getByRole('button', { name: 'Run shared check' }).click();
     await right.getByRole('button', { name: 'Run shared check' }).click();
     await expect(left.getByText('Check failed', { exact: true })).toBeVisible({ timeout: 20000 });
+    await expect(right.getByText('Check failed', { exact: true })).toBeVisible({ timeout: 20000 });
+    await expect(
+      dialog.getByText('Both checks failed. Revise an approach or leave the decision open.'),
+    ).toBeVisible();
+    await expect(button('Carry this forward')).toHaveCount(0);
+    await change(cwdB, 'idempotent');
+    await button('Refresh comparison').click();
+    await right.getByRole('button', { name: 'Run shared check' }).click();
     await expect(right.getByText('Check passed', { exact: true })).toBeVisible({ timeout: 20000 });
     await expect(left.getByRole('button', { name: 'Carry this forward' })).toHaveCount(0);
-    await left.getByText('More actions', { exact: true }).click();
+    if (!(await left.getByRole('button', { name: 'Add review note' }).isVisible())) {
+      await left.getByText('More actions', { exact: true }).click();
+    }
     await left.getByRole('button', { name: 'Add review note' }).click();
     await left
       .getByRole('textbox', { name: 'Review note' })
