@@ -63,6 +63,7 @@ const FEATURES: &[&str] = &[
     "idleStop",
     "parallelDelivery",
     "projectMission",
+    "missionAlternatives",
 ];
 
 use anyhow::{Context, Result, bail, ensure};
@@ -392,6 +393,8 @@ impl Actor {
         }
         let mut params = request.get("params").cloned().unwrap_or_else(|| json!({}));
         ensure!(params.is_object(), "Params must be an object");
+        let mut alternative_base = None;
+        let mut alternative_check = false;
         if operation.starts_with("mission/") {
             let id = request["id"]
                 .as_str()
@@ -404,8 +407,28 @@ impl Actor {
                         .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte)),
                 "Invalid mission request identity"
             );
-            params = match operation {
-                "mission/launch" => mission::launch(&self.db, &params, id).await?,
+            let (next, wire) = match operation {
+                "mission/alternativeStart" => {
+                    let (wire, base) = mission::alternatives::prepare_start(
+                        &self.db.lock().unwrap(),
+                        &params,
+                        id,
+                    )?;
+                    alternative_base = Some(base);
+                    ("start", wire)
+                }
+                "mission/alternativeCheck" => {
+                    alternative_check = true;
+                    (
+                        "workspace/run",
+                        mission::alternatives::prepare_check(&self.db, &params, id).await?,
+                    )
+                }
+                "mission/alternativeLaunch" => (
+                    "turn",
+                    mission::alternatives::prepare_launch(&self.db, &params, id).await?,
+                ),
+                "mission/launch" => ("turn", mission::launch(&self.db, &params, id).await?),
                 "mission/reviewPreview" | "mission/review" => {
                     let session = params["sessionId"]
                         .as_str()
@@ -425,12 +448,26 @@ impl Actor {
                     if operation == "mission/reviewPreview" {
                         return mission::review_preview(&self.db, &params, effective).await;
                     }
-                    mission::review_launch(&self.db, &params, id, effective).await?
+                    (
+                        "turn",
+                        mission::review_launch(&self.db, &params, id, effective).await?,
+                    )
                 }
                 _ => return mission::handle(&self.db, operation, &params, id).await,
             };
-            operation = "turn";
+            params = wire;
+            operation = next;
         }
+        ensure!(
+            alternative_base.is_some() || params.get("missionAlternative").is_none(),
+            "Unsupported session field"
+        );
+        ensure!(
+            alternative_check
+                || (params.get("missionAlternativeCheck").is_none()
+                    && params.get("missionAlternativeHead").is_none()),
+            "Unsupported check field"
+        );
         if operation.starts_with("relay/") {
             let id = request["id"].as_str().context("Request ID required")?;
             ensure!(
@@ -621,6 +658,12 @@ impl Actor {
                 db::same_request(&previous, operation, &params)?;
                 return Ok(previous);
             }
+            if ["workspace/push", "workspace/pullRequest"].contains(&operation) {
+                ensure!(
+                    row["missionAlternative"].is_null(),
+                    "Carry an approach forward and deliver it through the mission integration"
+                );
+            }
             if operation == "session/archive" {
                 ensure!(row["lifecycle"] != "archived", "Session already archived");
                 mission::check_archive(&self.db, &row)?;
@@ -633,8 +676,10 @@ impl Actor {
                     "Wait for the test command to finish"
                 );
             } else if !(operation == "workspace/discard" && row["lifecycle"] == "archived") {
-                if ["workspace/run", "workspace/push", "workspace/pullRequest"].contains(&operation)
-                    && mission::integration_worktree(&self.db, &row)?
+                if alternative_check
+                    || (["workspace/run", "workspace/push", "workspace/pullRequest"]
+                        .contains(&operation)
+                        && mission::integration_worktree(&self.db, &row)?)
                 {
                     workspace::local_idle(&self.db, &row)?;
                 } else {
@@ -947,8 +992,19 @@ impl Actor {
                 let folders = project["folders"].as_array().cloned().unwrap_or_default();
                 let planned_all: Vec<Value> = folders.iter().enumerate().map(|(i, f)| json!({"folderId":f["id"],"name":f["name"],"source":f["path"],"path":parent.join(format!("{session}-{}", i + 1)),"branch":format!("lascoria/{session}")})).collect();
                 let mut planned = json!({"id":session,"initialName":initial_name,"workspace":planned_all[0]["path"],"generation":0,"lifecycle":"starting","attempts":0,"interruptions":[],"state":{"current":false},"managedWorkspace":planned_all[0],"managedWorkspaces":planned_all});
+                if alternative_base.is_some() {
+                    planned["projectContext"] = json!(project);
+                    planned["missionAlternative"] = params["missionAlternative"].clone();
+                }
                 self.save(&planned)?;
-                match workspace::create_project(&folders, &parent, &session).await {
+                match workspace::create_project(
+                    &folders,
+                    &parent,
+                    &session,
+                    alternative_base.as_deref(),
+                )
+                .await
+                {
                     Ok(made) => {
                         managed = made[0].clone();
                         managed_all = Some(made);
@@ -984,6 +1040,9 @@ impl Actor {
             };
             let mut row = json!({"id":session,"initialName":initial_name,"workspace":workspace,"generation":0,"lifecycle":"starting","attempts":0,"interruptions":[],"state":{"current":false}});
             row["managedWorkspace"] = managed;
+            if alternative_base.is_some() {
+                row["missionAlternative"] = params["missionAlternative"].clone();
+            }
             if let Some(all) = &managed_all {
                 row["managedWorkspaces"] = json!(all);
             }
@@ -1432,6 +1491,10 @@ async fn connection(
             return timeout(Duration::from_secs(15), coordination::overlaps(&db)).await
                 .context("The overlap observation timed out")?;
         }
+        if request["operation"] == "mission/alternativeGet" {
+            return timeout(Duration::from_secs(25), mission::alternatives::read(&db, &request["params"]))
+                .await.context("The comparison took too long. Refresh it.")?;
+        }
         if request["operation"] == "mission/get" {
             return timeout(Duration::from_secs(25), mission::handle(
                 &db, "mission/get", &request["params"],
@@ -1758,7 +1821,7 @@ async fn supervisor_main() -> Result<()> {
                     if stop { let _ = timeout(Duration::from_secs(5), call.delivered).await; break; }
                     continue;
                 }
-                if ["start", "turn", "steer", "resume", "setModel", "setEffort", "permissionPreflight", "setPermissionProfile", "setApprovalMode", "compact", "answer", "decide", "relay/deliver", "relay/workspaceTrust", "mission/launch", "mission/review"].iter().any(|op| call.request["operation"] == *op)
+                if ["start", "turn", "steer", "resume", "setModel", "setEffort", "permissionPreflight", "setPermissionProfile", "setApprovalMode", "compact", "answer", "decide", "relay/deliver", "relay/workspaceTrust", "mission/launch", "mission/review", "mission/alternativeStart", "mission/alternativeLaunch"].iter().any(|op| call.request["operation"] == *op)
                     && !account_ready.load(std::sync::atomic::Ordering::SeqCst) {
                     let _ = call.response.send(Err(anyhow::anyhow!("Sign in or reconnect your Muse account before continuing")));
                     continue;
@@ -1777,7 +1840,7 @@ async fn supervisor_main() -> Result<()> {
                     continue;
                 }
                 if let Some(id) = &id { in_flight.insert(id.clone()); }
-                let target = (call.request["operation"] != "start")
+                let target = (!matches!(call.request["operation"].as_str(), Some("start" | "mission/alternativeStart")))
                     .then(|| call.request["params"]["sessionId"].as_str()).flatten();
                 let lane = if let Some(target) = target {
                     let lane = lanes.lock().unwrap().get(target).cloned();
@@ -1806,7 +1869,7 @@ async fn supervisor_main() -> Result<()> {
                     let mut actor = lane.actor.lock().await;
                     if call.response.is_closed() { return id; }
                     metrics.lock().unwrap().record_queue(call.enqueued.elapsed().as_secs_f64() * 1000.0);
-                    let starting = call.request["operation"] == "start";
+                    let starting = matches!(call.request["operation"].as_str(), Some("start" | "mission/alternativeStart"));
                     let result = actor.handle(call.request).await;
                     // Start admission is serialized; hand ownership to a dedicated lane before replying.
                     if starting {

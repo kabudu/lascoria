@@ -211,7 +211,13 @@ export function Workspace({
           </>
         )}
       </section>
-      {!removed && !archived && managed && (
+      {!removed && !archived && managed && session.missionAlternative && (
+        <p className="muted">
+          This worktree belongs to a mission comparison. Stage and commit here, then return to
+          Project Mission to compare or deliver the chosen work.
+        </p>
+      )}
+      {!removed && !archived && managed && !session.missionAlternative && (
         <Delivery
           key={folderId ?? session.id}
           sessionId={session.id}
@@ -385,7 +391,10 @@ export function Workspace({
             />
           </label>
           {/* In an isolated worktree the delivery step holds the one primary action. */}
-          <button className={managed ? undefined : 'primary'} disabled={!canTestOrDeliver}>
+          <button
+            className={managed && !session.missionAlternative ? undefined : 'primary'}
+            disabled={!canTestOrDeliver}
+          >
             Run command
           </button>
         </form>

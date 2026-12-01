@@ -1474,7 +1474,7 @@ mod tests {
             }
             let parent = base.join("worktrees");
             std::fs::create_dir_all(&parent)?;
-            let made = workspace::create_project(&folders, &parent, "s").await?;
+            let made = workspace::create_project(&folders, &parent, "s", None).await?;
             let row = json!({"id":"s","workspace":made[0]["path"],"managedWorkspace":made[0],"managedWorkspaces":made,"projectContext":{"folders":folders}});
             for m in &made {
                 std::fs::write(Path::new(m["path"].as_str().unwrap()).join("same.txt"), lines(8, &[4]))?;

@@ -1019,4 +1019,8 @@ The [technical plan and running checklist](parallel-delivery.md) cover the four 
 - [x] Validate Project Mission in packaged macOS with a live Muse subscription, including Attention, stale evidence, conflict recovery, independent review and exact delivery to a disposable remote. See the [Project Mission acceptance evidence](project-mission.md#packaged-macos-and-live-muse-acceptance).
 - [x] Verify the toolbar and inspector do not overlap at 820- and 1100-pixel window widths with the canvas controls collapsed or expanded.
 - [x] Prepare v0.6.0 version metadata and curated release notes. Render the notes at desktop and mobile widths in light and dark mode.
-- [ ] Verify the signed candidate packages and macOS migration, then verify the production packages and updater manifests after publication.
+- [x] Verify the signed candidate packages and macOS migration, then verify the production packages and updater manifests after publication. See the [release verification](https://github.com/kabudu/lascoria/pull/41).
+
+## Explore alternatives
+
+The [implementation plan and checklist](explore-alternatives.md) track the two-worktree comparison, revision-bound checks and adoption into Project Mission. The controlled Muse scenario passed through the Rust/Tauri bridge. In the packaged macOS app, both outcomes remained visible at 820 pixels and recording a choice accepted evidence on the correct mission task.

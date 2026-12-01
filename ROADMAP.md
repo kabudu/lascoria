@@ -1,10 +1,14 @@
 # Roadmap
 
-Updated 25 November 2026, after [v0.5.0](https://github.com/kabudu/lascoria/releases/tag/v0.5.0). The source and binary releases are public. The [release-readiness backlog](docs/release-readiness.md) tracks implementation and acceptance.
+Updated 1 December 2026, after [v0.6.0](https://github.com/kabudu/lascoria/releases/tag/v0.6.0). The source and binary releases are public. The [release-readiness backlog](docs/release-readiness.md) tracks implementation and acceptance.
 
 ## Project Mission (v0.6.0)
 
-In development. Give a saved project a shared goal and a spatial plan, see which tasks are ready or need input, and rehearse committed changes together in a dedicated worktree. A separate Muse session reviews the tested diff, and findings go back to the tasks that own them. The [Project Mission checklist](docs/project-mission.md) tracks validation.
+Shipped in v0.6.0. Give a saved project a shared goal and a spatial plan, see which tasks are ready or need input, and rehearse committed changes together in a dedicated worktree. A separate Muse session reviews the tested diff, and findings go back to the tasks that own them. The [Project Mission checklist](docs/project-mission.md) tracks validation.
+
+## Explore alternatives
+
+In development. Compare two approaches to one mission task from a shared Git baseline. Give each approach its own Muse session, compare the diff and the same check, then record which result to carry forward and why. See the [implementation plan and checklist](docs/explore-alternatives.md).
 
 The proposed items below are candidates for future releases. An item moves into the release-readiness checklist when scheduled, with its own acceptance criteria.
 

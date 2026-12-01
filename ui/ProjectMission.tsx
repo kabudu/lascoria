@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { request } from './api';
 import { connectionCurve } from './constellation';
+import { MissionAlternatives } from './MissionAlternatives';
 import type { Json, SessionRow } from './types';
 
 type TaskSpec = {
@@ -45,6 +46,7 @@ function MissionGraph({
   tasks,
   states,
   findingCounts,
+  exploringTasks,
   sessionName,
   selected,
   select,
@@ -52,6 +54,7 @@ function MissionGraph({
   tasks: TaskSpec[];
   states: TaskStatus[];
   findingCounts: ReadonlyMap<string, number>;
+  exploringTasks: readonly string[];
   sessionName: (id: string) => string;
   selected: string | null;
   select: (id: string) => void;
@@ -121,7 +124,10 @@ function MissionGraph({
         {tasks.map((task, i) => {
           const position = positions.get(task.id)!;
           const state = states[i]?.state ?? 'planned';
-          const status = stateLabels[state] ?? 'Planned task';
+          const exploring = exploringTasks.includes(task.id);
+          const status = exploring
+            ? 'Comparing approaches'
+            : (stateLabels[state] ?? 'Planned task');
           const findings = findingCounts.get(task.id) ?? 0;
           return (
             <button
@@ -153,15 +159,21 @@ function MissionGraph({
 
 export function ProjectMission({
   projectId,
+  returnTask,
+  rememberAlternative,
   sessions,
   canStart,
+  alternativesEnabled,
   refreshStatus,
   openSession,
   sendFinding,
 }: {
   projectId: string;
+  returnTask?: string;
+  rememberAlternative: (id?: string) => void;
   sessions: SessionRow[];
   canStart: boolean;
+  alternativesEnabled: boolean;
   refreshStatus: () => Promise<unknown>;
   openSession: (
     sessionId: string,
@@ -172,7 +184,9 @@ export function ProjectMission({
 }) {
   const [data, setData] = useState<Json>();
   const [edit, setEdit] = useState<{ goal: string; tasks: TaskSpec[] }>();
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(returnTask ?? null);
+  const [exploring, setExploring] = useState(Boolean(returnTask));
+  const exploreButton = useRef<HTMLButtonElement>(null);
   const [view, setView] = useState<'plan' | 'integration'>('plan');
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
@@ -227,16 +241,17 @@ export function ProjectMission({
           if (!disposed) setError(String(e));
         });
     void fetch();
-    const timer = active
-      ? window.setInterval(() => {
-          if (!inFlight.current) void fetch();
-        }, 4500)
-      : undefined;
+    const timer =
+      active && !exploring
+        ? window.setInterval(() => {
+            if (!inFlight.current) void fetch();
+          }, 4500)
+        : undefined;
     return () => {
       disposed = true;
       window.clearInterval(timer);
     };
-  }, [projectId, active]);
+  }, [projectId, active, exploring]);
   useEffect(() => {
     setNote('');
     setHandoffId('');
@@ -357,6 +372,25 @@ export function ProjectMission({
     );
   }
 
+  if (exploring && task)
+    return (
+      <MissionAlternatives
+        projectId={projectId}
+        task={task}
+        canStart={canStart}
+        refreshStatus={refreshStatus}
+        openSession={(id, turn, destination) => {
+          rememberAlternative(task.id);
+          openSession(id, turn, destination);
+        }}
+        onBack={() => {
+          rememberAlternative();
+          setExploring(false);
+          void load().catch((e) => setError(String(e)));
+          window.requestAnimationFrame(() => exploreButton.current?.focus());
+        }}
+      />
+    );
   if (!data)
     return <p role={error ? 'alert' : 'status'}>{error || 'Loading the project mission…'}</p>;
   const pendingInput = currentTasks.findIndex((_, i) => states[i]?.state === 'needsInput');
@@ -366,6 +400,7 @@ export function ProjectMission({
   const free = projectSessions.filter(
     (row) =>
       row.managedWorkspace &&
+      !row.missionAlternative &&
       row.id !== assembled?.sessionId &&
       !(data.plan.supersededIntegrations ?? []).includes(row.id) &&
       !currentTasks.some((t) => t.spec.sessionId === row.id),
@@ -494,6 +529,7 @@ export function ProjectMission({
               tasks={tasks}
               states={edit ? [] : states}
               findingCounts={findingCounts}
+              exploringTasks={data.exploringTasks ?? []}
               sessionName={sessionName}
               selected={selected}
               select={(id) => {
@@ -628,17 +664,38 @@ export function ProjectMission({
                     {task.sessionId && (
                       <p className="muted">Session · {sessionName(task.sessionId)}</p>
                     )}
-                    {task.sessionId && outcome?.state === 'ready' && (
-                      <button
-                        className="primary"
-                        disabled={busy || !canStart}
-                        onClick={() =>
-                          void act('mission/launch', { taskId: task.id, sessionId: task.sessionId })
-                        }
-                      >
-                        Start this task
-                      </button>
-                    )}
+                    {alternativesEnabled &&
+                      (data.alternativeTasks?.includes(task.id) ||
+                        (!current?.launch && data.singleRepository)) && (
+                        <button
+                          ref={exploreButton}
+                          className={
+                            data.exploringTasks?.includes(task.id) ? 'primary' : 'quiet-button'
+                          }
+                          disabled={busy}
+                          onClick={() => setExploring(true)}
+                        >
+                          {data.alternativeTasks?.includes(task.id)
+                            ? 'View alternatives'
+                            : 'Explore alternatives'}
+                        </button>
+                      )}
+                    {task.sessionId &&
+                      outcome?.state === 'ready' &&
+                      !data.exploringTasks?.includes(task.id) && (
+                        <button
+                          className="primary"
+                          disabled={busy || !canStart}
+                          onClick={() =>
+                            void act('mission/launch', {
+                              taskId: task.id,
+                              sessionId: task.sessionId,
+                            })
+                          }
+                        >
+                          Start this task
+                        </button>
+                      )}
                     {task.sessionId && outcome?.turnId && (
                       <button
                         className="quiet-button"
@@ -654,6 +711,7 @@ export function ProjectMission({
                     )}
                     {task.sessionId &&
                       current?.launch &&
+                      !data.chosenTasks?.includes(task.id) &&
                       [
                         'stopped',
                         'stale',

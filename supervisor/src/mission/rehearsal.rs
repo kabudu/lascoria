@@ -161,6 +161,10 @@ async fn preview(db: &SharedDb, project: &str, params: &Value) -> Result<Preview
         );
         let row = project_session(&guard, project, target)?;
         ensure!(
+            row["missionAlternative"].is_null(),
+            "Use a separate session for integration"
+        );
+        ensure!(
             guard.latest_folder_command("turn", target, None)?.is_none(),
             "Use a fresh isolated project session for integration"
         );
@@ -597,6 +601,10 @@ pub(super) async fn review_preview(
             project_session(&guard, project, reviewer)?,
         )
     };
+    ensure!(
+        reviewer_row["missionAlternative"].is_null(),
+        "Use a separate session for independent review"
+    );
     workspace::idle(db, &reviewer_row)?;
     ensure_read_only(effective)?;
     let path = root(&integration)?;

@@ -1,4 +1,5 @@
 //! Project-owned plans. Muse task and Git facts come from their existing authorities.
+pub(crate) mod alternatives;
 mod rehearsal;
 
 use crate::{coordination, db::Db, worker::SharedDb, workspace};
@@ -25,6 +26,8 @@ struct Plan {
     rehearsal: Option<rehearsal::Rehearsal>,
     #[serde(default)]
     superseded_integrations: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    alternatives: BTreeMap<String, alternatives::Exploration>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -191,7 +194,11 @@ fn save(db: &Db, project: &str, params: &Value) -> Result<Value> {
                 task.spec.id == spec.id && task.spec.session_id.as_ref() == Some(session)
             })
         {
-            project_session(db, project, session)?;
+            let row = project_session(db, project, session)?;
+            ensure!(
+                row["missionAlternative"].is_null(),
+                "Carry an approach forward from its comparison"
+            );
         }
     }
     validate_graph(&specs)?;
@@ -202,6 +209,16 @@ fn save(db: &Db, project: &str, params: &Value) -> Result<Value> {
             .is_some_and(|id| plan.superseded_integrations.contains(id))),
         "A superseded integration worktree cannot run mission tasks"
     );
+    for explored in plan.tasks.iter().filter(|task| {
+        plan.alternatives
+            .get(&task.spec.id)
+            .is_some_and(|e| e.open() || e.chosen())
+    }) {
+        ensure!(
+            specs.iter().any(|s| s == &explored.spec),
+            "Keep the original task while its exploration is retained"
+        );
+    }
     for started in plan.tasks.iter().filter(|task| task.launch.is_some()) {
         ensure!(
             specs.iter().any(|s| s == &started.spec),
@@ -226,7 +243,8 @@ fn save(db: &Db, project: &str, params: &Value) -> Result<Value> {
     let goal = required(&params["goal"], 2400, "Mission goal")?;
     if plan.goal != goal {
         ensure!(
-            plan.tasks.iter().all(|task| task.launch.is_none()),
+            plan.tasks.iter().all(|task| task.launch.is_none())
+                && plan.alternatives.values().all(|e| !e.open()),
             "Reopen started tasks before changing the mission goal"
         );
         if let Some(integration) = &mut plan.rehearsal {
@@ -248,6 +266,8 @@ fn save(db: &Db, project: &str, params: &Value) -> Result<Value> {
                 })
         })
         .collect();
+    plan.alternatives
+        .retain(|id, _| plan.tasks.iter().any(|t| &t.spec.id == id));
     store(db, project, &mut plan)?;
     Ok(json!({ "revision": plan.revision }))
 }
@@ -450,7 +470,24 @@ async fn snapshot(db: &SharedDb, project: &str) -> Result<Value> {
             .collect::<Result<Vec<_>>>()?
     };
     let rehearsal = rehearsal::project_view(db, &plan, project, &facts).await?;
+    let alternative_tasks: Vec<_> = plan.alternatives.keys().cloned().collect();
+    let exploring_tasks: Vec<_> = plan
+        .alternatives
+        .iter()
+        .filter(|(_, e)| e.open())
+        .map(|(id, _)| id.clone())
+        .collect();
+    let chosen_tasks: Vec<_> = plan
+        .alternatives
+        .iter()
+        .filter(|(_, e)| e.chosen())
+        .map(|(id, _)| id.clone())
+        .collect();
     let mut visible = serde_json::to_value(plan)?;
+    visible
+        .as_object_mut()
+        .context("Mission plan missing")?
+        .remove("alternatives");
     for task in visible["tasks"]
         .as_array_mut()
         .context("Mission tasks missing")?
@@ -468,7 +505,7 @@ async fn snapshot(db: &SharedDb, project: &str) -> Result<Value> {
         launch.remove("upstream");
     }
     Ok(
-        json!({"plan":visible,"tasks":observed,"projectName":project_row["name"],"projectRevision":project_row["revision"],"integration":rehearsal}),
+        json!({"plan":visible,"tasks":observed,"projectName":project_row["name"],"projectRevision":project_row["revision"],"singleRepository":project_row["folders"].as_array().is_some_and(|f| f.len() == 1),"integration":rehearsal,"alternativeTasks":alternative_tasks,"exploringTasks":exploring_tasks,"chosenTasks":chosen_tasks}),
     )
 }
 
@@ -568,6 +605,13 @@ async fn evidence(
 fn reopen(db: &SharedDb, project: &str, params: &Value) -> Result<Value> {
     let (plan, _) = load(&db.lock().unwrap(), project)?;
     let index = task(&plan, params)?;
+    ensure!(
+        !plan
+            .alternatives
+            .get(&plan.tasks[index].spec.id)
+            .is_some_and(|e| e.chosen()),
+        "Keep the recorded approach with this task. Use its session for follow-up work."
+    );
     let session = plan.tasks[index]
         .spec
         .session_id
@@ -601,6 +645,13 @@ pub(crate) async fn launch(db: &SharedDb, params: &Value, id: &str) -> Result<Va
         (plan, index, rows)
     };
     let task = &plan.tasks[index];
+    ensure!(
+        !plan
+            .alternatives
+            .get(&task.spec.id)
+            .is_some_and(|e| e.open()),
+        "Choose an approach in Explore alternatives"
+    );
     let session = task
         .spec
         .session_id
@@ -631,36 +682,9 @@ pub(crate) async fn launch(db: &SharedDb, params: &Value, id: &str) -> Result<Va
         let id = facts
             .get(key)
             .context("Accept current evidence from each upstream task first")?;
-        let source = plan
-            .tasks
-            .iter()
-            .find(|item| item.spec.id == *key)
-            .context("Dependency missing")?;
-        let proof = source
-            .evidence
-            .as_ref()
-            .context("Dependency evidence missing")?;
         upstream.insert(key.clone(), id.clone());
-        text.push_str(&format!(
-            "\n\nAccepted upstream evidence from {} ({}):\n{}",
-            source.spec.title, proof.revision, proof.note
-        ));
-        if let Some(handoff) = &proof.handoff_id {
-            let checked =
-                coordination::handoff(db, "handoff/check", &json!({"handoffId":handoff}), "")
-                    .await?;
-            ensure!(
-                checked["current"] == true,
-                "Upstream handoff changed. Review it again."
-            );
-            text.push_str(&format!(
-                "\n{}",
-                checked["handoff"]["evidence"]["body"]
-                    .as_str()
-                    .unwrap_or_default()
-            ));
-        }
     }
+    append_upstream(db, &plan, &task.spec.depends_on, &upstream, &mut text).await?;
     ensure!(
         text.len() <= 40_000,
         "The mission brief and evidence exceed 40,000 bytes"
@@ -681,6 +705,48 @@ pub(crate) async fn launch(db: &SharedDb, params: &Value, id: &str) -> Result<Va
     Ok(json!({"sessionId":session,"text":text}))
 }
 
+async fn append_upstream(
+    db: &SharedDb,
+    plan: &Plan,
+    dependencies: &[String],
+    upstream: &BTreeMap<String, String>,
+    text: &mut String,
+) -> Result<()> {
+    for key in dependencies {
+        let id = upstream.get(key).context("Dependency evidence missing")?;
+        let source = plan
+            .tasks
+            .iter()
+            .find(|item| item.spec.id == *key)
+            .context("Dependency missing")?;
+        let proof = source
+            .evidence
+            .as_ref()
+            .filter(|e| &e.acceptance_id == id)
+            .context("Dependency evidence missing")?;
+        text.push_str(&format!(
+            "\n\nAccepted upstream evidence from {} ({}):\n{}",
+            source.spec.title, proof.revision, proof.note
+        ));
+        if let Some(handoff) = &proof.handoff_id {
+            let checked =
+                coordination::handoff(db, "handoff/check", &json!({"handoffId":handoff}), "")
+                    .await?;
+            ensure!(
+                checked["current"] == true,
+                "Upstream handoff changed. Review it again."
+            );
+            text.push_str(&format!(
+                "\n{}",
+                checked["handoff"]["evidence"]["body"]
+                    .as_str()
+                    .unwrap_or_default()
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) async fn handle(db: &SharedDb, op: &str, params: &Value, id: &str) -> Result<Value> {
     let project = uuid(&params["projectId"])?;
     ensure!(
@@ -697,6 +763,12 @@ pub(crate) async fn handle(db: &SharedDb, op: &str, params: &Value, id: &str) ->
         "mission/evidencePreview" => evidence(db, project, params, id, false).await,
         "mission/accept" => evidence(db, project, params, id, true).await,
         "mission/reopen" => reopen(db, project, params),
+        "mission/alternativeCreate"
+        | "mission/alternativeCriteria"
+        | "mission/alternativeReview"
+        | "mission/alternativeChoose"
+        | "mission/alternativeClose"
+        | "mission/alternativeRerun" => alternatives::handle(db, op, project, params, id).await,
         _ => rehearsal::handle(db, op, project, params, id).await,
     }
 }
@@ -815,6 +887,19 @@ pub(crate) fn forget_session(
         }
     }
     let mut changed = !removed.is_empty();
+    let session_raw: Option<String> = transaction
+        .query_row("SELECT value FROM sessions WHERE id=?1", [session], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    if let Some(raw) = session_raw {
+        let row: Value = serde_json::from_str(&raw)?;
+        if let Some(start_id) = row["missionAlternative"].as_str() {
+            for exploration in plan.alternatives.values_mut() {
+                changed |= exploration.forget(start_id);
+            }
+        }
+    }
     for task in &mut plan.tasks {
         if let Some(launch) = &mut task.launch
             && launch.upstream.keys().any(|id| removed.contains(id))
@@ -830,6 +915,9 @@ pub(crate) fn forget_session(
         } else {
             changed |= rehearsal.forget_session(session, &removed);
         }
+    }
+    for exploration in plan.alternatives.values_mut() {
+        changed |= exploration.forget_upstream(&removed);
     }
     let prior_count = plan.superseded_integrations.len();
     plan.superseded_integrations.retain(|id| id != session);

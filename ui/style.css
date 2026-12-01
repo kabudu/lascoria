@@ -4265,9 +4265,10 @@ button.link {
 
 /* Project Mission: the dependency map owns the space, details follow the current selection. */
 dialog.mission-dialog {
+  --mission-padding: clamp(14px, 3vw, 28px);
   width: min(1260px, calc(100vw - 32px));
   max-height: min(900px, calc(100vh - 32px));
-  padding: clamp(14px, 3vw, 28px);
+  padding: var(--mission-padding);
 }
 .mission-dialog .dialog-heading {
   margin-bottom: 14px;
@@ -4506,4 +4507,173 @@ dialog.mission-dialog {
 }
 .mission-plan-layout.mission-plan-wide {
   grid-template-columns: minmax(0, 1fr);
+}
+
+/* Alternatives share a baseline, then fan out into two peers. */
+.mission-dialog:has(.mission-alternatives) .dialog-heading {
+  position: sticky;
+  top: calc(-1 * var(--mission-padding));
+  z-index: 1;
+  margin: calc(-1 * var(--mission-padding)) calc(-1 * var(--mission-padding)) 12px;
+  padding: calc(var(--mission-padding) + 4px) var(--mission-padding) 8px;
+  background: var(--panel);
+}
+.mission-dialog:has(.mission-alternatives) {
+  scroll-padding-block-start: 92px;
+}
+.mission-alternatives :is(h3, h4)[tabindex='-1']:focus {
+  outline: none;
+}
+.mission-alternatives,
+.alternative-form,
+.alternative-card {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mission-alternatives {
+  max-width: 1040px;
+  margin-inline: auto;
+}
+.alternative-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.alternative-header h3,
+.alternative-header p,
+.alternative-card h4,
+.alternative-card p,
+.alternative-decision h4,
+.alternative-decision p {
+  margin: 0;
+}
+.alternative-header h3 {
+  margin: 8px 0 3px;
+  font-size: clamp(1.2rem, 3vw, 1.55rem);
+}
+.alternative-back {
+  margin-inline-start: -8px;
+}
+.alternative-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+.alternative-card,
+.alternative-decision,
+.alternative-baseline {
+  padding: clamp(14px, 2.3vw, 22px);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  min-width: 0;
+}
+.alternative-card {
+  margin: 0;
+  align-content: start;
+}
+.alternative-card[data-chosen='true'] {
+  background: var(--accent-surface);
+  border-color: var(--accent);
+}
+.alternative-card h4 {
+  margin-block: 5px;
+  font-size: 1.15rem;
+}
+.alternative-card legend {
+  padding-inline: 5px;
+  font-weight: 600;
+}
+.alternative-brief {
+  white-space: pre-wrap;
+}
+.alternative-status {
+  color: var(--muted);
+  font-weight: 600;
+}
+.alternative-status[data-outcome='passed'] {
+  color: var(--success);
+}
+.alternative-status[data-outcome='failed'] {
+  color: var(--error);
+}
+.alternative-baseline {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 13px 24px;
+  background: var(--bg);
+  overflow-wrap: anywhere;
+}
+.alternative-shared {
+  grid-column: 1 / -1;
+}
+.alternative-baseline .eyebrow {
+  margin: 0 0 6px;
+}
+.alternative-fork {
+  display: block;
+  width: 100%;
+  height: 42px;
+  margin-block: -14px;
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  opacity: 0.55;
+  pointer-events: none;
+}
+.alternative-fork path {
+  vector-effect: non-scaling-stroke;
+}
+.alternative-form label,
+.alternative-card label {
+  display: grid;
+  gap: 6px;
+}
+.alternative-form input,
+.alternative-form textarea,
+.alternative-card input,
+.alternative-card textarea {
+  width: 100%;
+  min-width: 0;
+}
+.alternative-form > button {
+  justify-self: start;
+}
+.alternative-card details p,
+.alternative-shared p,
+.alternative-decision p + .mission-actions {
+  margin-block: 8px;
+}
+.alternative-card pre {
+  margin: 8px 0 0;
+  padding: 10px;
+  max-height: 280px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--bg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.alternative-card-actions:empty {
+  display: none;
+}
+.alternative-decision .alternative-form + .alternative-form {
+  margin-top: 14px;
+}
+@media (max-width: 560px) {
+  .alternative-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .alternative-fork {
+    display: none;
+  }
+}
+@media (max-width: 460px) {
+  .alternative-baseline {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

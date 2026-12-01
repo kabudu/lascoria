@@ -64,7 +64,11 @@ The sections below keep the detailed acceptance contract and dated evidence. Dat
 ### v0.6.0 Project Mission
 
 - [x] Validate the four Project Mission workstreams together against the controlled Muse provider, including dependency changes, a conflicting rehearsal, recovery, review findings, and delivery. See the [implementation and validation checklist](project-mission.md).
-- [ ] Validate and publish signed distribution in a separately authorised release.
+- [x] Validate and publish the [signed v0.6.0 distribution](https://github.com/kabudu/lascoria/releases/tag/v0.6.0). See [production verification in PR #41](https://github.com/kabudu/lascoria/pull/41).
+
+### Explore alternatives
+
+- [ ] Complete the [implementation and acceptance checklist](explore-alternatives.md). Adoption must require two current outcomes from the same check and one explicit choice; the resulting work still goes through mission integration and independent review.
 
 ## Release blockers
 
