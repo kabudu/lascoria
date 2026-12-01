@@ -354,7 +354,6 @@ export function MissionAlternatives({
                           : labels[side.state]}
                     </p>
                   </header>
-                  <p className="alternative-brief">{side.brief}</p>
                   {recorded && (
                     <p className="muted">
                       Decision commit · {recorded.head.slice(0, 12)}
@@ -457,6 +456,14 @@ export function MissionAlternatives({
                       </button>
                     )}
                   </div>
+                  {side.brief.length > 160 || side.brief.includes('\n') ? (
+                    <details>
+                      <summary>Approach brief</summary>
+                      <p className="alternative-brief">{side.brief}</p>
+                    </details>
+                  ) : (
+                    <p className="alternative-brief">{side.brief}</p>
+                  )}
                   {!!side.head && (
                     <details>
                       <summary>

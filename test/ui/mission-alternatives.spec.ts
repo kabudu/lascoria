@@ -152,10 +152,14 @@ test('compare two isolated Muse approaches and carry one current result into a m
     await dialog.getByRole('button', { name: /^Make the worker safe to retry,/ }).click();
     await button('Explore alternatives').click();
     await expect(dialog.getByRole('heading', { name: 'Explore alternatives' })).toBeFocused();
+    const longBrief =
+      'Evaluate handling duplicate deliveries in the worker. Keep the implementation bounded, and think through a restart immediately after fulfilment. Explain the trade-offs the operator needs to consider before changing the job retry policy.';
     for (const [i, name] of ['Database uniqueness', 'Idempotent worker'].entries()) {
       const fields = dialog.getByRole('group', { name: 'Approach ' + (i + 1) });
       await fields.getByLabel('Name', { exact: true }).fill(name);
-      await fields.getByLabel('What should Muse try?').fill('Evaluate ' + name.toLowerCase() + '.');
+      await fields
+        .getByLabel('What should Muse try?')
+        .fill(i === 1 ? longBrief : 'Evaluate ' + name.toLowerCase() + '.');
     }
     await dialog.getByLabel('Shared check command').fill('node check.mjs');
     await button('Create comparison').click();
@@ -267,6 +271,18 @@ test('compare two isolated Muse approaches and carry one current result into a m
     await expect(right.getByRole('button', { name: 'Carry this forward' })).toBeVisible({
       timeout: 20000,
     });
+
+    await dialog.getByText('Criteria and check', { exact: true }).click();
+    await page.setViewportSize({ width: 820, height: 680 });
+    await dialog.evaluate((element) => (element.scrollTop = 0));
+    await expect(right.getByRole('button', { name: 'Carry this forward' })).toBeInViewport({
+      ratio: 1,
+    });
+    await expect(right.getByText(longBrief, { exact: true })).toBeHidden();
+    await right.getByText('Approach brief', { exact: true }).click();
+    await expect(right.getByText(longBrief, { exact: true })).toBeVisible();
+    await right.getByText('Approach brief', { exact: true }).click();
+    await page.setViewportSize({ width: 1440, height: 900 });
 
     const compared = await comparison();
     const choice = {
