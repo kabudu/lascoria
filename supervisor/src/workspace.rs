@@ -61,15 +61,27 @@ pub async fn git(root: &Path, args: &[&str]) -> Result<String> {
 }
 
 pub async fn create(source: &Path, target: &Path, session: &str) -> Result<Value> {
+    create_at(source, target, session, None).await
+}
+
+async fn create_at(
+    source: &Path,
+    target: &Path,
+    session: &str,
+    pinned: Option<&str>,
+) -> Result<Value> {
     let top = git(source, &["rev-parse", "--show-toplevel"]).await?;
     ensure!(
         std::fs::canonicalize(source)? == std::fs::canonicalize(top.trim())?,
         "Choose the repository root"
     );
-    let base = git(source, &["rev-parse", "HEAD"])
-        .await?
-        .trim()
-        .to_string();
+    let revision = format!("{}^{{commit}}", pinned.unwrap_or("HEAD"));
+    let base = git(source, &["rev-parse", "--verify", &revision]).await?;
+    let base = base.trim();
+    ensure!(
+        pinned.is_none_or(|expected| expected == base),
+        "Pinned commit is unavailable"
+    );
     let branch = format!("lascoria/{}", session);
     let target_text = dunce::simplified(target)
         .to_str()
@@ -79,7 +91,7 @@ pub async fn create(source: &Path, target: &Path, session: &str) -> Result<Value
         "Task workspace destination already exists or cannot be inspected"
     );
     // Own the new branch before checkout, so failure can only clean up what we created.
-    git(source, &["branch", &branch, &base]).await?;
+    git(source, &["branch", &branch, base]).await?;
     let checkout = async {
         git(
             source,
@@ -94,7 +106,7 @@ pub async fn create(source: &Path, target: &Path, session: &str) -> Result<Value
         )
         .await?;
         // Discover filters in the target branch's own configuration before reading files.
-        git(target, &["reset", "--hard", &base]).await?;
+        git(target, &["reset", "--hard", base]).await?;
         Ok::<_, anyhow::Error>(())
     }
     .await;
@@ -142,7 +154,16 @@ pub async fn check_roots(folders: &[Value]) -> Result<()> {
 /// repository. Every folder must be a repository root. If any folder fails, the worktrees and
 /// branches already created for this session are removed again (they hold no commits yet),
 /// so a failed start leaves the user's repositories as they were.
-pub async fn create_project(folders: &[Value], parent: &Path, session: &str) -> Result<Vec<Value>> {
+pub async fn create_project(
+    folders: &[Value],
+    parent: &Path,
+    session: &str,
+    pinned: Option<&str>,
+) -> Result<Vec<Value>> {
+    ensure!(
+        pinned.is_none() || folders.len() == 1,
+        "A shared baseline requires one repository"
+    );
     let mut made: Vec<Value> = Vec::new();
     for (index, folder) in folders.iter().enumerate() {
         let source = Path::new(
@@ -151,7 +172,7 @@ pub async fn create_project(folders: &[Value], parent: &Path, session: &str) -> 
                 .context("Project folder path missing")?,
         );
         let target = parent.join(format!("{session}-{}", index + 1));
-        match create(source, &target, session).await {
+        match create_at(source, &target, session, pinned).await {
             Ok(mut managed) => {
                 managed["folderId"] = folder["id"].clone();
                 managed["name"] = folder["name"].clone();
@@ -935,7 +956,7 @@ mod tests {
                 json!({"id":"a","name":"App","path":app}),
                 json!({"id":"p","name":"Plain","path":plain}),
             ];
-            let error = create_project(&bad, &parent, "s1").await.unwrap_err();
+            let error = create_project(&bad, &parent, "s1", None).await.unwrap_err();
             assert!(format!("{error:#}").contains("Plain could not be isolated"), "{error:#}");
             assert!(!parent.join("s1-1").exists(), "the App worktree was removed again");
             assert!(git(&app, &["branch", "--list", "lascoria/s1"]).await?.trim().is_empty());
@@ -944,7 +965,7 @@ mod tests {
                 json!({"id":"a","name":"App","path":app}),
                 json!({"id":"b","name":"API","path":api}),
             ];
-            let made = create_project(&folders, &parent, "s2").await?;
+            let made = create_project(&folders, &parent, "s2", None).await?;
             assert_eq!(made.len(), 2);
             assert_eq!(made[1]["folderId"], "b");
             let row = json!({"id":"s2","workspace":made[0]["path"],"managedWorkspace":made[0],"managedWorkspaces":made,"projectContext":{"folders":folders}});

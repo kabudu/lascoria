@@ -400,6 +400,7 @@ export function App() {
   }, []);
   const [startFolder, setStartFolder] = useState('');
   const [missionProject, setMissionProject] = useState<string>();
+  const [missionReturn, setMissionReturn] = useState<{ projectId: string; taskId: string }>();
   const [folderPicking, setFolderPicking] = useState(false);
   const [modal, setModal] = useState<
       | 'archive'
@@ -1535,7 +1536,7 @@ export function App() {
   }
   function jumpWorkspace(
     target: { sessionId: string; turnId?: string; folderId?: string },
-    focus: 'delivery' | 'handoffs' | 'overlap',
+    focus?: 'delivery' | 'handoffs' | 'overlap',
     missionIntegration?: boolean,
   ) {
     const row = status.sessions.find((row) => row.id === target.sessionId);
@@ -4278,17 +4279,28 @@ export function App() {
           <ProjectMission
             key={missionProject}
             projectId={missionProject}
+            returnTask={
+              missionReturn?.projectId === missionProject ? missionReturn.taskId : undefined
+            }
+            rememberAlternative={(taskId) =>
+              setMissionReturn(taskId ? { projectId: missionProject, taskId } : undefined)
+            }
             sessions={status.sessions}
             canStart={runtimeReady && !(account?.managed && !account.authenticated)}
+            alternativesEnabled={Boolean(status.features?.includes('missionAlternatives'))}
             refreshStatus={refresh}
             openSession={(sessionId, turnId, destination) => {
               setModal(null);
-              if (destination === 'workspace') {
-                jumpWorkspace({ sessionId, turnId }, 'delivery', true);
-                return;
-              }
               const row = status.sessions.find((r) => r.id === sessionId);
               if (!row) return;
+              if (destination === 'workspace') {
+                jumpWorkspace(
+                  { sessionId, turnId },
+                  row.missionAlternative ? undefined : 'delivery',
+                  !row.missionAlternative,
+                );
+                return;
+              }
               const node = tasks(row, prefs).find((n) => !n.item && n.turnId === turnId);
               if (node) showTask(node);
               else {

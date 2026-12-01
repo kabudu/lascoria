@@ -4,6 +4,7 @@ export type Item = import('@muse-code/sdk/dist/src/msp.js').Item & {
   [key: string]: Json;
 };
 export interface SessionRow {
+  missionAlternative?: string;
   projectContextReceipt?: {
     requestId: string;
     status: string;

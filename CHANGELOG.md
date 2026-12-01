@@ -4,6 +4,8 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+- Explore two approaches to a mission task in separate Muse worktrees from the same commit. Compare their changes and shared check results, then record which approach to carry forward.
+
 ## 0.6.0 - 2026-11-25
 
 - Plan a project on a shared mission canvas. Assign tasks to Muse sessions, link dependencies, and see which tasks are ready, need input, or depend on results that have changed.
