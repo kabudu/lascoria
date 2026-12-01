@@ -4,6 +4,8 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-01
+
 - Explore two approaches to a mission task in separate Muse worktrees from the same commit. Compare their changes and shared check results, then record which approach to carry forward.
 
 ## 0.6.0 - 2026-11-25

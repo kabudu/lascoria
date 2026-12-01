@@ -68,7 +68,9 @@ The sections below keep the detailed acceptance contract and dated evidence. Dat
 
 ### Explore alternatives
 
-- [ ] Complete the [implementation and acceptance checklist](explore-alternatives.md). Adoption must require two current outcomes from the same check and one explicit choice; the resulting work still goes through mission integration and independent review.
+- [x] Complete the [implementation and acceptance checklist](explore-alternatives.md). Adoption must require two current outcomes from the same check and one explicit choice; the resulting work still goes through mission integration and independent review.
+
+- [ ] Verify the signed v0.7.0 packages and public updater feeds.
 
 ## Release blockers
 
