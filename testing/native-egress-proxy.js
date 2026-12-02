@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Test-only byte forwarding around a real Muse process. No notifications are synthesized.
+// Test-only byte forwarding around a real Muse process. Synthetic traffic is opt-in.
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import net from 'node:net';
 import { chmodSync, existsSync, unlinkSync } from 'node:fs';
 const host = spawn(process.env.SCH_NATIVE_MUSE ?? 'muse', process.argv.slice(2), {
@@ -49,14 +50,34 @@ const server = net.createServer((socket) => {
   socket.setEncoding('utf8');
   let text = '';
   socket.on('error', () => {});
-  socket.on('data', (chunk) => {
+  socket.on('data', async (chunk) => {
     text += chunk;
     if (text.length > 1024) {
       socket.destroy();
       return;
     }
     if (!text.includes('\n')) return;
+    socket.removeAllListeners('data');
     const command = JSON.parse(text);
+    if (command.operation === 'diagnosticBurst') {
+      if (!sessionId || !['count', 'bytes'].includes(command.limit))
+        throw new Error('Diagnostic burst requires an initialized host and a known limit');
+      // No cursor, item or command identity. These synthetic notifications exercise
+      // transport accounting without changing Muse's real turn or durable history.
+      const count = command.limit === 'count' ? 10100 : 512;
+      const line =
+        JSON.stringify({
+          jsonrpc: '2.0',
+          method: 'fixture/diagnostic',
+          params: { sessionId, data: command.limit === 'bytes' ? 'x'.repeat(68 * 1024) : '' },
+        }) + '\n';
+      for (let i = 0; i < count; i++)
+        if (!process.stdout.write(line)) await once(process.stdout, 'drain');
+      socket.end(
+        JSON.stringify({ count, bytes: count * Buffer.byteLength(line), hostPid: host.pid }),
+      );
+      return;
+    }
     if (command.operation === 'probe') {
       probeSocket = socket;
       privateIds.add('native-page-probe');
