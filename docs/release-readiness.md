@@ -70,7 +70,11 @@ The sections below keep the detailed acceptance contract and dated evidence. Dat
 
 - [x] Complete the [implementation and acceptance checklist](explore-alternatives.md). Adoption must require two current outcomes from the same check and one explicit choice; the resulting work still goes through mission integration and independent review.
 
-- [ ] Verify the signed v0.7.0 packages and public updater feeds.
+- [x] Verify the signed v0.7.0 packages and public updater feeds. See [PR #43](https://github.com/kabudu/lascoria/pull/43).
+
+### v0.7.1 diagnostic traffic patch
+
+- [ ] Verify that sustained live traffic leaves active Muse turns and user decisions available across both former limits. Validate the signed candidate before publication and verify its public downloads and update feeds. See [implementation progress](implementation-progress.md#v071-diagnostic-traffic-patch).
 
 ## Release blockers
 

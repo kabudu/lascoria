@@ -1028,5 +1028,14 @@ The [implementation plan and checklist](explore-alternatives.md) track the two-w
 ## v0.7.0 release checklist
 
 - [x] Merge [PR #42](https://github.com/kabudu/lascoria/pull/42) after live Muse acceptance, native visual QA and hosted validation on all three platforms.
-- [ ] Verify the signed candidate packages and migration from v0.6.0.
-- [ ] Publish the approved tag and verify the public packages and updater feeds.
+- [x] Verify the signed candidate packages and migration from v0.6.0.
+- [x] Publish v0.7.0 and verify the public packages and updater feeds. See the [release checklist](https://github.com/kabudu/lascoria/pull/43#release-checklist).
+
+## v0.7.1 diagnostic traffic patch
+
+- [x] Reproduce the old notification-count and serialized-byte shutdowns independently in real Muse turns using a controlled local provider and a test-only native transport proxy.
+- [x] Keep live traffic counters advisory and independent from replay. Bound the transcript provenance cache by count and retained metadata bytes; diagnostic eviction does not remove a Muse item or settle a request.
+- [x] Verify unchanged host and turn identity, pending question and approval settlement, matching command receipts, durable transcript recovery, and no duplicate model call or tool operation after either former threshold. Both regressions pass on macOS with the pinned Muse runtime and a controlled provider.
+- [ ] Review the exact patch head, pass local and hosted CI, and validate the signed candidate and public updater feeds.
+
+Cold replay and native stream-gap repair still have independent limits on replay work. The SDK's active fold remains authoritative for pending decisions, transcript output and terminal state. Durable incremental checkpoint and cursor hydration for very large retained histories remain follow-up work.

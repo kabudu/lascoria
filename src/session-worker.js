@@ -15,6 +15,9 @@ import {
   PermissionValidationError,
 } from './permissions.js';
 
+const MAX_PROVENANCE_ITEMS = 10000;
+const MAX_PROVENANCE_BYTES = 2 * 1024 * 1024;
+
 export async function createSession(send, onDeath, trustWorkspace = false) {
   let ended = false;
   let closePromise;
@@ -75,6 +78,7 @@ export async function createSession(send, onDeath, trustWorkspace = false) {
   const diagnostics = { snapshots: 0, snapshotTotalMs: 0, snapshotMaxMs: 0 };
   const gaps = [];
   const itemProvenance = new Map();
+  let provenanceBytes = 0;
   // T1: per-task and per-model token use from Muse's session/tokenUsage events, seen live or
   // in recovered history. Each completion is counted once (by view cursor). Muse's own
   // cumulative session total stays authoritative; these breakdowns cover what this host saw.
@@ -119,14 +123,27 @@ export async function createSession(send, onDeath, trustWorkspace = false) {
     const item = event.params?.item;
     if (item && event.params.viewCursor && event.params.sourceRange) {
       const previous = itemProvenance.get(item.itemId);
-      if (!previous || previous.revision <= item.revision)
-        itemProvenance.set(item.itemId, {
-          revision: item.revision,
-          viewCursor: event.params.viewCursor,
-          sourceRange: event.params.sourceRange,
-          method: event.method,
-        });
-      if (itemProvenance.size > 10000) throw new Error('Item provenance budget exhausted');
+      if (previous?.source.revision > item.revision) return;
+      const source = {
+        revision: item.revision,
+        viewCursor: event.params.viewCursor,
+        sourceRange: event.params.sourceRange,
+        method: event.method,
+      };
+      const bytes = Buffer.byteLength(JSON.stringify([item.itemId, source]));
+      if (bytes > MAX_PROVENANCE_BYTES) return;
+      if (previous) {
+        provenanceBytes -= previous.bytes;
+        itemProvenance.delete(item.itemId);
+      }
+      itemProvenance.set(item.itemId, { source, bytes });
+      provenanceBytes += bytes;
+      // This cache annotates the transcript. Muse's fold still owns the items.
+      while (itemProvenance.size > MAX_PROVENANCE_ITEMS || provenanceBytes > MAX_PROVENANCE_BYTES) {
+        const oldest = itemProvenance.keys().next().value;
+        provenanceBytes -= itemProvenance.get(oldest).bytes;
+        itemProvenance.delete(oldest);
+      }
     }
   }
 
@@ -208,7 +225,7 @@ export async function createSession(send, onDeath, trustWorkspace = false) {
       ...(shutdown ? { shutdown } : {}),
       itemProvenance: Object.fromEntries(
         items
-          .map((item) => [item.itemId, itemProvenance.get(item.itemId)])
+          .map((item) => [item.itemId, itemProvenance.get(item.itemId)?.source])
           .filter(([id, value]) => value?.revision === fold.items.get(id)?.revision),
       ),
       current: !stale && !opening && !!fold?.current,
@@ -256,12 +273,13 @@ export async function createSession(send, onDeath, trustWorkspace = false) {
       (event) => {
         if (ended || event.params?.sessionId !== sessionId) return;
         rememberSource(event);
-        eventCount++;
-        eventBytes += Buffer.byteLength(JSON.stringify(event));
-        if (eventCount > 10000 || eventBytes > 32 * 1024 * 1024) {
-          stale = true;
-          staleReason = 'Diagnostic event budget exhausted';
-        }
+        // Cumulative traffic is useful for diagnostics, but retains no raw events.
+        // A long-running turn can cross these historical thresholds with a current fold.
+        eventCount = Math.min(eventCount + 1, Number.MAX_SAFE_INTEGER);
+        eventBytes = Math.min(
+          eventBytes + Buffer.byteLength(JSON.stringify(event)),
+          Number.MAX_SAFE_INTEGER,
+        );
         // Advisory: the session's invocable skills changed, so cached catalogs are stale.
         if (event.method === 'skill/changed') skillsRevision++;
         if (
@@ -517,7 +535,7 @@ export async function createSession(send, onDeath, trustWorkspace = false) {
             events.push(event);
             bytes += Buffer.byteLength(JSON.stringify(event));
             if (events.length > 10000 || bytes > 32 * 1024 * 1024)
-              throw new ValidationError('Recovery history exceeds diagnostic bounds');
+              throw new ValidationError('Recovery history exceeds replay limits');
           }
           const last = page.events.at(-1)?.params.viewCursor;
           if (last) cursor = last;
@@ -526,10 +544,9 @@ export async function createSession(send, onDeath, trustWorkspace = false) {
             throw new ValidationError('Recovery paging did not converge');
         }
         itemProvenance.clear();
+        provenanceBytes = 0;
         for (const event of events) rememberSource(event);
         runtime.attach(sessionId, events);
-        eventCount = events.length;
-        eventBytes = bytes;
         stale = false;
         await runtime.request('view/subscribe', {
           sessionId,
