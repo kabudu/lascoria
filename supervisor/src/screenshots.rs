@@ -60,7 +60,8 @@ pub fn handle(
             .parent()
             .filter(|_| path.is_absolute())
             .context("Choose a local screenshot file")?;
-        let file = workspace::open_contained(&dunce::canonicalize(parent)?, path)?;
+        // Windows handle paths and std::fs::canonicalize both retain the extended path prefix.
+        let file = workspace::open_contained(&std::fs::canonicalize(parent)?, path)?;
         let mut bytes = Vec::new();
         file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
         ensure!(
