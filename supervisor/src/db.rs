@@ -140,7 +140,7 @@ impl Db {
         let sql = if recoverable_only {
             "SELECT id FROM sessions WHERE json_extract(value,'$.lifecycle')='interrupted'
               AND json_extract(value,'$.durability')='durable'
-              AND coalesce(json_extract(value,'$.attempts'),0)<2 ORDER BY rowid"
+              AND coalesce(json_extract(value,'$.attempts'),0)<2 ORDER BY id"
         } else {
             "SELECT id FROM sessions"
         };
