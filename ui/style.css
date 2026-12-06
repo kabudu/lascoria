@@ -4784,3 +4784,17 @@ dialog.mission-dialog {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.browser-card-pairing {
+  display: grid;
+  gap: 4px;
+}
+.browser-card-pairing label {
+  display: grid;
+  gap: 4px;
+}
+.browser-card-pairing input {
+  width: 100%;
+  min-width: 0;
+  font-family: var(--mono, monospace);
+}

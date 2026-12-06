@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod browser_companion;
 mod drops;
 mod editor;
 mod folder_picker;
@@ -606,6 +607,7 @@ fn main() {
         .manage(folder_picker::FolderPicker::default())
         .manage(muse_setup::Setup::default())
         .manage(drops::Drops::default())
+        .manage(browser_companion::Companion::default())
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::DragDrop(drop) = event {
                 drops::on_event(window, &window.state::<drops::Drops>(), drop);
@@ -625,6 +627,11 @@ fn main() {
             editor::pick_editor_application,
             editor::open_in_editor,
             open_browser_preview,
+            browser_companion::browser_tab_open_companion,
+            browser_companion::browser_tab_begin,
+            browser_companion::browser_tab_observe,
+            browser_companion::browser_tab_focus,
+            browser_companion::browser_tab_end,
             updates::update_status,
             updates::update_check,
             updates::update_download,

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lascoria Browser Companion</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <h1>Link this tab</h1>
+    <form>
+      <label for="code">Pairing code from Lascoria</label>
+      <input id="code" required maxlength="50" autocomplete="off" spellcheck="false" />
+      <button type="submit">Share this tab</button>
+    </form>
+    <p>
+      Share video from this tab with the open Browser card. The link ends when you leave the check
+      or close the tab.
+    </p>
+    <p id="status" role="status"></p>
+    <script src="popup.js" type="module"></script>
+  </body>
+</html>

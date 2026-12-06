@@ -80,6 +80,7 @@ The sections below keep the detailed acceptance contract and dated evidence. Dat
 
 - [ ] Complete the [native Muse browser verification checklist](browser-verification.md), including an actual local preview, Attention approval, rerun, and revision-bound result on a host that grants Computer Use.
 - [ ] Complete native acceptance for saved browser steps, screenshot evidence and a two-session browser handoff.
+- [ ] Complete the [live tab companion acceptance](browser-verification.md#companion-acceptance) with a real Muse browser run.
 
 ## Release blockers
 

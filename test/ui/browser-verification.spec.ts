@@ -44,6 +44,10 @@ test('browser verification captures before launch, then routes a native browser 
   await preview.close();
   let screenshots: (typeof image)[] = [];
   let screenshotRequests = 0;
+  const liveFrame = (await page.screenshot({ type: 'jpeg' })).toString('base64');
+  let tabLinked = false;
+  let focusRequests = 0;
+  let endedLinks = 0;
   const opened: string[] = [];
   const peer = {
     ...session,
@@ -63,6 +67,24 @@ test('browser verification captures before launch, then routes a native browser 
   };
   await page.exposeFunction('browserCheckBridge', async (command: string, args: any) => {
     const { operation, params } = args ?? {};
+    if (command === 'browser_tab_begin') {
+      expect(args.url).toBe('http://localhost:3000/cart');
+      return { id: 'fixture-link', code: 'fixture-pair-code' };
+    }
+    if (command === 'browser_tab_observe') {
+      expect(args.id).toBe('fixture-link');
+      return { paired: tabLinked, frame: tabLinked ? liveFrame : null };
+    }
+    if (command === 'browser_tab_focus') {
+      expect(args.id).toBe('fixture-link');
+      focusRequests++;
+      return {};
+    }
+    if (command === 'browser_tab_end') {
+      expect(args.id).toBe('fixture-link');
+      endedLinks++;
+      return {};
+    }
     if (command === 'save_browser_screenshot') {
       expect(args).toMatchObject({ sessionId: 's', turnId: 'verification', artifactId: 'capture' });
       screenshots = [image];
@@ -252,6 +274,17 @@ test('browser verification captures before launch, then routes a native browser 
   await page.keyboard.press('Enter');
   await expect.poll(() => opened.at(-1)).toBe('http://localhost:3000/cart');
   await page.screenshot({ path: testInfo.outputPath('browser-card-attention.png') });
+  await browserCard.getByRole('button', { name: 'Link live tab' }).click();
+  await expect(browserCard.getByLabel('Pairing code')).toHaveValue('fixture-pair-code');
+  tabLinked = true;
+  await expect(browserCard.getByRole('img', { name: 'Live tab preview' })).toBeVisible();
+  await expect(browserCard.getByLabel('Pairing code')).toHaveCount(0);
+  await browserCard.getByRole('button', { name: /Focus linked tab/ }).click();
+  await expect.poll(() => focusRequests).toBe(1);
+  expect(opened).toEqual(['http://localhost:3000/manual', 'http://localhost:3000/cart']);
+  await browserCard.getByRole('button', { name: 'Unlink tab' }).click();
+  await expect.poll(() => endedLinks).toBe(1);
+  await expect(browserCard.getByRole('img', { name: 'Live tab preview' })).toHaveCount(0);
   const attention = page.getByRole('region', { name: 'Attention panel', exact: true });
   await expect(attention.getByRole('heading', { name: 'Computer Use approval' })).toBeVisible();
   await expect(attention.getByText('Opens payment details', { exact: false })).toBeVisible();

@@ -8,6 +8,7 @@ User-visible changes in Lascoria. Detailed development and validation records li
 - Set up Muse Computer Use for a local preview on macOS, or open the preview manually and record what you observed.
 - Reuse browser steps on a fresh revision, keep selected screenshots with the check and see who has browser control before approving a handoff.
 - See browser activity in the task inspector, open the local preview and show a saved screenshot on demand.
+- Link a local preview tab with the browser companion to see live thumbnails and focus that exact tab from the Browser card.
 
 ## 0.7.1 - 2026-12-02
 

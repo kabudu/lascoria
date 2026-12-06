@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { request } from './api';
 import type { BrowserCheck, Json, SessionRow, Task } from './types';
 
@@ -314,6 +314,13 @@ async function readScreenshot(scope: ScreenshotScope, screenshotId: string) {
   return `data:${image.mediaType};base64,${image.base64}`;
 }
 
+type TabPairing = { id: string; code: string };
+type TabObservation = {
+  paired: boolean;
+  frame: string | null;
+  focusResult: 'pending' | 'focused' | 'failed' | null;
+};
+
 export function BrowserTaskCard({
   check,
   session,
@@ -327,6 +334,10 @@ export function BrowserTaskCard({
   ownsBrowser: boolean;
   canShowScreenshot: boolean;
 }) {
+  const card = useRef<HTMLElement>(null);
+  const [pairing, setPairing] = useState<TabPairing>();
+  const [starting, setStarting] = useState(false);
+  const [tab, setTab] = useState<TabObservation>();
   const [thumbnail, setThumbnail] = useState<{ src: string; createdAtMillis: number }>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -365,6 +376,67 @@ export function BrowserTaskCard({
     typeof facts?.page?.hostAscii === 'string' && facts.page.hostAscii.trim().slice(0, 253);
   const title = typeof facts?.windowTitle === 'string' && facts.windowTitle.trim().slice(0, 160);
 
+  useEffect(() => {
+    if (!pairing) return;
+    const id = pairing.id;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    function stop() {
+      if (stopped) return;
+      stopped = true;
+      clearTimeout(timer);
+      void invoke('browser_tab_end', { id }).catch(() => {});
+    }
+    function disconnect() {
+      stop();
+      setPairing(undefined);
+      setTab(undefined);
+    }
+    async function observe() {
+      if (stopped) return;
+      try {
+        const result = await invoke<TabObservation>('browser_tab_observe', { id });
+        if (stopped) return;
+        setTab(result);
+        if (result.paired) setPairing((current) => (current?.code ? { id, code: '' } : current));
+        timer = setTimeout(() => void observe(), 700);
+      } catch (error) {
+        if (!stopped) {
+          disconnect();
+          setMessage(String(error));
+        }
+      }
+    }
+    function onVisibility() {
+      if (document.visibilityState === 'hidden') disconnect();
+    }
+    const visibility = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) disconnect();
+    });
+    if (card.current) visibility.observe(card.current);
+    document.addEventListener('visibilitychange', onVisibility);
+    void observe();
+    return () => {
+      stop();
+      visibility.disconnect();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [pairing?.id]);
+
+  async function beginPairing() {
+    setMessage('');
+    setStarting(true);
+    try {
+      const next = await invoke<TabPairing>('browser_tab_begin', { url: check.url });
+      if (card.current && document.visibilityState !== 'hidden') setPairing(next);
+      else await invoke('browser_tab_end', { id: next.id });
+    } catch (error) {
+      setMessage(String(error));
+    } finally {
+      setStarting(false);
+    }
+  }
+
   async function showScreenshot() {
     setBusy(true);
     setMessage('');
@@ -393,7 +465,7 @@ export function BrowserTaskCard({
   }
 
   return (
-    <section className="browser-task-card" aria-label="Browser">
+    <section ref={card} className="browser-task-card" aria-label="Browser">
       <div className="browser-card-heading">
         <strong>Browser</strong>
         <span
@@ -409,9 +481,11 @@ export function BrowserTaskCard({
         title={check.url}
         onClick={() => {
           setMessage('');
-          void invoke('open_browser_preview', { url: check.url }).catch((error) =>
-            setMessage(String(error)),
-          );
+          const action =
+            tab?.paired && pairing
+              ? invoke('browser_tab_focus', { id: pairing.id })
+              : invoke('open_browser_preview', { url: check.url });
+          void action.catch((error) => setMessage(String(error)));
         }}
       >
         <span className="browser-card-page">
@@ -419,14 +493,70 @@ export function BrowserTaskCard({
           <span>{reportedHost || host}</span>
         </span>
         <span className="browser-card-action">
-          Open local preview <span aria-hidden="true">↗</span>
+          {tab?.paired ? 'Focus linked tab' : 'Open local preview'}{' '}
+          <span aria-hidden="true">↗</span>
           {reportedHost && reportedHost !== host && <small>{host}</small>}
         </span>
-        {thumbnail && <img src={thumbnail.src} alt="" />}
+        {tab?.frame && <img src={`data:image/jpeg;base64,${tab.frame}`} alt="Live tab preview" />}
+        {!tab?.frame && thumbnail && <img src={thumbnail.src} alt="" />}
       </button>
+      {tab?.focusResult === 'failed' && <p role="status">Could not focus the linked tab.</p>}
+      <div className="browser-card-screenshot">
+        {pairing &&
+          (tab?.paired ? (
+            <small>{tab.frame ? 'Live tab preview' : 'Tab linked · Waiting for a frame'}</small>
+          ) : (
+            <div className="browser-card-pairing">
+              <label>
+                Pairing code
+                <input readOnly value={pairing.code} onFocus={(event) => event.target.select()} />
+              </label>
+              <small>
+                On the preview tab, open Lascoria Browser Companion and paste this code.
+              </small>
+            </div>
+          ))}
+        <div className="row">
+          {pairing ? (
+            <button
+              className="quiet-button"
+              type="button"
+              onClick={() => {
+                setPairing(undefined);
+                setTab(undefined);
+                setMessage('');
+              }}
+            >
+              {tab?.paired ? 'Unlink tab' : 'Cancel link'}
+            </button>
+          ) : (
+            <button
+              className="quiet-button"
+              type="button"
+              disabled={starting}
+              onClick={() => void beginPairing()}
+            >
+              {starting ? 'Opening link…' : 'Link live tab'}
+            </button>
+          )}
+          {pairing && !tab?.paired && (
+            <button
+              className="quiet-button"
+              type="button"
+              onClick={() => {
+                void invoke('browser_tab_open_companion').catch((error) =>
+                  setMessage(String(error)),
+                );
+              }}
+            >
+              Companion files
+            </button>
+          )}
+        </div>
+      </div>
       {canShowScreenshot && (
         <div className="browser-card-screenshot">
-          {thumbnail && (
+          {thumbnail && !tab?.frame && (
             <small>Saved screenshot · {new Date(thumbnail.createdAtMillis).toLocaleString()}</small>
           )}
           <div className="row">
