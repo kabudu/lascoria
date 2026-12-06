@@ -46,7 +46,13 @@ test('bounds JSON-encoded live previews and pages without gaps', () => {
   const preview = previewWindow(items, () => large);
   assert.ok(preview.previewLimited);
   assert.ok(Buffer.byteLength(JSON.stringify(preview)) < 257 * 1024);
-  assert.equal(preview.items.at(-1), items.at(-1));
+  assert.equal(preview.items.at(-1).itemId, items.at(-1).itemId);
+  assert.deepEqual(
+    preview.items.map((item) => item.itemId),
+    items.slice(-preview.items.length).map((item) => item.itemId),
+  );
+  const updated = previewWindow(items, () => large + 'stream continued');
+  assert.match(updated.provisionalText['99'], /stream continued$/);
   const seen = [];
   let offset = 0;
   do {
@@ -66,8 +72,16 @@ test(
   'an oversized slot frame leaves the shared broker and its peer usable',
   { timeout: 10000 },
   async (t) => {
-    const stub = `export async function createSession(send) {
-    return { ready: true, close: async () => send({ kind: 'state', state: { checkpoint: true } }), handle: async (request) => {
+    const stub = `export async function createSession(send, _death, slow) {
+    if (slow) await new Promise(resolve => setTimeout(resolve, 50));
+    let oversized = false;
+    return { ready: true, close: async () => send({ kind: 'state', state: oversized ? { text: 'x'.repeat(5 * 1024 * 1024) } : { checkpoint: true } }), handle: async (request) => {
+      if (request.operation === 'prepare') oversized = true;
+      if (request.operation === 'flood') {
+        const payload = 'z'.repeat(250 * 1024);
+        for (let index = 0; index < 60; index++) send({ kind: 'state', state: { index, payload },
+          facts: [{ commandId: 'turn-' + index, method: 'turn/completed' }] });
+      }
       if (request.operation === 'large') send({ kind: 'state', state: { text: 'x'.repeat(5 * 1024 * 1024) } });
       return { kind: 'response', id: request.operation, result: true };
     } };
@@ -119,6 +133,35 @@ test(
     });
     send('b', 'execute', { operation: 'status' });
     assert.equal((await next()).slot, 'b:1');
+    send('b', 'execute', { operation: 'flood' });
+    const seen = [];
+    let out = await next();
+    while (out.kind === 'state') {
+      seen.push(...out.facts.map(({ commandId }) => commandId));
+      out = await next();
+    }
+    assert.equal(out.id, 'flood');
+    assert.equal(seen.length, 60);
+    assert.equal(new Set(seen).size, 60);
+
+    send('c', 'open', { trustWorkspace: true });
+    send('c', 'close');
+    const raced = [await next(), await next(), await next()];
+    assert.equal(
+      raced.some((frame) => frame.result === true),
+      false,
+    );
+    assert.ok(raced.some((frame) => frame.result?.closed));
+
+    send('d', 'open');
+    assert.equal((await next()).slot, 'd:1');
+    send('d', 'execute', { operation: 'prepare' });
+    assert.equal((await next()).slot, 'd:1');
+    send('d', 'close');
+    const closed = await next();
+    assert.equal(closed.result.closed, true);
+    assert.equal(closed.result.checkpointError.kind, 'projectionUnavailable');
+
     send('b', 'close');
     assert.deepEqual(await next(), { kind: 'state', state: { checkpoint: true }, slot: 'b:1' });
     assert.equal((await next()).result.closed, true);

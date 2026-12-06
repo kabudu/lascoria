@@ -364,6 +364,7 @@ impl Worker {
                 session,
                 generation,
             } => {
+                let mut reason = json!({"kind":"contextClosed"});
                 if broker.alive() {
                     let closed = broker
                         .call(
@@ -378,14 +379,18 @@ impl Worker {
                         .as_ref()
                         .is_ok_and(|frame| frame.get("error").is_none())
                     {
-                        broker.stop().await;
+                        reason["closeUnconfirmed"] = json!(true);
+                    } else if let Ok(frame) = closed
+                        && let Some(error) = frame["result"].get("checkpointError")
+                    {
+                        reason["projectionFailure"] = error.clone();
                     }
                 }
                 crate::unsaved::interruption(
                     &broker.db.lock().unwrap(),
                     session,
                     *generation,
-                    json!({"kind":"contextClosed"}),
+                    reason,
                 );
                 broker.slots.lock().unwrap().remove(key);
             }

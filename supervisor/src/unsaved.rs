@@ -57,8 +57,13 @@ pub fn state(
             // Db::state only needs these command acknowledgements. Never retain unrelated
             // notifications or arbitrary payloads across a storage outage.
             let Some(
-                method @ ("turn/started" | "turn/completed" | "turn/unqueued" | "approval/resolved"
-                | "userInput/settled"),
+                method @ ("turn/started"
+                | "turn/completed"
+                | "turn/unqueued"
+                | "approval/resolved"
+                | "userInput/settled"
+                | "session/approvalModeChanged"
+                | "session/permissionProfileChanged"),
             ) = fact["method"].as_str()
             else {
                 continue;

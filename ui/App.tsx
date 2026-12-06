@@ -281,13 +281,15 @@ export function App() {
   const accountRequest = useRef(0);
   const accountAccepted = useRef(0);
   const lastAccount = useRef('');
+  const accountAuthenticated = useRef(false);
   async function refreshAccount() {
     const order = ++accountRequest.current;
     try {
       const next = await request<AccountStatus>('account/status');
       if (order < accountAccepted.current) return;
       accountAccepted.current = order;
-      // Polled every two seconds: keep the same object when nothing changed, so an idle
+      accountAuthenticated.current = next.authenticated;
+      // Keep the same object when nothing changed, so an idle
       // window does not re-render the whole workspace on every poll.
       const text = JSON.stringify(next);
       if (text !== lastAccount.current) {
@@ -302,6 +304,7 @@ export function App() {
       if (order >= accountAccepted.current) {
         accountAccepted.current = order;
         lastAccount.current = '';
+        accountAuthenticated.current = false;
         setAccount((previous) =>
           previous ? { ...previous, authenticated: false, unavailable: true } : null,
         );
@@ -319,7 +322,8 @@ export function App() {
       } catch {
         /* Account screen exposes reconnect without claiming a live credential. */
       } finally {
-        if (!cancelled) timer = setTimeout(pollAccount, 2000);
+        if (!cancelled)
+          timer = setTimeout(pollAccount, accountAuthenticated.current ? 15000 : 2000);
       }
     }
     void pollAccount();

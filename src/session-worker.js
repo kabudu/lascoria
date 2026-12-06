@@ -171,7 +171,7 @@ export async function createSession(send, onDeath, trustWorkspace = false) {
       stateTimer = undefined;
       send({ kind: 'state', state: snapshot(), facts: [...stateFacts.values()] });
       stateFacts.clear();
-    } else if (!stateTimer) stateTimer = setTimeout(() => publishState([], true), 25);
+    } else if (!stateTimer) stateTimer = setTimeout(() => publishState([], true), 100);
   }
   const commandFact = (event) => ({
     method: event.method,
@@ -272,11 +272,15 @@ export async function createSession(send, onDeath, trustWorkspace = false) {
       (event) => {
         if (ended || event.params?.sessionId !== sessionId) return;
         rememberSource(event);
-        // Cumulative traffic is useful for diagnostics, but retains no raw events.
+        // Advisory byte count. Estimate the envelope on high-frequency deltas
+        // so streaming need not re-encode text already decoded by the SDK.
         // A long-running turn can cross these historical thresholds with a current fold.
         eventCount = Math.min(eventCount + 1, Number.MAX_SAFE_INTEGER);
         eventBytes = Math.min(
-          eventBytes + Buffer.byteLength(JSON.stringify(event)),
+          eventBytes +
+            (event.method === 'item/delta' && typeof event.params.delta === 'string'
+              ? Buffer.byteLength(event.params.delta) + 64
+              : Buffer.byteLength(JSON.stringify(event))),
           Number.MAX_SAFE_INTEGER,
         );
         // Advisory: the session's invocable skills changed, so cached catalogs are stale.
@@ -436,7 +440,7 @@ export async function createSession(send, onDeath, trustWorkspace = false) {
         fold = child.fold;
       }
       const offset = params.offset ?? 0;
-      if (!Number.isInteger(offset) || offset < 0 || offset > 10000)
+      if (!Number.isSafeInteger(offset) || offset < 0)
         throw new ValidationError('Invalid transcript offset');
       const items = fold.items.list().sort(compareItems);
       return {

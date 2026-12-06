@@ -103,6 +103,7 @@ impl Lane {
 }
 
 struct Actor {
+    started_session: Option<String>,
     db: SharedDb,
     workers: HashMap<String, Worker>,
     node: String,
@@ -975,6 +976,7 @@ impl Actor {
                 "Lascoria keeps up to 100 sessions, including archived ones. Remove archived sessions in Data & backups, then start this one"
             );
             let session = Uuid::now_v7().to_string();
+            self.started_session = Some(session.clone());
             let mut managed = Value::Null;
             let mut managed_all: Option<Vec<Value>> = None;
             let workspace = if let Some(project) =
@@ -1665,6 +1667,7 @@ async fn supervisor_main() -> Result<()> {
     let permits = Arc::new(Semaphore::new(16));
     let broker = Arc::new(tokio::sync::Mutex::new(None));
     let make_actor = |target| Actor {
+        started_session: None,
         db: db.clone(),
         workers: HashMap::new(),
         node: node.clone(),
@@ -1757,7 +1760,7 @@ async fn supervisor_main() -> Result<()> {
             _ = tick.tick() => {
                 if !account_ready.load(std::sync::atomic::Ordering::SeqCst) { continue; }
                 let candidates: Vec<_> = {
-                    let ids = db.lock().unwrap().session_ids(true)?;
+                    let ids = db.lock().unwrap().recoverable_session_ids()?;
                     let lanes = lanes.lock().unwrap();
                     ids.iter().filter_map(|id| lanes.get(id).cloned()).collect()
                 };
@@ -1875,6 +1878,7 @@ async fn supervisor_main() -> Result<()> {
                         let workers = std::mem::take(&mut actor.workers);
                         for (session, worker) in workers {
                             let next = Actor {
+                                started_session: None,
                                 db: actor.db.clone(), workers: HashMap::from([(session.clone(), worker)]),
                                 node: actor.node.clone(), script: actor.script.clone(), broker: actor.broker.clone(),
                                 target: Some(session.clone()),
@@ -1882,14 +1886,13 @@ async fn supervisor_main() -> Result<()> {
                             lanes.lock().unwrap().insert(session, Lane::new(next));
                         }
                         // Failed starts also need a lane for explicit recovery.
-                        if let Ok(ids) = actor.db.lock().unwrap().session_ids(false) {
-                            let mut lanes = lanes.lock().unwrap();
-                            for session in ids {
-                                lanes.entry(session.clone()).or_insert_with(|| Lane::new(Actor {
+                        if let Some(session) = actor.started_session.take()
+                            && actor.row(&session).is_ok() {
+                                lanes.lock().unwrap().entry(session.clone()).or_insert_with(|| Lane::new(Actor {
+                                    started_session: None,
                                     db: actor.db.clone(), workers: HashMap::new(), node: actor.node.clone(),
                                     script: actor.script.clone(), broker: actor.broker.clone(), target: Some(session),
                                 }));
-                            }
                         }
                     }
                     let _ = call.response.send(result);

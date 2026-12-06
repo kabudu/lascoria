@@ -149,3 +149,11 @@ The five-minute macOS baseline with ten idle Muse sessions measured 220 MB physi
 - [x] Avoid reloading session-wide review data on task selection. Index the artifact lookup by session.
 - [x] Serialize Mission polling and discard reads invalidated by an action.
 - [x] Remove full session-document reads from startup lane registration and idle recovery discovery. The timings showed occasional contention, but did not establish the source of the slowest individual startup.
+
+### Independent review follow-up
+
+- The shared broker drains one write at a time and coalesces unsent state by session while retaining command acknowledgements. Closing a session can report an unavailable checkpoint without killing peers, and a close racing startup cannot return a ready session.
+- The desktop refreshes Mission when task or decision state changes. Write and delivery decisions still check current repository evidence. Full fingerprint reads use one blocking job per tree.
+- Live state updates are paced at 100 ms. The supervisor updates the session projection and matching receipts in one transaction. Account polling is less frequent once authenticated, and startup registers the new session directly.
+- Large transcript entries retain their identity and output links in the live tail. Provisional text shows the most recent segment. Transcript offsets follow the actual paginated collection.
+- The pinned SDK owns item and delta retention across the live session. This increment bounds presentation and transport queues. Long-lived SDK retention and an end-to-end latency target across platforms remain open.

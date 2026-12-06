@@ -227,38 +227,42 @@ export function ProjectMission({
       !state.review.terminal &&
       ['sending', 'accepted', 'applied'].includes(state.review.commandStatus));
 
-  async function load() {
-    setData(await request('mission/get', { projectId }));
-  }
   const observation = useRef(0);
+  const currentProject = useRef(projectId);
+  currentProject.current = projectId;
+  async function load() {
+    const observed = ++observation.current;
+    const value = await request('mission/get', { projectId });
+    if (observed === observation.current && currentProject.current === projectId) setData(value);
+  }
+  // Status already follows native events. Refresh when a mission turn or
+  // pending decision changes, instead of hashing the same trees on an interval.
+  const activity =
+    active && !exploring
+      ? JSON.stringify(
+          projectSessions.map((row) => [
+            row.id,
+            row.generation,
+            row.lifecycle,
+            row.state.current,
+            row.state.activeTurnId,
+            row.state.turns?.at(-1)?.terminal,
+            row.state.approvals?.map((entry) => entry.requested.approvalId),
+            row.state.userInputs?.map((entry) => entry.userInputId),
+          ]),
+        )
+      : '';
   useEffect(() => {
+    if (inFlight.current) return;
     let disposed = false;
-    let fetching = false;
-    const fetch = async () => {
-      if (fetching || inFlight.current) return;
-      fetching = true;
-      const observed = observation.current;
-      try {
-        const value = await request('mission/get', { projectId });
-        if (!disposed && observed === observation.current) setData(value);
-      } catch (error) {
-        if (!disposed && observed === observation.current) setError(String(error));
-      } finally {
-        fetching = false;
-      }
-    };
-    void fetch();
-    const timer =
-      active && !exploring
-        ? window.setInterval(() => {
-            if (!inFlight.current) void fetch();
-          }, 4500)
-        : undefined;
+    void load().catch((error) => {
+      if (!disposed) setError(String(error));
+    });
     return () => {
       disposed = true;
-      window.clearInterval(timer);
+      observation.current++;
     };
-  }, [projectId, active, exploring]);
+  }, [projectId, activity, exploring]);
   useEffect(() => {
     setNote('');
     setHandoffId('');

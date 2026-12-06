@@ -4,6 +4,8 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+- Isolate oversized shutdown checkpoints and slow output readers so other Muse sessions remain usable. Keep long transcript previews and Project layouts readable.
+
 - Keep other Muse sessions connected when a session produces too much output for the live view. Large transcripts load in smaller pages.
 - Reduce repeated transcript sorting, review-data requests and database work during session startup and recovery. Prevent stale Project Mission refreshes from replacing newer results.
 

@@ -820,22 +820,33 @@ export function taskOwner(task: Task, nodes: Task[]) {
     : `${kind} of ${parent.label}`;
 }
 
-/** Every native descendant of a task (subagents, workflows and their steps). */
-export function descendants(nodes: Task[], id: string): Task[] {
+function indexChildren(nodes: Task[]) {
   const children = new Map<string, Task[]>();
-  for (const n of nodes)
-    if (n.parentId) children.set(n.parentId, [...(children.get(n.parentId) ?? []), n]);
+  for (const n of nodes) {
+    if (!n.parentId) continue;
+    const group = children.get(n.parentId);
+    if (group) group.push(n);
+    else children.set(n.parentId, [n]);
+  }
+  return children;
+}
+
+function walkDescendants(children: Map<string, Task[]>, id: string, seen: Set<string>) {
   const out: Task[] = [];
-  const seen = new Set([id]);
   const stack = [...(children.get(id) ?? [])];
   while (stack.length) {
     const n = stack.pop()!;
-    if (seen.has(n.id)) continue; // Presentation never trusts parent links to be acyclic.
+    if (seen.has(n.id)) continue;
     seen.add(n.id);
     out.push(n);
-    stack.push(...(children.get(n.id) ?? []));
+    for (const child of children.get(n.id) ?? []) stack.push(child);
   }
   return out;
+}
+
+/** Every native descendant of a task (subagents, workflows and their steps). */
+export function descendants(nodes: Task[], id: string): Task[] {
+  return walkDescendants(indexChildren(nodes), id, new Set([id]));
 }
 
 /**
@@ -855,9 +866,12 @@ export function groupHidden(nodes: Task[], collapsed: string[] = [], keep: Set<s
       n = n.parentId ? byId.get(n.parentId) : undefined;
     }
   }
-  for (const root of collapsed)
-    if (byId.has(root))
-      for (const n of descendants(nodes, root)) if (!kept.has(n.id)) hidden.add(n.id);
+  const children = indexChildren(nodes);
+  for (const root of collapsed) {
+    if (!byId.has(root)) continue;
+    for (const n of walkDescendants(children, root, new Set([root])))
+      if (!kept.has(n.id)) hidden.add(n.id);
+  }
   return hidden;
 }
 

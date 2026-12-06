@@ -168,7 +168,7 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
         return Err("Request exceeds budget".into());
     }
     let duration = if operation == "status" {
-        Duration::from_millis(500)
+        Duration::from_millis(1500)
     } else if ["decision/evaluate", "decision/test"].contains(&operation) {
         // Vault (10s), two capture checks (10s each) and HTTP (20s), plus IPC overhead.
         Duration::from_secs(65)

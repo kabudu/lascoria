@@ -88,14 +88,14 @@ impl Dedicated {
                 FramedRead::new(stdout, LinesCodec::new_with_max_length(4 * 1024 * 1024));
             let mut reason = json!({"kind":"workerEof"});
             while let Some(line) = lines.next().await {
-                let frame: Value = match line.ok().and_then(|line| serde_json::from_str(&line).ok())
-                {
-                    Some(value) => value,
-                    None => {
-                        reason = json!({"kind":"invalidWorkerFrame"});
-                        break;
-                    }
-                };
+                let mut frame: Value =
+                    match line.ok().and_then(|line| serde_json::from_str(&line).ok()) {
+                        Some(value) => value,
+                        None => {
+                            reason = json!({"kind":"invalidWorkerFrame"});
+                            break;
+                        }
+                    };
                 match frame["kind"].as_str() {
                     Some("ready" | "fatal") => {
                         if let Some(tx) = ready_tx.take() {
@@ -114,7 +114,7 @@ impl Dedicated {
                             &db.lock().unwrap(),
                             &session,
                             generation,
-                            frame["state"].clone(),
+                            frame["state"].take(),
                             &frame["event"],
                             &frame["facts"],
                         ) {

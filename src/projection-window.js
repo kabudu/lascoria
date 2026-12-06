@@ -48,6 +48,21 @@ const PAGE_BYTES = 3 * 1024 * 1024;
 const itemSizes = new WeakMap();
 const bytes = (value) => Buffer.byteLength(JSON.stringify(value));
 
+function compactItem(item) {
+  const { itemId, turnId, recordedAt, kind, status, revision, outputRef, patchRef } = item;
+  return {
+    itemId,
+    turnId,
+    recordedAt,
+    kind,
+    status,
+    revision,
+    outputRef,
+    patchRef,
+    text: 'Open transcript history to inspect this large entry.',
+  };
+}
+
 export function previewWindow(items, accumulated) {
   let remaining = PREVIEW_BYTES;
   const visible = [];
@@ -55,30 +70,37 @@ export function previewWindow(items, accumulated) {
   const provisionalText = Object.create(null);
   for (let index = items.length - 1; index >= 0; index--) {
     const item = items[index];
+    let displayed = item;
     let itemBytes = itemSizes.get(item);
     if (itemBytes === undefined) {
       itemBytes = bytes(item) + 1;
       itemSizes.set(item, itemBytes);
     }
-    if (itemBytes > remaining) {
+    if (itemBytes > Math.min(remaining, 12 * 1024)) {
       previewLimited = true;
-      continue;
+      displayed = compactItem(item);
+      itemBytes = bytes(displayed) + 1;
     }
+    if (itemBytes > remaining) break;
     remaining -= itemBytes;
-    visible.push(item);
+    visible.push(displayed);
     const text = item.status === 'inProgress' ? accumulated(item.itemId) : undefined;
     if (text === undefined) continue;
-    // Slice before encoding so very large provisional strings cannot dominate frame construction.
-    let preview = text.slice(0, Math.min(remaining, 16384));
-    while (preview && bytes([item.itemId, preview]) + 1 > remaining)
-      preview = preview.slice(0, Math.floor(preview.length / 2));
-    if (preview.length < text.length) {
-      previewLimited = true;
-      preview = preview.replace(/[\uD800-\uDBFF]$/, '');
-    }
-    if (preview) {
-      remaining -= bytes([item.itemId, preview]) + 1;
-      provisionalText[item.itemId] = preview;
+    // Keep recent activity visible throughout long streams.
+    let length = Math.min(remaining, 2048);
+    while (length > 0) {
+      let suffix = text.slice(-length);
+      if (suffix.length < text.length) {
+        previewLimited = true;
+        suffix = '…' + suffix.replace(/^[\uDC00-\uDFFF]/, '');
+      }
+      const size = bytes([item.itemId, suffix]) + 1;
+      if (size <= remaining) {
+        provisionalText[item.itemId] = suffix;
+        remaining -= size;
+        break;
+      }
+      length = Math.floor(length / 2);
     }
   }
   return { items: visible.reverse(), provisionalText, previewLimited };
