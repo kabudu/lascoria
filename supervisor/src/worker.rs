@@ -85,7 +85,7 @@ impl Broker {
                 FramedRead::new(stdout, LinesCodec::new_with_max_length(4 * 1024 * 1024));
             let mut reason = json!({"kind":"brokerEof"});
             while let Some(frame) = frames.next().await {
-                let frame: Value =
+                let mut frame: Value =
                     match frame.ok().and_then(|line| serde_json::from_str(&line).ok()) {
                         Some(value) => value,
                         None => {
@@ -119,7 +119,7 @@ impl Broker {
                                 &database,
                                 &session,
                                 generation,
-                                frame["state"].clone(),
+                                frame["state"].take(),
                                 &Value::Null,
                                 &frame["facts"],
                             )

@@ -1262,6 +1262,8 @@ export function App() {
   useEffect(() => {
     setArtifactId('');
     setFresh(null);
+  }, [session?.id, task?.id]);
+  useEffect(() => {
     setReview({ artifacts: [], evidence: [] });
     let alive = true;
     if (session)
@@ -1275,7 +1277,7 @@ export function App() {
     return () => {
       alive = false;
     };
-  }, [session?.id, task?.id]);
+  }, [session?.id]);
   useEffect(() => {
     let alive = true;
     setFresh(null);
@@ -3394,6 +3396,11 @@ export function App() {
                               : 'Browse history'}
                           </button>
                         </div>
+                        {history === null && session.state.previewLimited === true && (
+                          <p className="muted">
+                            Large output is shortened in the live view. Browse history to see more.
+                          </p>
+                        )}
                         <label className="transcript-background toggle-switch">
                           <input
                             type="checkbox"

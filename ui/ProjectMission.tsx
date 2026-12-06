@@ -230,16 +230,23 @@ export function ProjectMission({
   async function load() {
     setData(await request('mission/get', { projectId }));
   }
+  const observation = useRef(0);
   useEffect(() => {
     let disposed = false;
-    const fetch = () =>
-      request('mission/get', { projectId })
-        .then((value) => {
-          if (!disposed && !inFlight.current) setData(value);
-        })
-        .catch((e) => {
-          if (!disposed) setError(String(e));
-        });
+    let fetching = false;
+    const fetch = async () => {
+      if (fetching || inFlight.current) return;
+      fetching = true;
+      const observed = observation.current;
+      try {
+        const value = await request('mission/get', { projectId });
+        if (!disposed && observed === observation.current) setData(value);
+      } catch (error) {
+        if (!disposed && observed === observation.current) setError(String(error));
+      } finally {
+        fetching = false;
+      }
+    };
     void fetch();
     const timer =
       active && !exploring
@@ -288,6 +295,7 @@ export function ProjectMission({
   ) {
     if (!data || inFlight.current) return;
     inFlight.current = true;
+    observation.current++;
     setBusy(true);
     setError('');
     const wire = { projectId, revision: data.plan.revision, ...params };

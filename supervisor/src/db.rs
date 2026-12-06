@@ -47,7 +47,12 @@ impl Db {
           CREATE TABLE IF NOT EXISTS presentation(id TEXT PRIMARY KEY, value TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS artifacts(id TEXT PRIMARY KEY, value TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS evidence(id TEXT PRIMARY KEY, value TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS decisions(id TEXT PRIMARY KEY, value TEXT NOT NULL);",
+          CREATE TABLE IF NOT EXISTS decisions(id TEXT PRIMARY KEY, value TEXT NOT NULL);
+          CREATE INDEX IF NOT EXISTS artifacts_session ON artifacts(json_extract(value,'$.sessionId'));
+          CREATE INDEX IF NOT EXISTS sessions_recoverable ON sessions(id)
+            WHERE json_extract(value,'$.lifecycle')='interrupted'
+              AND json_extract(value,'$.durability')='durable'
+              AND coalesce(json_extract(value,'$.attempts'),0)<2;",
         )?;
         db.execute_batch("PRAGMA user_version=4;")?;
         Ok(Self(db, uuid::Uuid::new_v4().to_string()))
@@ -131,6 +136,20 @@ impl Db {
         raw.map(|raw| serde_json::from_str(&raw).map_err(Into::into))
             .transpose()
     }
+    pub fn session_ids(&self, recoverable_only: bool) -> Result<Vec<String>> {
+        let sql = if recoverable_only {
+            "SELECT id FROM sessions WHERE json_extract(value,'$.lifecycle')='interrupted'
+              AND json_extract(value,'$.durability')='durable'
+              AND coalesce(json_extract(value,'$.attempts'),0)<2 ORDER BY rowid"
+        } else {
+            "SELECT id FROM sessions"
+        };
+        let mut statement = self.0.prepare_cached(sql)?;
+        Ok(statement
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn all(&self, table: &str) -> Result<Vec<Value>> {
         if ![
             "sessions",

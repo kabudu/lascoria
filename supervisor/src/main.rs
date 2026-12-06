@@ -1757,10 +1757,9 @@ async fn supervisor_main() -> Result<()> {
             _ = tick.tick() => {
                 if !account_ready.load(std::sync::atomic::Ordering::SeqCst) { continue; }
                 let candidates: Vec<_> = {
-                    let rows = db.lock().unwrap().all("sessions")?;
+                    let ids = db.lock().unwrap().session_ids(true)?;
                     let lanes = lanes.lock().unwrap();
-                    rows.iter().filter(|row| row["lifecycle"] == "interrupted" && row["durability"] == "durable" && row["attempts"].as_u64().unwrap_or(0) < 2)
-                        .filter_map(|row| lanes.get(row["id"].as_str()?).cloned()).collect()
+                    ids.iter().filter_map(|id| lanes.get(id).cloned()).collect()
                 };
                 for lane in candidates {
                     if tasks.len() >= 16 || lane.admission.available_permits() < 4 { continue; }
@@ -1883,10 +1882,9 @@ async fn supervisor_main() -> Result<()> {
                             lanes.lock().unwrap().insert(session, Lane::new(next));
                         }
                         // Failed starts also need a lane for explicit recovery.
-                        if let Ok(rows) = actor.db.lock().unwrap().all("sessions") {
+                        if let Ok(ids) = actor.db.lock().unwrap().session_ids(false) {
                             let mut lanes = lanes.lock().unwrap();
-                            for row in rows {
-                                let session = row["id"].as_str().unwrap().to_owned();
+                            for session in ids {
                                 lanes.entry(session.clone()).or_insert_with(|| Lane::new(Actor {
                                     db: actor.db.clone(), workers: HashMap::new(), node: actor.node.clone(),
                                     script: actor.script.clone(), broker: actor.broker.clone(), target: Some(session),

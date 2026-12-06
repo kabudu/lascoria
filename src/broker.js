@@ -3,12 +3,39 @@ import readline from 'node:readline';
 import { createSession } from './session-worker.js';
 const slots = new Map();
 let closing = false;
-const send = (value) => {
-  const line = JSON.stringify(value);
-  if (Buffer.byteLength(line) > 4 * 1024 * 1024) process.exit(1);
+const FRAME_LIMIT = 4 * 1024 * 1024;
+const write = (line) => {
   if (!process.stdout.write(line + '\n') && process.stdout.writableLength > 8 * 1024 * 1024)
     process.exit(1);
 };
+const send = (value) => write(JSON.stringify(value));
+function emitSlot(key, frame) {
+  const entry = slots.get(key);
+  if (!entry || entry.dead) return;
+  const line = JSON.stringify({ ...frame, slot: key });
+  if (Buffer.byteLength(line) <= FRAME_LIMIT) {
+    write(line);
+  } else if (frame.kind === 'response') {
+    // The operation may already have executed. Do not report it as rejected.
+    send({
+      kind: 'response',
+      slot: key,
+      id: frame.id,
+      error: { message: 'Muse reply exceeds the display limit' },
+    });
+  } else {
+    entry.dead = true;
+    send({
+      kind: 'death',
+      slot: key,
+      exit: {
+        kind: 'projectionUnavailable',
+        message: 'Muse session update exceeds the display limit',
+      },
+    });
+    void closeEntry(entry).catch(() => {});
+  }
+}
 const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 input.on('line', (line) => {
   if (closing || Buffer.byteLength(line) > 65536) process.exit(1);
@@ -24,7 +51,7 @@ input.on('line', (line) => {
         generation < 1
       )
         throw Error('Invalid broker slot');
-      const emit = (frame) => send({ ...frame, slot: key });
+      const emit = (frame) => emitSlot(key, frame);
       if (message.operation === 'open') {
         if (slots.has(key) || slots.size >= 10) throw Error('Broker slot limit or duplicate open');
         const reservation = { session: null, opening: null, dead: false };
@@ -34,14 +61,14 @@ input.on('line', (line) => {
             emit,
             (exit) => {
               if (slots.get(key) === reservation) {
-                reservation.dead = true;
                 emit({ kind: 'death', exit });
+                reservation.dead = true;
               }
             },
             message.request.trustWorkspace === true,
           );
           reservation.session = await reservation.opening;
-          if (closing || slots.get(key) !== reservation) {
+          if (closing || reservation.dead || slots.get(key) !== reservation) {
             await reservation.session.close();
             throw Error('Slot closed during initialization');
           }
@@ -53,10 +80,14 @@ input.on('line', (line) => {
       } else if (message.operation === 'close') {
         const entry = slots.get(key);
         if (entry) {
-          slots.delete(key);
-          await closeEntry(entry);
+          // Closing emits a final checkpoint. Keep the slot routable until it is sent.
+          try {
+            await closeEntry(entry);
+          } finally {
+            if (slots.get(key) === entry) slots.delete(key);
+          }
         }
-        emit({ kind: 'response', id: message.id, result: { closed: true } });
+        send({ kind: 'response', slot: key, id: message.id, result: { closed: true } });
       } else {
         const entry = slots.get(key);
         if (!entry?.session || entry.dead) throw Error('Session context unavailable');
@@ -67,7 +98,7 @@ input.on('line', (line) => {
         kind: 'response',
         slot: message?.slot,
         id: message?.id,
-        error: { message: error.message },
+        error: { message: error.message.slice(0, 4096) },
       });
     }
   })();

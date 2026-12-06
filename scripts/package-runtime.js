@@ -80,6 +80,7 @@ for (const name of [
   'broker.js',
   'auth-worker.js',
   'session-worker.js',
+  'projection-window.js',
   'permissions.js',
   'permission-probe.js',
   'runtime.js',

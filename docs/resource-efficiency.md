@@ -139,3 +139,13 @@ These changes bound the amount of JSON Rust deserializes or copies on these path
 - [x] Measure isolated live subscription account overhead with zero sessions on d86fe15. Over 61 samples, the signed-in account worker and Muse host averaged 51.7 MB RSS and 0.21% of one core. The entire headless control tree averaged 62.8 MB RSS and 0.29% of one core. The signed-out control tree averaged 14.9 MB RSS and 0.06% of one core. This paired sample covers authentication polling without model requests. It excludes the GUI, physical footprint, and concurrent tasks.
 - [x] Complete five-minute signed-out packaged runtime baselines for Windows and Linux on 0b0904d. Both hosted runs passed all gates with ten echo sessions and zero errors. Windows averaged 42.8 MB control working set, 1.20 GB including Muse, and 3.44% of one core for the full tree. Linux averaged 87.3 MB control RSS, 3.00 GB including Muse, and 5.92% of one core for the full tree. Status p95 was 6.63 ms on Windows and 7.49 ms on Linux. [Hosted evidence](https://github.com/kabudu/lascoria/actions/runs/45267543756)
 - [ ] Complete Windows and Linux native GUI and hardware baselines. Repeat the macOS native observation and measure signed-in GUI use with active and waiting workloads.
+
+## v0.7.1 performance review follow-up
+
+The five-minute macOS baseline with ten idle Muse sessions measured 220 MB physical footprint for Lascoria and 860 MB for the complete process tree. Lascoria used 0.12% of one CPU core, with the full tree at 12.73%. Status reads had a 2.47 ms p95. The run used the installed release, an isolated state directory, and the Muse echo provider.
+
+- [x] Bound live transcript payloads by encoded size, split history into byte-bounded pages, and isolate oversized updates to the affected slot. The SDK fold retains the underlying data and output references.
+- [x] Maintain the latest 100 items incrementally, rebuilding after replay, gap repair or a visible revision that changes ordering. Cache turn summaries between turn events.
+- [x] Avoid reloading session-wide review data on task selection. Index the artifact lookup by session.
+- [x] Serialize Mission polling and discard reads invalidated by an action.
+- [x] Remove full session-document reads from startup lane registration and idle recovery discovery. The timings showed occasional contention, but did not establish the source of the slowest individual startup.

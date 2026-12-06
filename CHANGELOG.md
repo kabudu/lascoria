@@ -4,6 +4,9 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+- Keep other Muse sessions connected when a session produces too much output for the live view. Large transcripts load in smaller pages.
+- Reduce repeated transcript sorting, review-data requests and database work during session startup and recovery. Prevent stale Project Mission refreshes from replacing newer results.
+
 ## 0.7.1 - 2026-12-02
 
 - Keep active Muse turns connected when diagnostic traffic grows, so pending questions and approvals remain actionable.
