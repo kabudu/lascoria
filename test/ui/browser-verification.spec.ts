@@ -126,7 +126,7 @@ test('browser verification captures before launch, then routes a native browser 
           status: 'applied',
           result: {
             setup: 'dormant',
-            refused: 'launch.remote_session',
+            refused: 'setup.not_local_interactive',
             message: 'Computer Use runs only in a local session on this Mac.',
           },
         };
@@ -240,7 +240,9 @@ test('browser verification captures before launch, then routes a native browser 
   await page.getByRole('button', { name: 'Enable Computer Use' }).click();
   await page.getByRole('button', { name: 'Set up Computer Use' }).click();
   await expect(
-    page.getByRole('status').filter({ hasText: 'only in a local session' }),
+    page
+      .getByRole('status')
+      .filter({ hasText: 'Muse could not confirm an interactive Mac session' }),
   ).toBeVisible();
   await page.getByRole('button', { name: 'Open preview myself' }).click();
   await expect(

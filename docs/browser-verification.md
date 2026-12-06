@@ -31,6 +31,7 @@ Screenshot evidence uses journal schema 5 so older Lascoria binaries cannot open
 
 Muse 1.4.25 withholds Computer Use unless its experimental gate is enabled. Isolated Echo and Meta hosts grant the capability when the Muse process receives `MUSE_EXPERIMENTAL_CUA=1`. Lascoria negotiates it only after the user enables it for one idle macOS session, and respects an explicit environment opt-out. Enabling or turning it off reconnects only that session. Muse requires an unlocked local Mac session to start its helper and handles its own macOS permission requests. Turning it off in Lascoria removes access for that session without changing macOS grants. If setup is unavailable or refused, developers can capture the revision, open the loopback preview themselves, and record the result in Evidence. See the [Muse setup protocol](https://meta-models.github.io/muse-code-sdk/1.4/generated/msp/methods/computerusesetup-read/).
 
+Muse Code 1.4.25-R9361.1 returned `setup.not_local_interactive` in isolated packaged macOS QA on an unlocked graphical console. Direct SDK requests to `computerUseSetup/check` and `computerUseSetup/start` reproduced the refusal outside Lascoria with the SDK setup capabilities granted. This occurs at Muse setup before it requests macOS permissions. A separate authenticated trial hit the subscription limit. Live Muse acceptance requires both successful setup and available subscription quota.
 
 ## Live tab companion
 
@@ -51,4 +52,5 @@ The companion shares video only from the selected tab. It sends small JPEG thumb
 - [x] Exercise the native bridge's origin and capability checks, one-time pairing, bounded frames, and matching focus acknowledgements through HTTP.
 - [x] Run the companion in headed Chromium with two tabs at the same URL. Verify real frames change with the linked page and focus raises the linked tab after the other tab was selected.
 - [x] Verify the packaged macOS Browser card with a controlled local check. Pair through the real Chromium popup, observe the live image in the native inspector, select a second tab at the identical URL, and use the native card to raise the shared tab. Verify unlink restores the preview action.
-- [ ] Repeat the tab-link workflow with a live, authenticated Muse Computer Use run. Validate Edge separately.
+- [x] Repeat controlled tab pairing and exact-tab focus in stable Microsoft Edge on macOS with the packaged desktop app. Verify the native preview updates when the linked page changes.
+- [ ] Repeat the tab-link workflow with a live, authenticated Muse Computer Use run.

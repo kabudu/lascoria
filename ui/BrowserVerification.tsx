@@ -53,6 +53,7 @@ export function BrowserVerification({
   const starting = setup?.setup === 'inProgress';
   const restartRequired = setup?.setup === 'restartRequired';
   const setupUnconfirmed = setup?.setup === 'unconfirmed';
+  const localSessionRefused = setup?.refused === 'setup.not_local_interactive';
 
   useEffect(() => {
     let active = true;
@@ -121,16 +122,25 @@ export function BrowserVerification({
       )}
       {!ready && !manualPreview ? (
         <>
-          <p>
-            {canOptIn
-              ? 'Enable Muse Computer Use for this session. Lascoria will reconnect the session before setup.'
-              : restartRequired
-                ? 'Reconnect this session so Muse can use the macOS permissions you granted.'
-                : starting
-                  ? 'Complete the setup in macOS, then refresh the status.'
-                  : 'Set up Muse Computer Use while your Mac is unlocked. Muse may ask for permission to see and control the browser.'}
-          </p>
-          {setup?.refused && setup.message && <p role="status">{setup.message.slice(0, 500)}</p>}
+          {localSessionRefused ? (
+            <p role="status">
+              Muse could not confirm an interactive Mac session. You can open the preview yourself
+              and record the result in Evidence.
+            </p>
+          ) : (
+            <p>
+              {canOptIn
+                ? 'Enable Muse Computer Use for this session. Lascoria will reconnect the session before setup.'
+                : restartRequired
+                  ? 'Reconnect this session so Muse can use the macOS permissions you granted.'
+                  : starting
+                    ? 'Complete the setup in macOS, then refresh the status.'
+                    : 'Set up Muse Computer Use while your Mac is unlocked. Muse may ask for permission to see and control the browser.'}
+            </p>
+          )}
+          {!localSessionRefused && setup?.refused && setup.message && (
+            <p role="status">{setup.message.slice(0, 500)}</p>
+          )}
           <div className="row">
             <button
               className="primary"
@@ -501,65 +511,61 @@ export function BrowserTaskCard({
         {!tab?.frame && thumbnail && <img src={thumbnail.src} alt="" />}
       </button>
       {tab?.focusResult === 'failed' && <p role="status">Could not focus the linked tab.</p>}
-      <div className="browser-card-screenshot">
-        {pairing &&
-          (tab?.paired ? (
-            <small>{tab.frame ? 'Live tab preview' : 'Tab linked · Waiting for a frame'}</small>
-          ) : (
-            <div className="browser-card-pairing">
-              <label>
-                Pairing code
-                <input readOnly value={pairing.code} onFocus={(event) => event.target.select()} />
-              </label>
-              <small>
-                On the preview tab, open Lascoria Browser Companion and paste this code.
-              </small>
-            </div>
-          ))}
-        <div className="row">
-          {pairing ? (
-            <button
-              className="quiet-button"
-              type="button"
-              onClick={() => {
-                setPairing(undefined);
-                setTab(undefined);
-                setMessage('');
-              }}
-            >
-              {tab?.paired ? 'Unlink tab' : 'Cancel link'}
-            </button>
-          ) : (
-            <button
-              className="quiet-button"
-              type="button"
-              disabled={starting}
-              onClick={() => void beginPairing()}
-            >
-              {starting ? 'Opening link…' : 'Link live tab'}
-            </button>
-          )}
-          {pairing && !tab?.paired && (
-            <button
-              className="quiet-button"
-              type="button"
-              onClick={() => {
-                void invoke('browser_tab_open_companion').catch((error) =>
-                  setMessage(String(error)),
-                );
-              }}
-            >
-              Companion files
-            </button>
-          )}
-        </div>
-      </div>
-      {canShowScreenshot && (
-        <div className="browser-card-screenshot">
-          {thumbnail && !tab?.frame && (
-            <small>Saved screenshot · {new Date(thumbnail.createdAtMillis).toLocaleString()}</small>
-          )}
-          <div className="row">
+      {pairing &&
+        (tab?.paired ? (
+          !tab.frame && (
+            <small className="browser-card-caption">Tab linked · Waiting for a frame</small>
+          )
+        ) : (
+          <div className="browser-card-pairing">
+            <label>
+              Pairing code
+              <input readOnly value={pairing.code} onFocus={(event) => event.target.select()} />
+            </label>
+            <small>On the preview tab, open Lascoria Browser Companion and paste this code.</small>
+          </div>
+        ))}
+      {thumbnail && !tab?.frame && (
+        <small className="browser-card-caption">
+          Saved screenshot · {new Date(thumbnail.createdAtMillis).toLocaleString()}
+        </small>
+      )}
+      <div className="row browser-card-controls">
+        {pairing ? (
+          <button
+            className="quiet-button"
+            type="button"
+            onClick={() => {
+              setPairing(undefined);
+              setTab(undefined);
+              setMessage('');
+            }}
+          >
+            {tab?.paired ? 'Unlink tab' : 'Cancel link'}
+          </button>
+        ) : (
+          <button
+            className="quiet-button"
+            type="button"
+            disabled={starting}
+            onClick={() => void beginPairing()}
+          >
+            {starting ? 'Opening link…' : 'Link live tab'}
+          </button>
+        )}
+        {pairing && !tab?.paired && (
+          <button
+            className="quiet-button"
+            type="button"
+            onClick={() => {
+              void invoke('browser_tab_open_companion').catch((error) => setMessage(String(error)));
+            }}
+          >
+            Companion files
+          </button>
+        )}
+        {canShowScreenshot && (
+          <>
             <button
               type="button"
               className="quiet-button"
@@ -585,9 +591,9 @@ export function BrowserTaskCard({
                 Hide
               </button>
             )}
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </div>
       {message && <p role="status">{message}</p>}
     </section>
   );

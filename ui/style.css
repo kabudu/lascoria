@@ -1769,7 +1769,7 @@ main {
 }
 .browser-card-action small,
 .browser-card-page > span,
-.browser-card-screenshot small {
+.browser-card-caption {
   display: block;
   color: var(--muted);
 }
@@ -1777,13 +1777,14 @@ main {
   display: block;
   flex-basis: 100%;
   width: 100%;
-  max-height: clamp(104px, calc(24vh - 52px), 160px);
+  max-height: clamp(84px, 18vh, 128px);
   object-fit: contain;
   border-radius: 6px;
 }
-.browser-card-screenshot {
-  display: grid;
-  gap: 4px;
+.browser-card-controls {
+  flex-wrap: wrap;
+
+  gap: 4px 8px;
 }
 .browser-task-card > p {
   margin: 0;
