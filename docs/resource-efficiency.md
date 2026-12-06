@@ -1,5 +1,14 @@
 # Resource efficiency (R11)
 
+## Muse SDK heap and status latency (6 December)
+
+- [x] Reproduce duplicate text retention in SDK 1.4.25. In a synthetic test with 256 completed 64 KiB items, post-GC heap growth was about 32 MiB, including 16 MiB of text retained in delta accumulators.
+- [x] Drop a streamed text accumulator in the packaged SDK when a newer terminal revision supplies identical text. Preserve the original item, other streamed fields, unmatched text and stale-revision handling. Packaging verifies the upstream module hash and records the patched hash in runtime provenance. The packaged-fold regression checks active streaming, stale and duplicate terminal events, and the final item after replay. Repeating the synthetic heap probe with the packaged copy measured about 16 MiB of retained final text and zero duplicate text accumulators.
+- [x] Make the portable Echo benchmark report full and version-aware status reads separately, with p50/p95/p99 and response sizes. After the idle sample, measure full status reads during three waves of concurrent turns. A manual hosted run executes three trials per platform, with a five-minute idle observation in the first trial.
+- [x] Run the packaged benchmark smoke on macOS arm64. Full and version-aware settled reads measured 3.59 ms and 0.91 ms p95 respectively, with no errors across 600 requests. All 30 concurrent turns completed, and the 48 full status samples taken during those waves measured 378 ms p95. The one-second idle sample is a smoke check. The current and previous settled observations differed substantially in host load, so the comparison cannot establish a latency improvement.
+- [ ] Record the three-platform results and diagnose sustained full-status latency under concurrent load. The settled full-status target remains 100 ms p95. Native UI latency and long active streams need separate trials.
+- [ ] Verify sustained live heap growth with long Muse sessions and upstream the SDK fix. Final transcript items and active or unsuperseded deltas still have a memory cost.
+
 Status: first current-build baselines, macOS only, 17–18 October 2026. Windows and Linux baselines, hidden/minimised/closed-window, active-streaming, sleep/wake and live-provider workloads are still open, so the R11 gate in [release readiness](release-readiness.md) stays open.
 
 ## Method

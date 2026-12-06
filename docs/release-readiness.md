@@ -215,6 +215,8 @@ Verified first-party contracts (15 October 2026; recheck before implementation):
 
 ### R11 - Whole-application resource efficiency review
 
+The [SDK heap and status latency checklist](resource-efficiency.md#muse-sdk-heap-and-status-latency-6-december) tracks the current follow-up.
+
 Added 15 October at the user's request. Efficiency is a release requirement. Measure the experience users actually pay for on their machines, including every descendant process; report Lascoria overhead and Muse/tool costs separately without omitting the latter from the total.
 
 - [ ] Establish repeatable release-build CPU/memory baselines for macOS, Windows and Linux on documented reference hardware. Count the GUI/WebKit or WebView2 renderers, Rust supervisor, Node account/SDK workers, native Muse hosts, tools and retained background processes. Record versions, process identities, sample interval, machine load and session/workload counts.

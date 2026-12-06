@@ -42,7 +42,7 @@ jobs:
       - run: cargo test --manifest-path supervisor/Cargo.toml
       - run: cargo test --manifest-path src-tauri/Cargo.toml
       - name: Portable projection and provider tests
-        run: node --test test/presentation.test.js test/diagnostics.test.js test/provider.test.js test/release.test.js test/release-version.test.js test/publish-release.test.js test/release-recovery.test.js test/macos-stapling.test.js test/macos-ticket.test.js test/macos-universal.test.js test/permissions.test.js test/muse-bootstrap.test.js
+        run: node --test test/packaged-sdk.test.js test/presentation.test.js test/diagnostics.test.js test/provider.test.js test/release.test.js test/release-version.test.js test/publish-release.test.js test/release-recovery.test.js test/macos-stapling.test.js test/macos-ticket.test.js test/macos-universal.test.js test/permissions.test.js test/muse-bootstrap.test.js
       - name: Bootstrap the verified pinned Muse for native permission checks
         shell: bash
         run: |
@@ -62,9 +62,18 @@ jobs:
         run: |
           node scripts/package-native-qa.js
           & .dev/native-qa/runtime/node.exe .dev/native-qa/testing/windows-smoke.js .dev/native-qa --fixture
-      - name: Observe runtime resources for ten idle sessions
-        if: github.event_name == 'workflow_dispatch' && runner.os != 'macOS'
+      - name: Measure ten-session runtime latency and idle resources
+        if: github.event_name == 'workflow_dispatch'
         shell: bash
         run: |
-          SCH_BENCH_RUNTIME=".dev/bundle-runtime" SCH_BENCH_SESSIONS=10 SCH_BENCH_IDLE_SECONDS=300 SCH_BENCH_OUTPUT="$RUNNER_TEMP/runtime-baseline.json" node testing/stage-c-benchmark.js
-          node --input-type=module -e 'import fs from "node:fs"; const r = JSON.parse(fs.readFileSync(process.argv[1])); const { supervisor, ...reference } = r.reference; console.log(JSON.stringify({ reference, workload: r.workload, snapshot: r.snapshot, burst: r.burst, idle: { ...r.idle, processTree: undefined }, gates: r.gates, limitations: r.limitations }, null, 2));' "$RUNNER_TEMP/runtime-baseline.json"
+          result=0
+          for trial in 1 2 3; do
+            output="$RUNNER_TEMP/runtime-baseline-$trial.json"
+            idle=10
+            if [ "$trial" = 1 ]; then idle=300; fi
+            SCH_BENCH_RUNTIME=".dev/bundle-runtime" SCH_BENCH_SESSIONS=10 SCH_BENCH_IDLE_SECONDS="$idle" SCH_BENCH_OUTPUT="$output" node testing/stage-c-benchmark.js || result=1
+            if [ -f "$output" ]; then
+              node --input-type=module -e 'import fs from "node:fs"; const r = JSON.parse(fs.readFileSync(process.argv[1])); const { supervisor, ...reference } = r.reference; console.log(JSON.stringify({ reference, workload: r.workload, snapshot: r.snapshot, burst: r.burst, conditional: r.conditional, concurrentTurns: r.concurrentTurns, idle: { ...r.idle, processTree: undefined }, gates: r.gates, limitations: r.limitations }, null, 2));' "$output"
+            fi
+          done
+          exit "$result"

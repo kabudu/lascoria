@@ -65,6 +65,7 @@ const summary = (xs) => ({
   count: xs.length,
   p50Ms: quantile(xs, 0.5),
   p95Ms: quantile(xs, 0.95),
+  p99Ms: quantile(xs, 0.99),
   maxMs: Math.max(...xs),
 });
 async function inventory() {
@@ -201,35 +202,55 @@ try {
     if (i === 99) throw Error('Echo turns did not settle');
     await delay(100);
   }
-  const latency = [];
-  const burstStart = performance.now();
-  let failures = 0;
-  let maximumResponseBytes = 0;
-  // Three seconds, 100 scheduled snapshot reads/sec, at most four in flight.
-  const inFlight = new Set();
-  for (let n = 0; n < 300; n++) {
-    await delay(Math.max(0, burstStart + n * 10 - performance.now()));
-    if (inFlight.size >= 4) await Promise.race(inFlight);
-    const job = (async () => {
-      const start = performance.now();
-      try {
-        const result = await request(directory, 'status');
-        verify(result);
-        maximumResponseBytes = Math.max(
-          maximumResponseBytes,
-          Buffer.byteLength(JSON.stringify(result)),
-        );
-      } catch {
-        failures++;
-      } finally {
-        latency.push(performance.now() - start);
-      }
-    })();
-    inFlight.add(job);
-    job.finally(() => inFlight.delete(job));
+  async function measureReads(since) {
+    const latency = [];
+    const burstStart = performance.now();
+    let failures = 0;
+    let unchanged = 0;
+    let maximumResponseBytes = 0;
+    // Three seconds, 100 scheduled snapshot reads/sec, at most four in flight.
+    const inFlight = new Set();
+    for (let n = 0; n < 300; n++) {
+      await delay(Math.max(0, burstStart + n * 10 - performance.now()));
+      if (inFlight.size >= 4) await Promise.race(inFlight);
+      const job = (async () => {
+        const start = performance.now();
+        try {
+          const result = await request(directory, 'status', since ? { since } : {});
+          latency.push(performance.now() - start);
+          if (result.unchanged) {
+            assert.equal(result.version, since);
+            assert.equal(result.pid, daemon.pid);
+            unchanged++;
+          } else {
+            verify(result);
+          }
+          maximumResponseBytes = Math.max(
+            maximumResponseBytes,
+            Buffer.byteLength(JSON.stringify(result)),
+          );
+        } catch {
+          failures++;
+        }
+      })();
+      inFlight.add(job);
+      void job.finally(() => inFlight.delete(job));
+    }
+    await Promise.all(inFlight);
+    const elapsedMs = performance.now() - burstStart;
+    return {
+      latency: summary(latency),
+      burst: {
+        elapsedMs,
+        achievedReadsPerSecond: 300000 / elapsedMs,
+        failures,
+        maximumResponseBytes,
+        unchanged,
+      },
+    };
   }
-  await Promise.all(inFlight);
-  const burstElapsedMs = performance.now() - burstStart;
+  const full = await measureReads();
+  const conditional = await measureReads((await request(directory, 'status')).version);
   if (guiBinary) {
     if (platform() !== 'darwin')
       throw Error('Native GUI cohort benchmark currently requires macOS');
@@ -283,6 +304,60 @@ try {
   const stableProcessTree = samples.every(
     (sample) => sample.length === baseline.length && sample.every((p) => baselineById.has(p.pid)),
   );
+  const activeReads = [];
+  const waves = [];
+  const turnIds = new Map();
+  async function sampleActiveStatus() {
+    const start = performance.now();
+    const state = await request(directory, 'status', {}, undefined, 5000);
+    activeReads.push(performance.now() - start);
+    assert.deepEqual(
+      state.sessions.map((row) => row.id),
+      ids,
+    );
+    assert.ok(state.sessions.every((row) => row.generation === 1));
+    return state.sessions.every((row) =>
+      row.state.turns.some(
+        (turn) => turn.turnId === turnIds.get(row.id) && turn.terminal === 'completed',
+      ),
+    );
+  }
+  for (let wave = 0; wave < 3; wave++) {
+    const start = performance.now();
+    let admitted = false;
+    const dispatch = Promise.allSettled(
+      ids.map((sessionId) =>
+        request(directory, 'turn', {
+          sessionId,
+          text: `Echo wave ${wave + 1} ${'X'.repeat(2000)}`,
+        }),
+      ),
+    ).then((receipts) => {
+      admitted = true;
+      return receipts;
+    });
+    try {
+      do {
+        await sampleActiveStatus();
+        if (!admitted) await delay(20);
+      } while (!admitted);
+      for (const [i, receipt] of (await dispatch).entries()) {
+        if (receipt.status === 'rejected') throw receipt.reason;
+        assert.ok(['applied', 'accepted'].includes(receipt.value.status));
+        assert.equal(typeof receipt.value.result.turnId, 'string');
+        turnIds.set(ids[i], receipt.value.result.turnId);
+      }
+      for (;;) {
+        if (await sampleActiveStatus()) break;
+        assert.ok(performance.now() - start < 30000, 'Echo wave did not settle');
+        await delay(20);
+      }
+      waves.push(performance.now() - start);
+    } finally {
+      await dispatch;
+    }
+  }
+  verify(await request(directory, 'status'));
   const control = (p) => p.pid === daemon.pid || p.ppid === daemon.pid;
   const webkit = (p) => p.name.startsWith('com.apple.WebKit.') && !foreignWebKit.has(p.pid);
   const guiProcess = (p) => p.pid === guiPid || webkit(p);
@@ -317,13 +392,10 @@ try {
       sampleIntervalSeconds: sampleInterval,
     },
     start: summary(startTimes),
-    snapshot: summary(latency),
-    burst: {
-      elapsedMs: burstElapsedMs,
-      achievedReadsPerSecond: (300 / burstElapsedMs) * 1000,
-      failures,
-      maximumResponseBytes,
-    },
+    snapshot: full.latency,
+    burst: full.burst,
+    conditional,
+    concurrentTurns: { wavesMs: waves, fullStatus: summary(activeReads) },
     idle: {
       elapsedSeconds,
       sampleCount: samples.length,
@@ -374,15 +446,18 @@ try {
       idleControlCpu: cpu(control) < 1,
       idleControlRss: rss(control) < 300_000_000,
       fullFiveMinuteObservation: seconds >= 300,
-      snapshotP95Under100ms: quantile(latency, 0.95) < 100,
-      noErrors: failures === 0,
+      snapshotP95Under100ms: full.latency.p95Ms !== null && full.latency.p95Ms < 100,
+      conditionalP95Under100ms:
+        conditional.latency.p95Ms !== null && conditional.latency.p95Ms < 100,
+      conditionalReadsExercised: conditional.burst.unchanged > 0,
+      noErrors: full.burst.failures === 0 && conditional.burst.failures === 0,
     },
     limitations: [
       'CPU uses cumulative process time at platform resolution; direct children of the supervisor are classified as SDK workers. Windows reports working set as RSS.',
       guiPid
         ? `GUI cohort includes every WebKit process that appeared after launch; ${foreignWebKit.size} pre-existing WebKit processes of other apps were excluded. Another WebKit app starting during observation would be charged to the GUI and fail the stable-tree gate. Native GUI uses ${sessionCount} sessions with one turn each, not the fifty-node synthetic workload.`
         : 'No GUI is represented.',
-      'No live-provider latency, native view-update stream, 100000-item runtime history or developer usefulness trial is represented. Snapshot requests are reads, not Muse view updates.',
+      'Concurrent turns use deterministic Echo instead of a live provider. They do not represent long streaming responses, 100000-item history or native GUI paint.',
     ],
   };
   await mkdir(dirname(output), { recursive: true });
@@ -417,6 +492,8 @@ if (
   report &&
   (!report.gates.noErrors ||
     !report.gates.stableProcessTree ||
+    !report.gates.conditionalReadsExercised ||
+    report.conditional.burst.achievedReadsPerSecond < 90 ||
     report.burst.achievedReadsPerSecond < 90 ||
     (process.env.SCH_BENCH_ENFORCE === '1' && !Object.values(report.gates).every(Boolean)))
 )
