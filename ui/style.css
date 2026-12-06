@@ -3271,11 +3271,17 @@ dialog.settings-dialog[open] {
   inset: 78px 26px auto;
   z-index: auto;
   pointer-events: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, min(580px, 40vw));
+  column-gap: 24px;
+  align-items: start;
 }
 .workspace-chrome > .workspace-title {
   position: relative;
   inset: auto;
   z-index: auto;
+  min-width: 0;
+  flex-wrap: wrap;
 }
 .workspace-chrome > .workspace-title > :first-child {
   position: relative;
@@ -3286,7 +3292,12 @@ dialog.settings-dialog[open] {
   z-index: 21;
 }
 .workspace-chrome > .surface-toolbar {
-  top: -6px;
+  position: relative;
+  inset: auto;
+  transform: none;
+  width: 100%;
+  min-width: 0;
+  justify-self: start;
   pointer-events: auto;
 }
 .workspace-chrome > .workspace-title:has(.project-context[open]) > :first-child {
