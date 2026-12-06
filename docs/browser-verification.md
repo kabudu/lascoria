@@ -20,6 +20,8 @@ The preview address is an input constraint for the verification task. Muse and t
 - [x] Keep selected PNG or JPEG screenshots with the browser run and its original snapshot. Preview one at a time and remove them explicitly. The journal retains up to three images per run, 2 MiB per image and 24 MiB total. Backups created before removal can still contain the image.
 - [x] Save the ordered browser steps with each completed check so a developer can reuse them on a later revision or copy them into another check in that session. The pinned host provides observed action descriptions and batch step numbers. The developer supplies the repeatable steps and Muse interprets them on each run.
 - [x] Surface ownership changes reported by Muse and show the current holder in the one-time takeover approval. Preserve Muse's lock and consent rules.
+- [x] Add a Browser card in the task inspector with the reported page details, current check state, a local preview action and an optional saved screenshot. Fetch screenshot data only when requested.
+- [ ] Verify live mini-view frames and exact tab focus when the stable Muse host exposes a supported preview and tab identity. The experimental preview schema is ahead of the pinned stable host.
 - [ ] Verify genuine browser ownership and takeover through two isolated Muse sessions, including decline, an approved handoff and release.
 - [ ] Run physical native visual and permission QA on an unlocked Mac, including narrow windows, light and dark themes, control and focus states, and screenshot selection and removal.
 

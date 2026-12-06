@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { request } from './api';
-import type { BrowserCheck, Json, SessionRow } from './types';
+import type { BrowserCheck, Json, SessionRow, Task } from './types';
 
 export function BrowserVerification({
   session,
@@ -305,15 +305,170 @@ export function BrowserVerification({
   );
 }
 
+type ScreenshotScope = { sessionId: string; turnId: string; artifactId: string };
+type SavedScreenshot = { id: string; createdAtMillis: number };
+
+async function readScreenshot(scope: ScreenshotScope, screenshotId: string) {
+  const image = await request('browser/screenshotRead', { ...scope, screenshotId });
+  if (!['image/png', 'image/jpeg'].includes(image.mediaType)) throw Error('Unsupported screenshot');
+  return `data:${image.mediaType};base64,${image.base64}`;
+}
+
+export function BrowserTaskCard({
+  check,
+  session,
+  status,
+  ownsBrowser,
+  canShowScreenshot,
+}: {
+  check: BrowserCheck;
+  session: SessionRow;
+  status: Task['status'];
+  ownsBrowser: boolean;
+  canShowScreenshot: boolean;
+}) {
+  const [thumbnail, setThumbnail] = useState<{ src: string; createdAtMillis: number }>();
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const active = session.state.current && session.state.activeTurnId === check.turnId;
+  const approvals = active
+    ? (session.state.approvals ?? []).filter((entry) => entry.requested?.turnId === check.turnId)
+    : [];
+  // These are the current approval's observations. Discard them when it resolves or the turn changes.
+  const facts = approvals.findLast((entry) => entry.requested?.cuaCardFacts?.page)?.requested
+    .cuaCardFacts;
+  const needsInput =
+    active &&
+    (approvals.length > 0 ||
+      (session.state.userInputs ?? []).some((input) => input.turnId === check.turnId));
+  const label = needsInput
+    ? 'Needs input'
+    : active
+      ? ownsBrowser
+        ? 'Browser in use'
+        : 'Checking'
+      : status === 'completed'
+        ? 'Finished'
+        : status === 'failed' || status === 'rejected'
+          ? 'Failed'
+          : status === 'cancelled'
+            ? 'Stopped'
+            : 'Status unavailable';
+  const host = (() => {
+    try {
+      return new URL(check.url).host;
+    } catch {
+      return check.url;
+    }
+  })();
+  const reportedHost =
+    typeof facts?.page?.hostAscii === 'string' && facts.page.hostAscii.trim().slice(0, 253);
+  const title = typeof facts?.windowTitle === 'string' && facts.windowTitle.trim().slice(0, 160);
+
+  async function showScreenshot() {
+    setBusy(true);
+    setMessage('');
+    try {
+      const scope = { sessionId: session.id, turnId: check.turnId, artifactId: check.artifactId };
+      const { images } = await request<{ images: SavedScreenshot[] }>(
+        'browser/screenshotList',
+        scope,
+      );
+      const latest = images.at(-1);
+      setThumbnail(
+        latest
+          ? {
+              src: await readScreenshot(scope, latest.id),
+              createdAtMillis: latest.createdAtMillis,
+            }
+          : undefined,
+      );
+      if (!latest) setMessage('No screenshot saved for this check.');
+    } catch (error) {
+      setThumbnail(undefined);
+      setMessage(String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="browser-task-card" aria-label="Browser">
+      <div className="browser-card-heading">
+        <strong>Browser</strong>
+        <span
+          className={needsInput ? 'browser-card-status needs-input' : 'browser-card-status'}
+          role="status"
+        >
+          {label}
+        </span>
+      </div>
+      <button
+        className="browser-card-target"
+        type="button"
+        title={check.url}
+        onClick={() => {
+          setMessage('');
+          void invoke('open_browser_preview', { url: check.url }).catch((error) =>
+            setMessage(String(error)),
+          );
+        }}
+      >
+        <span className="browser-card-page">
+          {title && <strong>{title}</strong>}
+          <span>{reportedHost || host}</span>
+        </span>
+        <span className="browser-card-action">
+          Open local preview <span aria-hidden="true">↗</span>
+          {reportedHost && reportedHost !== host && <small>{host}</small>}
+        </span>
+        {thumbnail && <img src={thumbnail.src} alt="" />}
+      </button>
+      {canShowScreenshot && (
+        <div className="browser-card-screenshot">
+          {thumbnail && (
+            <small>Saved screenshot · {new Date(thumbnail.createdAtMillis).toLocaleString()}</small>
+          )}
+          <div className="row">
+            <button
+              type="button"
+              className="quiet-button"
+              disabled={busy}
+              onClick={() => void showScreenshot()}
+            >
+              {busy
+                ? 'Loading screenshot…'
+                : thumbnail
+                  ? 'Refresh screenshot'
+                  : 'Show saved screenshot'}
+            </button>
+            {thumbnail && (
+              <button
+                type="button"
+                className="quiet-button"
+                disabled={busy}
+                onClick={() => {
+                  setThumbnail(undefined);
+                  setMessage('');
+                }}
+              >
+                Hide
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {message && <p role="status">{message}</p>}
+    </section>
+  );
+}
+
 export function BrowserScreenshots({
   sessionId,
   turnId,
   artifactId,
-}: {
-  sessionId: string;
-  turnId: string;
-  artifactId: string;
-}) {
+  onChange,
+}: ScreenshotScope & { onChange: () => void }) {
   const scope = { sessionId, turnId, artifactId };
   const [images, setImages] = useState<{ id: string; createdAtMillis: number }[]>();
   const [shown, setShown] = useState<{ id: string; src: string }>();
@@ -357,8 +512,14 @@ export function BrowserScreenshots({
         disabled={busy || (images?.length ?? 0) >= 3}
         onClick={() =>
           void act(async () => {
-            await invoke('save_browser_screenshot', { ...scope, id: crypto.randomUUID() });
-            await reload();
+            const saved = await invoke('save_browser_screenshot', {
+              ...scope,
+              id: crypto.randomUUID(),
+            });
+            if (saved) {
+              onChange();
+              await reload();
+            }
           })
         }
       >
@@ -376,13 +537,7 @@ export function BrowserScreenshots({
               onClick={() =>
                 void act(async () => {
                   if (shown?.id === id) return setShown(undefined);
-                  const image = await request('browser/screenshotRead', {
-                    ...scope,
-                    screenshotId: id,
-                  });
-                  if (!['image/png', 'image/jpeg'].includes(image.mediaType))
-                    throw Error('Unsupported screenshot');
-                  setShown({ id, src: `data:${image.mediaType};base64,${image.base64}` });
+                  setShown({ id, src: await readScreenshot(scope, id) });
                 })
               }
               aria-label={`${shown?.id === id ? 'Hide' : 'View'} screenshot ${index + 1}`}
@@ -400,6 +555,7 @@ export function BrowserScreenshots({
                       await request('browser/screenshotRemove', { ...scope, screenshotId: id });
                       if (shown?.id === id) setShown(undefined);
                       setRemoving(undefined);
+                      onChange();
                       await reload();
                     })
                   }

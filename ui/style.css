@@ -1722,9 +1722,71 @@ main {
 .inspector .layout-controls > summary {
   padding: 10px 0;
 }
-.browser-verification-target {
-  margin: 4px 20px 8px;
+.browser-task-card {
+  display: grid;
+  gap: 8px;
+  margin: 4px 20px 10px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
   overflow-wrap: anywhere;
+  font-size: 0.8rem;
+}
+.browser-card-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.browser-card-status {
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+.browser-card-status.needs-input {
+  color: var(--attention);
+  font-weight: 650;
+}
+.browser-card-target {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+  text-align: left;
+  font-size: inherit;
+}
+.browser-card-page,
+.browser-card-action {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.browser-card-action {
+  display: block;
+  color: var(--accent);
+}
+.browser-card-action small,
+.browser-card-page > span,
+.browser-card-screenshot small {
+  display: block;
+  color: var(--muted);
+}
+.browser-card-target > img {
+  display: block;
+  flex-basis: 100%;
+  width: 100%;
+  max-height: clamp(104px, calc(24vh - 52px), 160px);
+  object-fit: contain;
+  border-radius: 6px;
+}
+.browser-card-screenshot {
+  display: grid;
+  gap: 4px;
+}
+.browser-task-card > p {
+  margin: 0;
 }
 .browser-verification-form {
   display: grid;

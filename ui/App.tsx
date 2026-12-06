@@ -1,4 +1,9 @@
-import { BrowserScreenshots, BrowserVerification, ComputerUseFacts } from './BrowserVerification';
+import {
+  BrowserScreenshots,
+  BrowserTaskCard,
+  BrowserVerification,
+  ComputerUseFacts,
+} from './BrowserVerification';
 import { DecisionSettings, DecisionReview, TriageNote } from './Decisions';
 import { ProjectStart } from './ProjectStart';
 import { FolderPath } from './FolderPath';
@@ -481,6 +486,7 @@ export function App() {
     evidence: [],
   });
   const [browserPanel, setBrowserPanel] = useState<string>();
+  const [browserEvidenceRevision, setBrowserEvidenceRevision] = useState(0);
   const [artifactId, setArtifactId] = useState(''),
     [snapshotFolder, setSnapshotFolder] = useState<string>(),
     [fresh, setFresh] = useState<{ fresh: boolean; checkedAtMillis: number } | null>(null);
@@ -3326,9 +3332,14 @@ export function App() {
                     )}
                   </div>
                   {task?.browserCheck && (
-                    <p className="browser-verification-target muted">
-                      Preview <strong>{task.browserCheck.url}</strong>
-                    </p>
+                    <BrowserTaskCard
+                      key={`${task.id}:${session.generation}:${browserEvidenceRevision}`}
+                      check={task.browserCheck}
+                      session={session}
+                      status={task.status}
+                      ownsBrowser={browserOwner?.id === session.id}
+                      canShowScreenshot={status.features?.includes('browserEvidence') === true}
+                    />
                   )}
                   {task?.turnId &&
                     !task.item &&
@@ -3366,13 +3377,6 @@ export function App() {
                           />
                         )}
                       </details>
-                    )}
-                  {task?.browserCheck &&
-                    session.state.current &&
-                    browserOwner?.id === session.id && (
-                      <p className="browser-verification-target" role="status">
-                        Muse reports browser control in this session.
-                      </p>
                     )}
                   <TokenUse state={session.state} turnId={task?.turnId ?? undefined} />
                   <div className="tabs" role="tablist">
@@ -3775,6 +3779,9 @@ export function App() {
                                   sessionId={session.id}
                                   turnId={task.turnId}
                                   artifactId={artifact.id}
+                                  onChange={() =>
+                                    setBrowserEvidenceRevision((current) => current + 1)
+                                  }
                                 />
                               )}
                             {task?.browserCheck && task.browserCheck.artifactId !== artifact.id ? (

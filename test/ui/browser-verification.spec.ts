@@ -43,6 +43,8 @@ test('browser verification captures before launch, then routes a native browser 
   const previewImage = (await preview.screenshot()).toString('base64');
   await preview.close();
   let screenshots: (typeof image)[] = [];
+  let screenshotRequests = 0;
+  const opened: string[] = [];
   const peer = {
     ...session,
     id: 'peer',
@@ -67,8 +69,9 @@ test('browser verification captures before launch, then routes a native browser 
       return image;
     }
     if (command === 'open_browser_preview') {
-      expect(args.url).toBe('http://localhost:3000/manual');
-      actions.push('open preview');
+      expect(['http://localhost:3000/manual', 'http://localhost:3000/cart']).toContain(args.url);
+      opened.push(args.url);
+      if (args.url.endsWith('/manual')) actions.push('open preview');
       return {};
     }
     if (command === 'connect_supervisor' || operation === 'status')
@@ -82,9 +85,11 @@ test('browser verification captures before launch, then routes a native browser 
       case 'browserSetupRead':
         return { setup };
       case 'browser/screenshotList':
+        screenshotRequests++;
         expect(params).toEqual({ sessionId: 's', turnId: 'verification', artifactId: 'capture' });
         return { images: screenshots };
       case 'browser/screenshotRead':
+        screenshotRequests++;
         expect(params.screenshotId).toBe(image.id);
         return {
           mediaType: 'image/png',
@@ -159,7 +164,7 @@ test('browser verification captures before launch, then routes a native browser 
                 },
               ],
               cuaCardFacts: {
-                page: { host: 'localhost', hostAscii: 'localhost' },
+                page: { host: 'preview.example.invalid', hostAscii: 'preview.example.invalid' },
                 windowTitle: 'Test checkout',
                 steps: [
                   { step: 1, action: 'Click', label: 'Checkout', effect: 'Opens payment details' },
@@ -175,8 +180,6 @@ test('browser verification captures before launch, then routes a native browser 
         peer.state.browserControl = { kind: 'lost', epoch: 1 };
         session.state.browserControl = { kind: 'acquired', epoch: 2 };
         session.state.approvals = [];
-        session.state.activeTurnId = undefined;
-        session.state.turns[1].terminal = 'completed';
         session.state.items.push({
           itemId: 'browser-result',
           turnId: 'verification',
@@ -239,6 +242,16 @@ test('browser verification captures before launch, then routes a native browser 
   await page.getByLabel('Local preview address').fill('http://localhost:3000/cart');
   await page.getByRole('button', { name: 'Capture revision and verify' }).click();
   await expect(page.locator('[id="node-s:verification"]')).toContainText('Browser verification');
+  const browserCard = page.getByRole('region', { name: 'Browser', exact: true });
+  await expect(browserCard.getByRole('status')).toHaveText('Needs input');
+  await expect(browserCard.getByText('Test checkout')).toBeVisible();
+  await expect(browserCard.getByText('preview.example.invalid')).toBeVisible();
+  expect(screenshotRequests).toBe(0);
+  await expect(browserCard.getByRole('button', { name: /Open controlled tab/ })).toHaveCount(0);
+  await browserCard.getByRole('button', { name: /Open local preview/ }).focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => opened.at(-1)).toBe('http://localhost:3000/cart');
+  await page.screenshot({ path: testInfo.outputPath('browser-card-attention.png') });
   const attention = page.getByRole('region', { name: 'Attention panel', exact: true });
   await expect(attention.getByRole('heading', { name: 'Computer Use approval' })).toBeVisible();
   await expect(attention.getByText('Opens payment details', { exact: false })).toBeVisible();
@@ -247,13 +260,32 @@ test('browser verification captures before launch, then routes a native browser 
   await expect(page.getByRole('button', { name: 'Always allow' })).toHaveCount(0);
   await attention.getByRole('button', { name: 'Approve once', exact: true }).click();
   await expect.poll(() => actions).toEqual(['capture', 'turn', 'approve']);
-  await expect(
-    page.getByText('Muse reports browser control in this session.', { exact: true }),
-  ).toBeVisible();
+  await expect(browserCard.getByRole('status')).toHaveText('Browser in use');
+  await expect(browserCard.getByText('Test checkout')).toHaveCount(0);
+  session.state.activeTurnId = undefined;
+  session.state.turns[1].terminal = 'completed';
+  await expect(browserCard.getByRole('status')).toHaveText('Finished');
   await page.getByRole('tab', { name: 'evidence', exact: true }).click();
   await expect(page.getByText('Use this check’s observed result.', { exact: false })).toBeVisible();
   await page.getByText('Screenshots', { exact: true }).click();
   await page.getByRole('button', { name: 'Add screenshot' }).click();
+  await browserCard.getByRole('button', { name: 'Show saved screenshot' }).click();
+  await expect(browserCard.getByText('Saved screenshot', { exact: false })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('browser-card-desktop.png') });
+  await page.setViewportSize({ width: 820, height: 720 });
+  await browserCard.scrollIntoViewIfNeeded();
+  await expect(browserCard.getByRole('button', { name: /Open local preview/ })).toBeInViewport();
+  await expect(browserCard.getByRole('button', { name: 'Refresh screenshot' })).toBeInViewport({
+    ratio: 1,
+  });
+  await page.screenshot({ path: testInfo.outputPath('browser-card-narrow.png') });
+  await page.getByLabel('Workspace menu', { exact: true }).click();
+  await page.getByRole('button', { name: 'Dark', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.screenshot({ path: testInfo.outputPath('browser-card-dark.png') });
+  await page.getByLabel('Workspace menu', { exact: true }).click();
+  await page.getByRole('button', { name: 'Light', exact: true }).click();
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.getByRole('button', { name: 'View screenshot 1', exact: true }).click();
   await expect(
     page.getByRole('img', { name: 'Screenshot 1 from this browser check' }),
@@ -277,6 +309,9 @@ test('browser verification captures before launch, then routes a native browser 
   await expect(page.getByRole('img', { name: 'Screenshot 1 from this browser check' })).toHaveCount(
     0,
   );
+  await expect(browserCard.getByRole('button', { name: 'Show saved screenshot' })).toBeVisible();
+  await browserCard.getByRole('button', { name: 'Show saved screenshot' }).click();
+  await expect(browserCard.getByText('No screenshot saved for this check.')).toBeVisible();
   await page.getByText('Repeat browser verification', { exact: true }).click();
   await expect(page.getByLabel('Local preview address')).toHaveValue('http://localhost:3000/cart');
   await expect(page.getByLabel('Expected behaviour')).toHaveValue(
