@@ -8,6 +8,7 @@ rust-version = "1.97"
 [dependencies]
 lascoria-runtime = { path = "../runtime-support" }
 anyhow = "1"
+base64 = "0.23.1"
 fs2 = "0.4"
 libc = "0.2"
 rusqlite = { version = "0.41", features = ["bundled"] }

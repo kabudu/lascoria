@@ -15,11 +15,15 @@ A developer selects a completed task and verifies its result against a specific 
 
 The preview address is an input constraint for the verification task. Muse and the OS enforce browser permissions. The preview can use a different build, so a repository fingerprint alone cannot prove what the preview served. Report that distinction when recording evidence. The first milestone excludes automatic screenshot retention, a custom browser driver, external sites, and native Windows or Linux Computer Use.
 
-## Follow-up after native host validation
+## Next-release checklist
 
-- [ ] Support selected screenshots as opt-in evidence, with a retention limit and an explicit delete action.
-- [ ] Save a repeatable browser journey when the native driver exposes stable action identities. Preserve observed steps in the transcript meanwhile.
-- [ ] Verify genuine browser ownership and takeover through two isolated Muse sessions before advertising handoff.
+- [x] Keep selected PNG or JPEG screenshots with the browser run and its original snapshot. Preview one at a time and remove them explicitly. The journal retains up to three images per run, 2 MiB per image and 24 MiB total. Backups created before removal can still contain the image.
+- [x] Save the ordered browser steps with each completed check so a developer can reuse them on a later revision or copy them into another check in that session. The pinned host provides observed action descriptions and batch step numbers. The developer supplies the repeatable steps and Muse interprets them on each run.
+- [x] Surface ownership changes reported by Muse and show the current holder in the one-time takeover approval. Preserve Muse's lock and consent rules.
+- [ ] Verify genuine browser ownership and takeover through two isolated Muse sessions, including decline, an approved handoff and release.
+- [ ] Run physical native visual and permission QA on an unlocked Mac, including narrow windows, light and dark themes, control and focus states, and screenshot selection and removal.
+
+Screenshot evidence uses journal schema 5 so older Lascoria binaries cannot open the data and remove a session while leaving its images behind. Keep a pre-upgrade backup if you need to return to an older build.
 
 ## Native capability refusal
 

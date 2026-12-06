@@ -1,4 +1,6 @@
+import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
+import { request } from './api';
 import type { BrowserCheck, Json, SessionRow } from './types';
 
 export function BrowserVerification({
@@ -9,14 +11,24 @@ export function BrowserVerification({
   mutate,
   launch,
   previous,
+  journeys,
+  owner,
 }: {
   session: SessionRow;
   canEnable: boolean;
   previous?: BrowserCheck;
   disabled: boolean;
+  journeys: boolean;
+  owner?: { id: string; label: string };
   read: (sessionId: string) => Promise<Json>;
   mutate: (operation: string, params: Json) => Promise<Json>;
-  launch: (url: string, criteria: string, folderId?: string, manual?: boolean) => Promise<unknown>;
+  launch: (
+    url: string,
+    criteria: string,
+    folderId?: string,
+    manual?: boolean,
+    steps?: string[],
+  ) => Promise<unknown>;
 }) {
   const [setup, setSetup] = useState<{ setup: string; message?: string; refused?: string }>();
   const [manual, setManual] = useState(false);
@@ -24,6 +36,10 @@ export function BrowserVerification({
   const [error, setError] = useState('');
   const [url, setUrl] = useState(previous?.url ?? 'http://localhost:');
   const [criteria, setCriteria] = useState(previous?.criteria ?? '');
+  const [steps, setSteps] = useState(previous?.steps?.join('\n') ?? '');
+  const savedJourneys = journeys
+    ? (session.browserChecks ?? []).filter((check) => check.steps?.length)
+    : [];
   const folders = session.projectContext?.folders;
   const [folder, setFolder] = useState(
     folders?.find((entry) => entry.id === previous?.folderId)?.id ?? folders?.[0]?.id,
@@ -80,9 +96,29 @@ export function BrowserVerification({
       onSubmit={(event) => {
         event.preventDefault();
         if ((ready || manualPreview) && !working && !disabled)
-          void act(() => launch(url.trim(), criteria.trim(), folder, manualPreview));
+          void act(() =>
+            launch(
+              url.trim(),
+              criteria.trim(),
+              folder,
+              manualPreview,
+              journeys && !manualPreview
+                ? steps
+                    .split('\n')
+                    .map((step) => step.trim())
+                    .filter(Boolean)
+                : undefined,
+            ),
+          );
       }}
     >
+      {owner && (
+        <p role="status">
+          {owner.id === session.id
+            ? 'Muse reports that this session has browser control.'
+            : `Muse reports browser control in ${owner.label}. Review any handoff request in Attention.`}
+        </p>
+      )}
       {!ready && !manualPreview ? (
         <>
           <p>
@@ -193,6 +229,48 @@ export function BrowserVerification({
               />
             </label>
           )}
+          {journeys && !manualPreview && (
+            <details className="browser-journey">
+              <summary>
+                Browser steps <span className="muted">optional</span>
+              </summary>
+              {savedJourneys.length > 0 && (
+                <label>
+                  Use steps from an earlier check
+                  <select
+                    value=""
+                    onChange={(event) => {
+                      const saved = savedJourneys.find(
+                        ({ turnId }) => turnId === event.target.value,
+                      );
+                      if (!saved) return;
+                      setUrl(saved.url);
+                      setCriteria(saved.criteria ?? '');
+                      setSteps(saved.steps?.join('\n') ?? '');
+                    }}
+                  >
+                    <option value="">Choose a check</option>
+                    {[...savedJourneys].reverse().map((saved) => (
+                      <option key={saved.turnId} value={saved.turnId}>
+                        {saved.criteria?.slice(0, 80) || 'Browser check'} ·{' '}
+                        {saved.turnId.slice(0, 8)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label>
+                Steps, one per line
+                <textarea
+                  value={steps}
+                  maxLength={3840}
+                  placeholder={'Open the checkout page\nChoose a delivery option'}
+                  onChange={(event) => setSteps(event.target.value)}
+                />
+              </label>
+              <p className="muted">Use up to 12 steps. Muse follows them on each run.</p>
+            </details>
+          )}
           <button
             className="primary"
             disabled={working || disabled || (!manualPreview && !criteria.trim())}
@@ -224,6 +302,132 @@ export function BrowserVerification({
       )}
       {error && <p role="alert">{error}</p>}
     </form>
+  );
+}
+
+export function BrowserScreenshots({
+  sessionId,
+  turnId,
+  artifactId,
+}: {
+  sessionId: string;
+  turnId: string;
+  artifactId: string;
+}) {
+  const scope = { sessionId, turnId, artifactId };
+  const [images, setImages] = useState<{ id: string; createdAtMillis: number }[]>();
+  const [shown, setShown] = useState<{ id: string; src: string }>();
+  const [removing, setRemoving] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const reload = async () => setImages((await request('browser/screenshotList', scope)).images);
+  useEffect(() => {
+    let current = true;
+    void request('browser/screenshotList', { sessionId, turnId, artifactId }).then(
+      (reply) => {
+        if (current) setImages(reply.images);
+      },
+      (failure) => {
+        if (current) setError(String(failure));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [sessionId, turnId, artifactId]);
+  async function act(work: () => Promise<void>) {
+    setBusy(true);
+    setError('');
+    try {
+      await work();
+    } catch (failure) {
+      setError(String(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <details className="browser-screenshots">
+      <summary>Screenshots{images?.length ? ` (${images.length})` : ''}</summary>
+      <p className="muted">
+        Choose a PNG or JPEG to keep with this check. Screenshots stay in Lascoria and its backups.
+      </p>
+      <button
+        type="button"
+        disabled={busy || (images?.length ?? 0) >= 3}
+        onClick={() =>
+          void act(async () => {
+            await invoke('save_browser_screenshot', { ...scope, id: crypto.randomUUID() });
+            await reload();
+          })
+        }
+      >
+        Add screenshot
+      </button>
+      {images?.map(({ id, createdAtMillis }, index) => (
+        <div className="browser-screenshot" key={id}>
+          <span>
+            Screenshot {index + 1} · {new Date(createdAtMillis).toLocaleString()}
+          </span>
+          <div className="row">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                void act(async () => {
+                  if (shown?.id === id) return setShown(undefined);
+                  const image = await request('browser/screenshotRead', {
+                    ...scope,
+                    screenshotId: id,
+                  });
+                  if (!['image/png', 'image/jpeg'].includes(image.mediaType))
+                    throw Error('Unsupported screenshot');
+                  setShown({ id, src: `data:${image.mediaType};base64,${image.base64}` });
+                })
+              }
+              aria-label={`${shown?.id === id ? 'Hide' : 'View'} screenshot ${index + 1}`}
+            >
+              {shown?.id === id ? 'Hide' : 'View'}
+            </button>
+            {removing === id ? (
+              <>
+                <button
+                  className="danger"
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    void act(async () => {
+                      await request('browser/screenshotRemove', { ...scope, screenshotId: id });
+                      if (shown?.id === id) setShown(undefined);
+                      setRemoving(undefined);
+                      await reload();
+                    })
+                  }
+                >
+                  Remove screenshot {index + 1}
+                </button>
+                <button type="button" disabled={busy} onClick={() => setRemoving(undefined)}>
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                aria-label={`Remove screenshot ${index + 1}…`}
+                disabled={busy}
+                onClick={() => setRemoving(id)}
+              >
+                Remove…
+              </button>
+            )}
+          </div>
+          {shown?.id === id && (
+            <img alt={`Screenshot ${index + 1} from this browser check`} src={shown.src} />
+          )}
+        </div>
+      ))}
+      {error && <p role="alert">{error}</p>}
+    </details>
   );
 }
 

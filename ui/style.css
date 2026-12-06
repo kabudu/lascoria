@@ -1733,6 +1733,29 @@ main {
 .browser-verification-form p {
   margin: 0;
 }
+.browser-journey > label,
+.browser-screenshot {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.browser-screenshots {
+  margin: 12px 0;
+  padding: 12px 0;
+  border-block: 1px solid var(--line);
+}
+.browser-screenshots > p {
+  margin: 10px 0;
+}
+.browser-screenshot > span {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.browser-screenshot img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
 .inspector > .layout-controls {
   margin: 4px 20px 8px;
 }

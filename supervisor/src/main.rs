@@ -18,6 +18,7 @@ mod relay;
 mod relay_identity;
 mod relay_mcp;
 mod review;
+mod screenshots;
 mod search;
 mod session_names;
 mod staging;
@@ -30,6 +31,8 @@ mod workspace;
 /// Capabilities this supervisor offers the desktop app, reported in every status snapshot.
 const FEATURES: &[&str] = &[
     "browserVerification",
+    "browserEvidence",
+    "browserJourneys",
     #[cfg(target_os = "macos")]
     "browserComputerUseOptIn",
     "skills",
@@ -305,8 +308,17 @@ impl Actor {
             let transaction = db.0.unchecked_transaction()?;
             db.put("commands", id, &command)?;
             let mut checks = row["browserChecks"].as_array().cloned().unwrap_or_default();
-            checks.push(json!({"turnId":turn_id,"sourceTurnId":check["sourceTurnId"],
-                "artifactId":check["artifactId"],"url":check["url"],"criteria":check["criteria"],"folderId":check["folderId"]}));
+            checks.push(
+                json!({"turnId":turn_id,"sourceTurnId":check["sourceTurnId"],
+                "artifactId":check["artifactId"],"url":check["url"],"criteria":check["criteria"],
+                "folderId":check["folderId"],"steps":check["steps"]}),
+            );
+            for expired in checks.iter().take(checks.len().saturating_sub(100)) {
+                transaction.execute(
+                    "DELETE FROM browser_screenshots WHERE session=?1 AND turn=?2",
+                    rusqlite::params![session, expired["turnId"].as_str()],
+                )?;
+            }
             checks.drain(..checks.len().saturating_sub(100));
             row["browserChecks"] = json!(checks);
             db.put("sessions", session, &row)?;
@@ -1491,6 +1503,14 @@ async fn connection(
         if request["operation"] == "diagnostics" { return Ok(metrics.lock().unwrap().snapshot()); }
         // The cached account observation: no host, session lane or model request involved.
         if request["operation"] == "usage/latest" { return Ok(usage::latest()); }
+        if let Some(operation @ ("browser/screenshotAdd" | "browser/screenshotList" | "browser/screenshotRead" | "browser/screenshotRemove")) =
+            request["operation"].as_str()
+        {
+            let operation = operation.to_owned();
+            return tokio::task::spawn_blocking(move || {
+                screenshots::handle(&db, &operation, &request["params"], &request["id"])
+            }).await?;
+        }
         // Snapshot reads bypass session command lanes, including during recovery.
         if request["operation"] == "status" {
             let db = db.lock().unwrap();

@@ -6,6 +6,7 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 - Start a linked browser verification task for a captured revision when the Muse host offers Computer Use. Review requested browser actions in Attention.
 - Set up Muse Computer Use for a local preview on macOS, or open the preview manually and record what you observed.
+- Reuse browser steps on a fresh revision, keep selected screenshots with the check and see who has browser control before approving a handoff.
 
 ## 0.7.1 - 2026-12-02
 

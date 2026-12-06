@@ -35,6 +35,24 @@ pub async fn prompt(db: &SharedDb, row: &Value, check: &Value) -> Result<String>
         !criteria.trim().is_empty() && criteria.len() <= 2000,
         "Describe what to verify in up to 2,000 bytes"
     );
+    let steps = if check["steps"].is_null() {
+        Vec::new()
+    } else {
+        let list = check["steps"]
+            .as_array()
+            .context("Browser steps must be a list")?;
+        ensure!(list.len() <= 12, "Use up to 12 browser steps");
+        list.iter()
+            .map(|step| {
+                let text = step.as_str().context("Browser steps must be text")?.trim();
+                ensure!(
+                    !text.is_empty() && text.len() <= 320 && !text.chars().any(char::is_control),
+                    "Each browser step must be one line of up to 320 bytes"
+                );
+                Ok(text)
+            })
+            .collect::<Result<Vec<_>>>()?
+    };
     let artifact_id = check["artifactId"]
         .as_str()
         .context("Capture a revision first")?;
@@ -73,8 +91,27 @@ pub async fn prompt(db: &SharedDb, row: &Value, check: &Value) -> Result<String>
     let revision = artifact["fingerprint"]
         .as_str()
         .context("Missing revision fingerprint")?;
+    let journey = if steps.is_empty() {
+        String::new()
+    } else {
+        let numbered = steps
+            .iter()
+            .enumerate()
+            .map(|(index, text)| format!("{}. {text}", index + 1))
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!(
+            "\n\nFollow these browser steps in order. If a control or expected state is missing, report where the check stopped.\n{numbered}"
+        )
+    };
     Ok(format!(
-        "Browser verification of the local preview at {target}\n\n         Use Muse Computer Use in the browser to verify the expected behaviour below with test data.          Stay on the preview origin. Stop if it redirects outside that origin or asks for sign-in,          secrets, or actions outside the test environment. Do not modify files during this check.          If browser access is unavailable or you cannot verify the served build, say so.          Report the observed result, reproduction steps and any limitation, including whether the preview          could be confirmed to match repository snapshot {revision}.\n\nExpected behaviour:\n{criteria}"
+        "Browser verification of the local preview at {target}\n\n\
+         Use Muse Computer Use to verify the expected behaviour with test data. \
+         Stay on the preview origin. Stop if it redirects outside that origin or asks for sign-in, \
+         secrets, or actions outside the test environment. Do not modify files. \
+         If browser access is unavailable or you cannot verify the served build, say so. \
+         Report the observed result, reproduction steps and any limitation, including whether the preview \
+         could be confirmed to match repository snapshot {revision}.{journey}\n\nExpected behaviour:\n{criteria}"
     ))
 }
 
@@ -148,8 +185,13 @@ mod tests {
                 .contains("another task")
         );
         check["sourceTurnId"] = json!("implementation");
+        check["steps"] = json!(["Open the cart", "Choose Checkout"]);
         let prompt = super::prompt(&db, &row, &check).await?;
         assert!(prompt.contains(artifact["fingerprint"].as_str().unwrap()));
+        assert!(prompt.contains("1. Open the cart\n2. Choose Checkout"));
+        let mut malformed = check.clone();
+        malformed["steps"] = json!(["Press Enter\nRead payment details"]);
+        assert!(super::prompt(&db, &row, &malformed).await.is_err());
         fs::write(repo.join("app.txt"), "after")?;
         assert!(
             super::prompt(&db, &row, &check)

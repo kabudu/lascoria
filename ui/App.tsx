@@ -1,4 +1,4 @@
-import { BrowserVerification, ComputerUseFacts } from './BrowserVerification';
+import { BrowserScreenshots, BrowserVerification, ComputerUseFacts } from './BrowserVerification';
 import { DecisionSettings, DecisionReview, TriageNote } from './Decisions';
 import { ProjectStart } from './ProjectStart';
 import { FolderPath } from './FolderPath';
@@ -511,6 +511,18 @@ export function App() {
     (row.displayName === undefined ? prefs.sessionLabels?.[row.id] : row.displayName) ||
     (row.managedWorkspace?.source ?? row.workspace).split(/[\\/]/).filter(Boolean).at(-1) ||
     row.id;
+  const control = status.sessions.reduce<SessionRow | undefined>((latest, row) => {
+    const change = row.state.browserControl;
+    const known = latest?.state.browserControl;
+    return row.state.current &&
+      change &&
+      (!known ||
+        change.epoch > known.epoch ||
+        (change.epoch === known.epoch && change.kind === 'lost'))
+      ? row
+      : latest;
+  }, undefined);
+  const browserOwner = control?.state.browserControl?.kind === 'acquired' ? control : undefined;
   const newMessages = (status.relayUnread ?? []).filter((entry) =>
     status.sessions.some((row) => row.id === entry.sessionId),
   );
@@ -1790,7 +1802,13 @@ export function App() {
     }
     setNodePreview(null);
   }
-  async function verifyInBrowser(url: string, criteria: string, folderId?: string, manual = false) {
+  async function verifyInBrowser(
+    url: string,
+    criteria: string,
+    folderId?: string,
+    manual = false,
+    steps?: string[],
+  ) {
     if (!session || !task?.turnId) return;
     const target = new URL(url);
     if (
@@ -1806,6 +1824,11 @@ export function App() {
       throw Error(
         'Use a localhost preview without credentials or query parameters, and up to 2,000 bytes of instructions.',
       );
+    if (
+      steps &&
+      (steps.length > 12 || steps.some((step) => new TextEncoder().encode(step).length > 320))
+    )
+      throw Error('Use up to 12 browser steps with at most 320 bytes per step.');
     const sourceTurnId = task.browserCheck?.sourceTurnId ?? task.turnId;
     const snapshot = await mutate('artifact/capture', {
       sessionId: session.id,
@@ -1831,6 +1854,7 @@ export function App() {
         artifactId: snapshot.id,
         url: target.href,
         criteria,
+        ...(steps?.length ? { steps } : {}),
         ...(folderId ? { folderId } : {}),
       },
     });
@@ -3329,12 +3353,26 @@ export function App() {
                             }
                             disabled={!available || busy || !!session.state.activeTurnId}
                             previous={task.browserCheck}
+                            journeys={status.features?.includes('browserJourneys') === true}
+                            owner={
+                              browserOwner && {
+                                id: browserOwner.id,
+                                label: sessionName(browserOwner),
+                              }
+                            }
                             read={readBrowserSetup}
                             mutate={mutate}
                             launch={verifyInBrowser}
                           />
                         )}
                       </details>
+                    )}
+                  {task?.browserCheck &&
+                    session.state.current &&
+                    browserOwner?.id === session.id && (
+                      <p className="browser-verification-target" role="status">
+                        Muse reports browser control in this session.
+                      </p>
                     )}
                   <TokenUse state={session.state} turnId={task?.turnId ?? undefined} />
                   <div className="tabs" role="tablist">
@@ -3725,17 +3763,20 @@ export function App() {
                           <>
                             <RevisionBadge artifact={artifact} fresh={fresh} />
                             <p className="muted">
-                              Completion, test results, review and acceptance are distinct. Records
-                              below are explicit user attestations with a native source item, not
-                              automatic verification.
+                              {task?.browserCheck
+                                ? 'Use this check’s observed result. Verify separately that the preview serves the saved revision.'
+                                : 'Records below are user attestations tied to a native source item.'}
                             </p>
-                            {task?.browserCheck && (
-                              <p className="muted">
-                                Use this check’s observed result. A matching snapshot confirms the
-                                repository contents, and the preview build must be verified
-                                separately.
-                              </p>
-                            )}
+                            {status.features?.includes('browserEvidence') &&
+                              task?.browserCheck?.artifactId === artifact.id &&
+                              task.turnId && (
+                                <BrowserScreenshots
+                                  key={`${session.id}:${task.turnId}:${artifact.id}`}
+                                  sessionId={session.id}
+                                  turnId={task.turnId}
+                                  artifactId={artifact.id}
+                                />
+                              )}
                             {task?.browserCheck && task.browserCheck.artifactId !== artifact.id ? (
                               <p>
                                 Select the browser check’s original snapshot before recording its

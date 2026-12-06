@@ -6,6 +6,24 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { request } from '../src/client.js';
+import { observeBrowserControl } from '../src/session-worker.js';
+
+test('browser ownership cannot be restored by replaying an older acquisition', () => {
+  const acquired = observeBrowserControl(undefined, { kind: 'acquired', epoch: 4 });
+  const lost = observeBrowserControl(acquired, {
+    kind: 'lost',
+    epoch: 4,
+    reason: 'takenOver',
+    bySessionId: 'peer',
+    windowTitle: 'private',
+  });
+  assert.deepEqual(lost, { kind: 'lost', epoch: 4, bySessionId: 'peer' });
+  assert.equal(observeBrowserControl(lost, acquired), lost);
+  assert.deepEqual(observeBrowserControl(lost, { kind: 'acquired', epoch: 5 }), {
+    kind: 'acquired',
+    epoch: 5,
+  });
+});
 
 test(
   'Computer Use availability leaves ordinary Muse sessions usable',

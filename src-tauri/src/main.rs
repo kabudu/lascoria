@@ -104,6 +104,10 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
         "permissions",
         "browserSetupRead",
         "browserSetupStart",
+        "browser/screenshotAdd",
+        "browser/screenshotList",
+        "browser/screenshotRead",
+        "browser/screenshotRemove",
         "permissionPreflight",
         "setPermissionProfile",
         "setApprovalMode",
@@ -213,7 +217,38 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
 }
 #[tauri::command]
 async fn supervisor_request(operation: String, params: Value, id: String) -> Result<Value, String> {
+    if operation == "browser/screenshotAdd" {
+        return Err("Choose the screenshot using the file picker".into());
+    }
     request(&operation, params, id).await
+}
+
+#[tauri::command]
+async fn save_browser_screenshot(
+    window: tauri::WebviewWindow,
+    picker: tauri::State<'_, folder_picker::FolderPicker>,
+    session_id: String,
+    turn_id: String,
+    artifact_id: String,
+    id: String,
+) -> Result<Value, String> {
+    let path = folder_picker::pick_file(
+        &window,
+        &picker,
+        "Save screenshot to browser evidence",
+        "Screenshots",
+        &["png", "jpg", "jpeg"],
+    )
+    .await?;
+    let Some(path) = path else {
+        return Ok(Value::Null);
+    };
+    request(
+        "browser/screenshotAdd",
+        json!({"sessionId":session_id,"turnId":turn_id,"artifactId":artifact_id,"path":path}),
+        id,
+    )
+    .await
 }
 #[tauri::command]
 async fn connect_supervisor(app: tauri::AppHandle) -> Result<Value, String> {
@@ -583,6 +618,7 @@ fn main() {
             folder_picker::pick_workspace_folder,
             folder_picker::pick_backup_destination,
             folder_picker::pick_backup_file,
+            save_browser_screenshot,
             folder_picker::pick_transcript_destination,
             folder_picker::pick_support_report_destination,
             editor::list_editors,

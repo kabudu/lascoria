@@ -48,6 +48,7 @@ export interface SessionRow {
     turns: Json[];
     approvals: Json[];
     userInputs: Json[];
+    browserControl?: { kind: 'acquired' | 'lost'; epoch: number; bySessionId?: string };
     gaps?: Json[];
     [key: string]: Json;
   };
@@ -79,6 +80,7 @@ export interface BrowserCheck {
   turnId: string;
   sourceTurnId: string;
   criteria?: string;
+  steps?: string[];
   folderId?: string;
   artifactId: string;
   url: string;

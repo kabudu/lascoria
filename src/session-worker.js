@@ -18,6 +18,28 @@ import {
 const MAX_PROVENANCE_ITEMS = 10000;
 const MAX_PROVENANCE_BYTES = 2 * 1024 * 1024;
 
+export function observeBrowserControl(previous, change) {
+  if (
+    !Number.isSafeInteger(change?.epoch) ||
+    change.epoch < 0 ||
+    !['acquired', 'lost'].includes(change.kind) ||
+    (previous &&
+      (change.epoch < previous.epoch ||
+        (change.epoch === previous.epoch && previous.kind === 'lost')))
+  )
+    return previous;
+  return {
+    kind: change.kind,
+    epoch: change.epoch,
+    ...(change.kind === 'lost' &&
+    change.reason === 'takenOver' &&
+    typeof change.bySessionId === 'string' &&
+    change.bySessionId.length <= 100
+      ? { bySessionId: change.bySessionId }
+      : {}),
+  };
+}
+
 export async function createSession(send, onDeath, trustWorkspace = false, computerUse = false) {
   let ended = false;
   let closePromise;
@@ -75,6 +97,7 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
   let shutdown;
   let modelRoute;
   let skillsRevision = 0;
+  let browserControl;
   const diagnostics = { snapshots: 0, snapshotTotalMs: 0, snapshotMaxMs: 0 };
   const gaps = [];
   const itemProvenance = new Map();
@@ -189,6 +212,7 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
       skillsRevision,
       browserSetupSupported:
         runtime?.handshake.grantedCapabilities?.includes('computerUseSetup') === true,
+      ...(browserControl && { browserControl }),
       permissions: permissions?.state ?? { current: false },
       permissionProbe: lastPermissionProbe
         ? {
@@ -286,6 +310,16 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
       },
       (event) => {
         if (ended || event.params?.sessionId !== sessionId) return;
+        if (event.method === 'cua/lockChanged') {
+          if (runtime.handshake.grantedCapabilities?.includes('computerUseSetup')) {
+            const updated = observeBrowserControl(browserControl, event.params.change);
+            if (updated !== browserControl) {
+              browserControl = updated;
+              publishState();
+            }
+          }
+          return;
+        }
         rememberSource(event);
         // Cumulative traffic is useful for diagnostics, but retains no raw events.
         // A long-running turn can cross these historical thresholds with a current fold.
