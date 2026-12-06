@@ -282,6 +282,11 @@ test('local session sharing and explicit Muse delivery through native Rust bridg
     await expect(modal.getByText('Viewed in Lascoria', { exact: true })).toBeVisible();
     expect(await turnCommands()).toEqual(checkpointCommands);
     await modal.getByRole('button', { name: 'Close dialog' }).click();
+    // The session selection is saved on a debounce. Reload only once the
+    // recipient is durable so this check exercises inbox recovery.
+    await expect
+      .poll(async () => (await request(directory, 'presentation/get')).value?.sessionId)
+      .toBe(b);
     await page.reload();
     await page.getByLabel('Workspace menu').click();
     await page.getByRole('button', { name: 'Local messages', exact: true }).click();
