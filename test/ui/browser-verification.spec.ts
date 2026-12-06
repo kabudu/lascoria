@@ -40,6 +40,11 @@ test('browser verification captures before launch, then routes a native browser 
   };
   await page.exposeFunction('browserCheckBridge', async (command: string, args: any) => {
     const { operation, params } = args ?? {};
+    if (command === 'open_browser_preview') {
+      expect(args.url).toBe('http://localhost:3000/manual');
+      actions.push('open preview');
+      return {};
+    }
     if (command === 'connect_supervisor' || operation === 'status')
       return { pid: 1, features: ['browserVerification'], sessions: [session], commands: [] };
     switch (operation) {
@@ -128,8 +133,19 @@ test('browser verification captures before launch, then routes a native browser 
   await page.goto('/');
   await page.getByText('Verify in browser', { exact: true }).click();
   await expect(
-    page.getByText('This Muse host does not offer Computer Use for this session.'),
+    page.getByText(/This Muse host does not offer Computer Use for this session/),
   ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Capture revision and open preview' }),
+  ).toBeVisible();
+  await page.getByLabel('Local preview address').fill('http://localhost:3000/manual');
+  await page.getByRole('button', { name: 'Capture revision and open preview' }).click();
+  await expect.poll(() => actions.slice()).toEqual(['capture', 'open preview']);
+  await expect(page.getByRole('tab', { name: 'evidence' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  actions.length = 0;
   session.state.browserSetupSupported = true;
   await expect(page.getByLabel('Local preview address')).toBeVisible();
   await page.getByLabel('Local preview address').fill('https://example.com/');

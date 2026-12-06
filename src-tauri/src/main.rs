@@ -102,6 +102,8 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
         "setModel",
         "setEffort",
         "permissions",
+        "browserSetupRead",
+        "browserSetupStart",
         "permissionPreflight",
         "setPermissionProfile",
         "setApprovalMode",
@@ -369,6 +371,29 @@ fn pull_request_url(url: &str) -> bool {
         && parts[3].bytes().all(|b| b.is_ascii_digit())
 }
 
+fn browser_preview_url(value: &str) -> Result<tauri::Url, String> {
+    let invalid = || "Use a localhost preview without credentials or query parameters".to_string();
+    if value.len() > 1024 || value.chars().any(char::is_control) {
+        return Err(invalid());
+    }
+    let url = tauri::Url::parse(value).map_err(|_| invalid())?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+        || url.port() == Some(0)
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+    {
+        return Err(invalid());
+    }
+    Ok(url)
+}
+
+#[tauri::command]
+async fn open_browser_preview(url: String) -> Result<(), String> {
+    open_browser(browser_preview_url(&url)?.to_string()).await
+}
+
 async fn open_browser(url: String) -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -563,6 +588,7 @@ fn main() {
             editor::list_editors,
             editor::pick_editor_application,
             editor::open_in_editor,
+            open_browser_preview,
             updates::update_status,
             updates::update_check,
             updates::update_download,
@@ -594,6 +620,22 @@ fn main() {
 
 #[cfg(test)]
 mod pull_request_tests {
+    #[test]
+    fn browser_preview_opens_only_validated_local_addresses() {
+        assert!(super::browser_preview_url("http://localhost:3000/cart").is_ok());
+        assert!(super::browser_preview_url("http://[::1]:8080").is_ok());
+        for value in [
+            "http://localhost.example/",
+            "http://localhost@example.com/",
+            "http://someone@localhost/",
+            "http://localhost/?token=value",
+            "http://localhost:0/",
+            "file:///tmp/demo",
+        ] {
+            assert!(super::browser_preview_url(value).is_err(), "{value}");
+        }
+    }
+
     #[test]
     fn only_github_pull_request_addresses_open() {
         assert!(super::pull_request_url("https://github.com/o/r/pull/7"));

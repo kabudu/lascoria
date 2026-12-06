@@ -1790,7 +1790,7 @@ export function App() {
     }
     setNodePreview(null);
   }
-  async function verifyInBrowser(url: string, criteria: string, folderId?: string) {
+  async function verifyInBrowser(url: string, criteria: string, folderId?: string, manual = false) {
     if (!session || !task?.turnId) return;
     const target = new URL(url);
     if (
@@ -1815,6 +1815,14 @@ export function App() {
     if (!snapshot?.id) throw Error('Could not capture the repository revision.');
     if (selectedSession.current !== session.id || selectedTask.current !== task.id)
       throw Error('The selected task changed. Browser verification was not started.');
+    if (manual) {
+      setArtifactId(snapshot.id);
+      setTab('evidence');
+      await loadReview();
+      await invoke('open_browser_preview', { url: target.href });
+      setNotice('Preview opened. Record what you observed against the saved snapshot.');
+      return;
+    }
     const result = await mutate('turn', {
       sessionId: session.id,
       text: 'Browser verification',

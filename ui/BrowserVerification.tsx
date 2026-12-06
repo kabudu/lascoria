@@ -14,7 +14,7 @@ export function BrowserVerification({
   disabled: boolean;
   read: (sessionId: string) => Promise<Json>;
   mutate: (operation: string, params: Json) => Promise<Json>;
-  launch: (url: string, criteria: string, folderId?: string) => Promise<unknown>;
+  launch: (url: string, criteria: string, folderId?: string, manual?: boolean) => Promise<unknown>;
 }) {
   const [setup, setSetup] = useState<string>();
   const [working, setWorking] = useState(false);
@@ -55,18 +55,16 @@ export function BrowserVerification({
     }
   }
 
-  if (unavailable)
-    return <p className="muted">This Muse host does not offer Computer Use for this session.</p>;
   return (
     <form
       className="browser-verification-form"
       onSubmit={(event) => {
         event.preventDefault();
-        if (ready && !working && !disabled)
-          void act(() => launch(url.trim(), criteria.trim(), folder));
+        if ((ready || unavailable) && !working && !disabled)
+          void act(() => launch(url.trim(), criteria.trim(), folder, unavailable));
       }}
     >
-      {!ready ? (
+      {!ready && !unavailable ? (
         <>
           <p>
             {setup === 'restartRequired'
@@ -102,10 +100,17 @@ export function BrowserVerification({
         </>
       ) : (
         <>
-          <p>
-            Use a local preview and test data. Muse may open a browser window using your signed-in
-            profile. Review its requests in Attention.
-          </p>
+          {unavailable ? (
+            <p>
+              This Muse host does not offer Computer Use for this session. You can open the preview
+              yourself and record the result against a saved revision.
+            </p>
+          ) : (
+            <p>
+              Use a local preview and test data. Muse may open a browser window using your signed-in
+              profile. Review its requests in Attention.
+            </p>
+          )}
           {folders && (
             <label>
               Project folder
@@ -128,17 +133,26 @@ export function BrowserVerification({
               onChange={(event) => setUrl(event.target.value)}
             />
           </label>
-          <label>
-            Expected behaviour
-            <textarea
-              required
-              value={criteria}
-              maxLength={2000}
-              onChange={(event) => setCriteria(event.target.value)}
-            />
-          </label>
-          <button className="primary" disabled={working || disabled || !criteria.trim()}>
-            {working ? 'Starting verification…' : 'Capture revision and verify'}
+          {!unavailable && (
+            <label>
+              Expected behaviour
+              <textarea
+                required
+                value={criteria}
+                maxLength={2000}
+                onChange={(event) => setCriteria(event.target.value)}
+              />
+            </label>
+          )}
+          <button
+            className="primary"
+            disabled={working || disabled || (!unavailable && !criteria.trim())}
+          >
+            {working
+              ? 'Preparing preview…'
+              : unavailable
+                ? 'Capture revision and open preview'
+                : 'Capture revision and verify'}
           </button>
         </>
       )}

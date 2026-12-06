@@ -18,3 +18,7 @@ The preview address is an input constraint for the verification task. Muse and t
 - [ ] Support selected screenshots as opt-in evidence, with a retention limit and an explicit delete action.
 - [ ] Save a repeatable browser journey when the native driver exposes stable action identities. Preserve observed steps in the transcript meanwhile.
 - [ ] Verify genuine browser ownership and takeover through two isolated Muse sessions before advertising handoff.
+
+## Native capability refusal
+
+Muse reports `computerUseUnavailable` even on a read-only setup query when its Computer Use gate is off. Isolated Meta and Echo sessions on the installed 1.4.25 build both returned this refusal before requesting macOS access. Lascoria now forwards the supported setup operations through the desktop bridge. When the host declines the capability, developers can capture the revision, open the loopback preview themselves, and record the result in Evidence. This path neither grants macOS permissions nor launches a Muse turn. See the [Muse setup protocol](https://meta-models.github.io/muse-code-sdk/1.4/generated/msp/methods/computerusesetup-read/).
