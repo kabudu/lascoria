@@ -507,8 +507,11 @@ export function BrowserTaskCard({
           <span aria-hidden="true">↗</span>
           {reportedHost && reportedHost !== host && <small>{host}</small>}
         </span>
-        {tab?.frame && <img src={`data:image/jpeg;base64,${tab.frame}`} alt="Live tab preview" />}
-        {!tab?.frame && thumbnail && <img src={thumbnail.src} alt="" />}
+        {thumbnail ? (
+          <img src={thumbnail.src} alt="Saved browser screenshot" />
+        ) : (
+          tab?.frame && <img src={`data:image/jpeg;base64,${tab.frame}`} alt="Live tab preview" />
+        )}
       </button>
       {tab?.focusResult === 'failed' && <p role="status">Could not focus the linked tab.</p>}
       {pairing &&
@@ -525,7 +528,7 @@ export function BrowserTaskCard({
             <small>On the preview tab, open Lascoria Browser Companion and paste this code.</small>
           </div>
         ))}
-      {thumbnail && !tab?.frame && (
+      {thumbnail && (
         <small className="browser-card-caption">
           Saved screenshot · {new Date(thumbnail.createdAtMillis).toLocaleString()}
         </small>
@@ -588,7 +591,7 @@ export function BrowserTaskCard({
                   setMessage('');
                 }}
               >
-                Hide
+                Hide screenshot
               </button>
             )}
           </>

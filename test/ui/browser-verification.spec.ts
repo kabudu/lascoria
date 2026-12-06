@@ -283,6 +283,14 @@ test('browser verification captures before launch, then routes a native browser 
   await expect(browserCard.getByLabel('Pairing code')).toHaveCount(0);
   await browserCard.getByRole('button', { name: /Focus linked tab/ }).click();
   await expect.poll(() => focusRequests).toBe(1);
+  screenshots = [image];
+  await browserCard.getByRole('button', { name: 'Show saved screenshot' }).click();
+  await expect(browserCard.getByRole('img', { name: 'Saved browser screenshot' })).toBeVisible();
+  await expect(browserCard.getByRole('img', { name: 'Live tab preview' })).toHaveCount(0);
+  await browserCard.getByRole('button', { name: 'Hide screenshot' }).click();
+  await expect(browserCard.getByRole('img', { name: 'Live tab preview' })).toBeVisible();
+  expect(endedLinks).toBe(0);
+  screenshots = [];
   expect(opened).toEqual(['http://localhost:3000/manual', 'http://localhost:3000/cart']);
   await browserCard.getByRole('button', { name: 'Unlink tab' }).click();
   await expect.poll(() => endedLinks).toBe(1);
