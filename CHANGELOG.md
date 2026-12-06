@@ -4,6 +4,8 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+- Start a linked browser verification task for a captured revision when the Muse host offers Computer Use. Review requested browser actions in Attention.
+
 ## 0.7.1 - 2026-12-02
 
 - Keep active Muse turns connected when diagnostic traffic grows, so pending questions and approvals remain actionable.

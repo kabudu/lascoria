@@ -1722,6 +1722,17 @@ main {
 .inspector .layout-controls > summary {
   padding: 10px 0;
 }
+.browser-verification-target {
+  margin: 4px 20px 8px;
+  overflow-wrap: anywhere;
+}
+.browser-verification-form {
+  display: grid;
+  gap: 10px;
+}
+.browser-verification-form p {
+  margin: 0;
+}
 .inspector > .layout-controls {
   margin: 4px 20px 8px;
 }

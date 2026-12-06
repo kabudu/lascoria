@@ -52,6 +52,7 @@ export interface SessionRow {
     [key: string]: Json;
   };
   handshake?: Json;
+  browserChecks?: BrowserCheck[];
 }
 export type StatusReply = Status | { unchanged: true; version: string; pid: number };
 export interface Status {
@@ -73,6 +74,14 @@ export interface Status {
   sessions: SessionRow[];
   commands: Json[];
 }
+export interface BrowserCheck {
+  turnId: string;
+  sourceTurnId: string;
+  criteria?: string;
+  folderId?: string;
+  artifactId: string;
+  url: string;
+}
 export interface Task {
   id: string;
   sessionId: string;
@@ -84,6 +93,7 @@ export interface Task {
   parentId?: string;
   childSessionId?: string;
   nativeChild?: Json;
+  browserCheck?: BrowserCheck;
   error?: { kind: string; message: string; retryable?: boolean };
 }
 /** Groups default to on once notifications are enabled. */

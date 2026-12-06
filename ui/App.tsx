@@ -1,3 +1,4 @@
+import { BrowserVerification, ComputerUseFacts } from './BrowserVerification';
 import { DecisionSettings, DecisionReview, TriageNote } from './Decisions';
 import { ProjectStart } from './ProjectStart';
 import { FolderPath } from './FolderPath';
@@ -94,6 +95,8 @@ import type {
 const empty: Status = { pid: 0, sessions: [], commands: [] };
 const text = (value: Json) => (typeof value === 'string' ? value : JSON.stringify(value, null, 2));
 const short = (value: string) => value.slice(-8);
+const readBrowserSetup = (sessionId: string) => request('browserSetupRead', { sessionId });
+
 function workflowSummary(value: string) {
   try {
     return JSON.stringify(JSON.parse(value), null, 2);
@@ -477,6 +480,7 @@ export function App() {
     artifacts: [],
     evidence: [],
   });
+  const [browserPanel, setBrowserPanel] = useState<string>();
   const [artifactId, setArtifactId] = useState(''),
     [snapshotFolder, setSnapshotFolder] = useState<string>(),
     [fresh, setFresh] = useState<{ fresh: boolean; checkedAtMillis: number } | null>(null);
@@ -790,6 +794,7 @@ export function App() {
   }, [status, connected]);
   const candidate =
     review.artifacts.find((a) => a.id === artifactId) ??
+    review.artifacts.find((a) => a.id === task?.browserCheck?.artifactId) ??
     review.artifacts.filter((a) => a.taskId === task?.turnId).at(-1);
   const [capturedArtifact, setCapturedArtifact] = useState<Artifact>();
   const artifact = capturedArtifact?.id === candidate?.id ? capturedArtifact : undefined;
@@ -1784,6 +1789,50 @@ export function App() {
       });
     }
     setNodePreview(null);
+  }
+  async function verifyInBrowser(url: string, criteria: string, folderId?: string) {
+    if (!session || !task?.turnId) return;
+    const target = new URL(url);
+    if (
+      !['http:', 'https:'].includes(target.protocol) ||
+      !['localhost', '127.0.0.1', '[::1]'].includes(target.hostname) ||
+      target.port === '0' ||
+      target.username ||
+      target.password ||
+      target.search ||
+      /[\x00-\x1f\x7f]/.test(url) ||
+      new TextEncoder().encode(criteria).length > 2000
+    )
+      throw Error(
+        'Use a localhost preview without credentials or query parameters, and up to 2,000 bytes of instructions.',
+      );
+    const sourceTurnId = task.browserCheck?.sourceTurnId ?? task.turnId;
+    const snapshot = await mutate('artifact/capture', {
+      sessionId: session.id,
+      taskId: sourceTurnId,
+      ...(folderId ? { folderId } : {}),
+    });
+    if (!snapshot?.id) throw Error('Could not capture the repository revision.');
+    if (selectedSession.current !== session.id || selectedTask.current !== task.id)
+      throw Error('The selected task changed. Browser verification was not started.');
+    const result = await mutate('turn', {
+      sessionId: session.id,
+      text: 'Browser verification',
+      browserCheck: {
+        sourceTurnId,
+        artifactId: snapshot.id,
+        url: target.href,
+        criteria,
+        ...(folderId ? { folderId } : {}),
+      },
+    });
+    if (!result?.result?.turnId)
+      throw Error(
+        result?.error?.message ?? 'Check Command acknowledgements before starting another run.',
+      );
+    setBrowserPanel(undefined);
+    setTab('transcript');
+    await loadReview();
   }
   async function capture() {
     if (!session || !task?.turnId) return;
@@ -3244,6 +3293,37 @@ export function App() {
                       </button>
                     )}
                   </div>
+                  {task?.browserCheck && (
+                    <p className="browser-verification-target muted">
+                      Preview <strong>{task.browserCheck.url}</strong>
+                    </p>
+                  )}
+                  {task?.turnId &&
+                    !task.item &&
+                    task.status === 'completed' &&
+                    status.features?.includes('browserVerification') && (
+                      <details
+                        className="layout-controls"
+                        key={task.id}
+                        onToggle={(event) =>
+                          setBrowserPanel(event.currentTarget.open ? task.id : undefined)
+                        }
+                      >
+                        <summary>
+                          {task.browserCheck ? 'Repeat browser verification' : 'Verify in browser'}
+                        </summary>
+                        {browserPanel === task.id && (
+                          <BrowserVerification
+                            session={session}
+                            disabled={!available || busy || !!session.state.activeTurnId}
+                            previous={task.browserCheck}
+                            read={readBrowserSetup}
+                            mutate={mutate}
+                            launch={verifyInBrowser}
+                          />
+                        )}
+                      </details>
+                    )}
                   <TokenUse state={session.state} turnId={task?.turnId ?? undefined} />
                   <div className="tabs" role="tablist">
                     {inspectorTabs.map((name) => (
@@ -3637,28 +3717,48 @@ export function App() {
                               below are explicit user attestations with a native source item, not
                               automatic verification.
                             </p>
-                            <EvidenceForm
-                              key={artifact.id}
-                              artifact={artifact}
-                              items={status.sessions
-                                .filter((s) => s.workspace === session.workspace)
-                                .flatMap((s) =>
-                                  (s.state.items ?? []).map((item) => ({
-                                    ...item,
-                                    sourceSessionId: s.id,
-                                  })),
-                                )}
-                              disabled={!available || busy || fresh?.fresh !== true}
-                              record={async (params) => {
-                                await mutate('evidence/record', {
-                                  ...params,
-                                  sessionId: session.id,
-                                  artifactId: artifact.id,
-                                  fingerprint: artifact.fingerprint,
-                                });
-                                await loadReview();
-                              }}
-                            />
+                            {task?.browserCheck && (
+                              <p className="muted">
+                                Use this check’s observed result. A matching snapshot confirms the
+                                repository contents, and the preview build must be verified
+                                separately.
+                              </p>
+                            )}
+                            {task?.browserCheck && task.browserCheck.artifactId !== artifact.id ? (
+                              <p>
+                                Select the browser check’s original snapshot before recording its
+                                evidence.
+                              </p>
+                            ) : (
+                              <EvidenceForm
+                                key={artifact.id}
+                                artifact={artifact}
+                                items={status.sessions
+                                  .filter((s) => s.workspace === session.workspace)
+                                  .flatMap((s) =>
+                                    (s.state.items ?? [])
+                                      .filter(
+                                        (item) =>
+                                          !task?.browserCheck ||
+                                          (s.id === session.id && item.turnId === task.turnId),
+                                      )
+                                      .map((item) => ({
+                                        ...item,
+                                        sourceSessionId: s.id,
+                                      })),
+                                  )}
+                                disabled={!available || busy || fresh?.fresh !== true}
+                                record={async (params) => {
+                                  await mutate('evidence/record', {
+                                    ...params,
+                                    sessionId: session.id,
+                                    artifactId: artifact.id,
+                                    fingerprint: artifact.fingerprint,
+                                  });
+                                  await loadReview();
+                                }}
+                              />
+                            )}
                             {review.nextOffset != null && (
                               <button
                                 onClick={async () => {
@@ -5004,6 +5104,7 @@ function DecisionPanels({
     <>
       {approvals.map((entry) => {
         const a = entry.requested;
+        const computerUse = !!a.cuaCardFacts || a.subject?.kind === 'computerUseTakeover';
         const command =
           a.subject?.kind === 'shell' && typeof a.subject.command === 'string'
             ? a.subject.command
@@ -5011,9 +5112,11 @@ function DecisionPanels({
         return (
           <section className="decision" key={a.approvalId}>
             <h3 id={`decision-approval-${a.approvalId}`} tabIndex={-1}>
-              Permission decision
+              {computerUse ? 'Computer Use approval' : 'Permission decision'}
             </h3>
-            {only && command !== undefined ? (
+            {computerUse ? (
+              <ComputerUseFacts approval={a} />
+            ) : only && command !== undefined ? (
               <>
                 <p>Run a command in this task’s workspace</p>
                 <pre className="attention-command" tabIndex={0} aria-label="Requested command">
@@ -5030,11 +5133,15 @@ function DecisionPanels({
               </>
             )}
             {a.subagentOrigin && <p>Delegated origin: {text(a.subagentOrigin)}</p>}
-            <details>
-              <summary>{only ? 'Full request details' : 'Request identity and provenance'}</summary>
-              <p>Workspace: {session.workspace}</p>
-              <pre>{text(a)}</pre>
-            </details>
+            {!computerUse && (
+              <details>
+                <summary>
+                  {only ? 'Full request details' : 'Request identity and provenance'}
+                </summary>
+                <p>Workspace: {session.workspace}</p>
+                <pre>{text(a)}</pre>
+              </details>
+            )}
             {allowance?.sessionId === session.id && allowance?.approvalId === a.approvalId && (
               <section
                 className="permission-confirm"
@@ -5081,47 +5188,58 @@ function DecisionPanels({
               </p>
             )}
             <div className="row">
-              {a.availableChoices.map((choice: Json) => (
-                <button
-                  key={choice.choiceId}
-                  disabled={
-                    disabled ||
-                    (session.state.permissions?.permissionState?.profileId === ':read-only' &&
-                      ['approved', 'approvedForSession', 'approvedPolicyAmendment'].includes(
-                        choice.decision,
-                      )) ||
-                    !['once', 'session', 'localPersistent'].includes(choice.scope) ||
-                    ![
-                      'approved',
-                      'approvedForSession',
-                      'approvedPolicyAmendment',
-                      'denied',
-                      'deniedPolicyAmendment',
-                      'timedOut',
-                      'abort',
-                    ].includes(choice.decision)
-                  }
-                  onClick={() => {
-                    if (['session', 'localPersistent'].includes(choice.scope)) {
-                      setAllowance({
+              {a.availableChoices
+                .filter(
+                  (choice: Json) =>
+                    !computerUse ||
+                    (choice.scope === 'once' &&
+                      ![
+                        'approvedForSession',
+                        'approvedPolicyAmendment',
+                        'deniedPolicyAmendment',
+                      ].includes(choice.decision)),
+                )
+                .map((choice: Json) => (
+                  <button
+                    key={choice.choiceId}
+                    disabled={
+                      disabled ||
+                      (session.state.permissions?.permissionState?.profileId === ':read-only' &&
+                        ['approved', 'approvedForSession', 'approvedPolicyAmendment'].includes(
+                          choice.decision,
+                        )) ||
+                      !['once', 'session', 'localPersistent'].includes(choice.scope) ||
+                      ![
+                        'approved',
+                        'approvedForSession',
+                        'approvedPolicyAmendment',
+                        'denied',
+                        'deniedPolicyAmendment',
+                        'timedOut',
+                        'abort',
+                      ].includes(choice.decision)
+                    }
+                    onClick={() => {
+                      if (['session', 'localPersistent'].includes(choice.scope)) {
+                        setAllowance({
+                          sessionId: session.id,
+                          approvalId: a.approvalId,
+                          requirementId: a.currentRequirementId,
+                          choice,
+                        });
+                        return;
+                      }
+                      void mutate('decide', {
                         sessionId: session.id,
                         approvalId: a.approvalId,
                         requirementId: a.currentRequirementId,
-                        choice,
+                        choiceId: choice.choiceId,
                       });
-                      return;
-                    }
-                    void mutate('decide', {
-                      sessionId: session.id,
-                      approvalId: a.approvalId,
-                      requirementId: a.currentRequirementId,
-                      choiceId: choice.choiceId,
-                    });
-                  }}
-                >
-                  {choice.label ?? choice.decision ?? choice.choiceId}
-                </button>
-              ))}
+                    }}
+                  >
+                    {choice.label ?? choice.decision ?? choice.choiceId}
+                  </button>
+                ))}
             </div>
           </section>
         );

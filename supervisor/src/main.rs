@@ -1,6 +1,7 @@
 mod attachments;
 mod auth;
 mod base_update;
+mod browser;
 mod coordination;
 mod credentials;
 mod data;
@@ -28,6 +29,7 @@ mod workspace;
 
 /// Capabilities this supervisor offers the desktop app, reported in every status snapshot.
 const FEATURES: &[&str] = &[
+    "browserVerification",
     "skills",
     "usage",
     "modelSelection",
@@ -290,7 +292,23 @@ impl Actor {
         if prior["status"] == "applied" {
             command["status"] = json!("applied");
         }
-        db.put("commands", id, &command)?;
+        if operation == "turn"
+            && let Some(check) = command["params"].get("browserCheck")
+            && let Some(turn_id) = command["result"]["turnId"].as_str()
+            && let Some(mut row) = db.get("sessions", session)?
+        {
+            let transaction = db.0.unchecked_transaction()?;
+            db.put("commands", id, &command)?;
+            let mut checks = row["browserChecks"].as_array().cloned().unwrap_or_default();
+            checks.push(json!({"turnId":turn_id,"sourceTurnId":check["sourceTurnId"],
+                "artifactId":check["artifactId"],"url":check["url"],"criteria":check["criteria"],"folderId":check["folderId"]}));
+            checks.drain(..checks.len().saturating_sub(100));
+            row["browserChecks"] = json!(checks);
+            db.put("sessions", session, &row)?;
+            transaction.commit()?;
+        } else {
+            db.put("commands", id, &command)?;
+        }
         Ok(command)
     }
     fn record_recovery_failure(&self, session: &str, error: &anyhow::Error) -> Result<()> {
@@ -790,6 +808,7 @@ impl Actor {
             "usage",
             "skills",
             "permissions",
+            "browserSetupRead",
         ]
         .contains(&operation)
         {
@@ -803,7 +822,7 @@ impl Actor {
                 .get_mut(session)
                 .context("Worker unavailable")?
                 .call(
-                    json!({"id":Uuid::new_v4().to_string(),"operation":if operation == "output" {"readOutput"} else if ["models", "usage", "skills", "permissions"].contains(&operation) {operation} else {"inspect"},"params":params}),
+                    json!({"id":Uuid::new_v4().to_string(),"operation":if operation == "output" {"readOutput"} else if ["models", "usage", "skills", "permissions", "browserSetupRead"].contains(&operation) {operation} else {"inspect"},"params":params}),
                 )
                 .await?;
             ensure!(
@@ -876,7 +895,8 @@ impl Actor {
                 "permissionPreflight",
                 "setPermissionProfile",
                 "setApprovalMode",
-                "compact"
+                "compact",
+                "browserSetupStart"
             ]
             .contains(&operation),
             "Unsupported operation"
@@ -1206,7 +1226,17 @@ impl Actor {
         } else {
             None
         };
-        if replacement.is_none() && images.is_none() && brief.is_none() {
+        let browser_prompt = if let Some(check) = params.get("browserCheck") {
+            ensure!(
+                operation == "turn" && replacement.is_none() && images.is_none(),
+                "Start browser verification as a separate task"
+            );
+            Some(browser::prompt(&self.db, &row, check).await?)
+        } else {
+            None
+        };
+        if replacement.is_none() && images.is_none() && brief.is_none() && browser_prompt.is_none()
+        {
             return self
                 .dispatch(id, operation, params.clone(), session, None)
                 .await;
@@ -1215,6 +1245,10 @@ impl Actor {
         let fields = wire.as_object_mut().unwrap();
         fields.remove("projectRevision");
         fields.remove("attachments");
+        if let Some(prompt) = browser_prompt {
+            fields.insert("text".into(), json!(prompt));
+            fields.insert("browserCheck".into(), json!(true));
+        }
         if let Some(items) = &images {
             let of = |kind: &str| {
                 items
@@ -1821,7 +1855,7 @@ async fn supervisor_main() -> Result<()> {
                     if stop { let _ = timeout(Duration::from_secs(5), call.delivered).await; break; }
                     continue;
                 }
-                if ["start", "turn", "steer", "resume", "setModel", "setEffort", "permissionPreflight", "setPermissionProfile", "setApprovalMode", "compact", "answer", "decide", "relay/deliver", "relay/workspaceTrust", "mission/launch", "mission/review", "mission/alternativeStart", "mission/alternativeLaunch"].iter().any(|op| call.request["operation"] == *op)
+                if ["start", "turn", "steer", "resume", "setModel", "setEffort", "permissionPreflight", "setPermissionProfile", "setApprovalMode", "browserSetupStart", "compact", "answer", "decide", "relay/deliver", "relay/workspaceTrust", "mission/launch", "mission/review", "mission/alternativeStart", "mission/alternativeLaunch"].iter().any(|op| call.request["operation"] == *op)
                     && !account_ready.load(std::sync::atomic::Ordering::SeqCst) {
                     let _ = call.response.send(Err(anyhow::anyhow!("Sign in or reconnect your Muse account before continuing")));
                     continue;

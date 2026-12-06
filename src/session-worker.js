@@ -187,6 +187,8 @@ export async function createSession(send, onDeath, trustWorkspace = false) {
       reasoningEffort: runtime?.session?.fold.sessionState.get('session/reasoningEffortChanged')
         ?.reasoningEffort,
       skillsRevision,
+      browserSetupSupported:
+        runtime?.handshake.grantedCapabilities?.includes('computerUseSetup') === true,
       permissions: permissions?.state ?? { current: false },
       permissionProbe: lastPermissionProbe
         ? {
@@ -263,7 +265,10 @@ export async function createSession(send, onDeath, trustWorkspace = false) {
         args: trustWorkspace ? ['--trust-workspace'] : [],
         provider: process.env.SCH_PROVIDER ?? 'echo',
         onHistory: rememberSource,
-        capabilities: process.env.SCH_RELAY_HELPER ? ['sessionMcp'] : [],
+        capabilities: [
+          ...(process.env.SCH_RELAY_HELPER ? ['sessionMcp'] : []),
+          ...(process.platform === 'darwin' ? ['computerUseSetup'] : []),
+        ],
         // Observed skill use and native permission profiles require the experimental surface.
         experimentalApi: true,
         onUsage: (usage) => {
@@ -354,6 +359,30 @@ export async function createSession(send, onDeath, trustWorkspace = false) {
         throw new ValidationError('Session state unavailable');
       const { session } = await runtime.request('session/read', { sessionId, excludeItems: true });
       return { workspaceRoot: session.workspaceRoot, turnCount: session.turnCount };
+    }
+    if (operation === 'browserSetupRead' || operation === 'browserSetupStart') {
+      if (ended || stale || !runtime.session?.fold.current || params.sessionId !== sessionId)
+        throw new ValidationError('Session state unavailable');
+      if (!runtime.handshake.grantedCapabilities?.includes('computerUseSetup')) {
+        if (operation === 'browserSetupRead') return { setup: 'unavailable' };
+        throw new ValidationError('This Muse host does not offer Computer Use');
+      }
+      if (operation === 'browserSetupRead') {
+        try {
+          return await runtime.request('computerUseSetup/read', { sessionId });
+        } catch (error) {
+          if (error.kind === 'computerUseUnavailable' || error.code === -32033)
+            return { setup: 'unavailable' };
+          throw error;
+        }
+      }
+      if (
+        runtime.session.fold.activeTurnId ||
+        runtime.session.fold.pendingApprovals().length ||
+        runtime.session.fold.pendingUserInputs().length
+      )
+        throw new ValidationError('Finish the current task before setting up Computer Use');
+      return runtime.request('computerUseSetup/start', { sessionId, commandId });
     }
     if (operation === 'permissions') {
       if (stale || !runtime.session?.fold.current || params.sessionId !== sessionId)
@@ -624,6 +653,19 @@ export async function createSession(send, onDeath, trustWorkspace = false) {
         input = [{ type: 'skill', selector: shortcut[1], arguments: shortcut[2] ?? '' }];
       }
       wire = { sessionId, input };
+      if (params.browserCheck === true) {
+        if (
+          operation !== 'turn' ||
+          runtime.session.fold.activeTurnId ||
+          !runtime.handshake.grantedCapabilities?.includes('computerUseSetup')
+        )
+          throw new ValidationError('An idle session with Muse Computer Use is required');
+        const setup = await runtime.request('computerUseSetup/read', { sessionId });
+        if (setup.setup !== 'readyForTarget')
+          throw new ValidationError(
+            'Finish Muse Computer Use setup before starting a browser check',
+          );
+      }
       if (params.images !== undefined) {
         // Verified private files staged by the supervisor; bytes are read only now, on send.
         if (operation !== 'turn' || !Array.isArray(params.images) || params.images.length > 4)
@@ -810,6 +852,14 @@ export async function createSession(send, onDeath, trustWorkspace = false) {
         throw new ValidationError(
           'This approval scope or decision is not supported. Review it directly in Muse',
         );
+      if (
+        (approval.cuaCardFacts || approval.subject?.kind === 'computerUseTakeover') &&
+        (choice.scope !== 'once' ||
+          ['approvedForSession', 'approvedPolicyAmendment', 'deniedPolicyAmendment'].includes(
+            choice.decision,
+          ))
+      )
+        throw new ValidationError('Review durable Computer Use permissions in Muse');
       if (['approved', 'approvedForSession', 'approvedPolicyAmendment'].includes(choice.decision)) {
         const effective = await permissions.refresh(sessionId);
         if (
