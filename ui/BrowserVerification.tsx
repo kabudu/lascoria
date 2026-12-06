@@ -3,6 +3,7 @@ import type { BrowserCheck, Json, SessionRow } from './types';
 
 export function BrowserVerification({
   session,
+  canEnable,
   disabled,
   read,
   mutate,
@@ -10,13 +11,15 @@ export function BrowserVerification({
   previous,
 }: {
   session: SessionRow;
+  canEnable: boolean;
   previous?: BrowserCheck;
   disabled: boolean;
   read: (sessionId: string) => Promise<Json>;
   mutate: (operation: string, params: Json) => Promise<Json>;
   launch: (url: string, criteria: string, folderId?: string, manual?: boolean) => Promise<unknown>;
 }) {
-  const [setup, setSetup] = useState<string>();
+  const [setup, setSetup] = useState<{ setup: string; message?: string; refused?: string }>();
+  const [manual, setManual] = useState(false);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
   const [url, setUrl] = useState(previous?.url ?? 'http://localhost:');
@@ -25,15 +28,22 @@ export function BrowserVerification({
   const [folder, setFolder] = useState(
     folders?.find((entry) => entry.id === previous?.folderId)?.id ?? folders?.[0]?.id,
   );
-  const unavailable = session.state.browserSetupSupported !== true || setup === 'unavailable';
-  const ready = setup === 'readyForTarget';
+  const unavailable =
+    session.state.browserSetupSupported !== true || setup?.setup === 'unavailable';
+  const enabled = canEnable && session.browserComputerUseEnabled === true;
+  const canOptIn = canEnable && !enabled && session.durability === 'durable' && unavailable;
+  const ready = setup?.setup === 'readyForTarget';
+  const manualPreview = (unavailable && !canOptIn) || manual;
+  const starting = setup?.setup === 'inProgress';
+  const restartRequired = setup?.setup === 'restartRequired';
+  const setupUnconfirmed = setup?.setup === 'unconfirmed';
 
   useEffect(() => {
     let active = true;
     if (session.state.browserSetupSupported === true)
       void read(session.id)
         .then((result) => {
-          if (active) setSetup(result.setup);
+          if (active) setSetup(result);
         })
         .catch((e) => {
           if (active) setError(String(e));
@@ -55,46 +65,83 @@ export function BrowserVerification({
     }
   }
 
+  async function reconnect(computerUse?: boolean) {
+    const reply = await mutate('resume', {
+      sessionId: session.id,
+      ...(computerUse === undefined ? {} : { computerUse }),
+    });
+    if (reply?.status !== 'applied' && reply?.status !== 'accepted')
+      throw Error(reply?.error?.message ?? 'Muse could not reconnect.');
+  }
+
   return (
     <form
       className="browser-verification-form"
       onSubmit={(event) => {
         event.preventDefault();
-        if ((ready || unavailable) && !working && !disabled)
-          void act(() => launch(url.trim(), criteria.trim(), folder, unavailable));
+        if ((ready || manualPreview) && !working && !disabled)
+          void act(() => launch(url.trim(), criteria.trim(), folder, manualPreview));
       }}
     >
-      {!ready && !unavailable ? (
+      {!ready && !manualPreview ? (
         <>
           <p>
-            {setup === 'restartRequired'
-              ? 'Muse needs a restart to apply its macOS permissions. Reconnect this session, then check again.'
-              : 'Muse may ask for macOS permissions to see and control the browser.'}
+            {canOptIn
+              ? 'Enable Muse Computer Use for this session. Lascoria will reconnect the session before setup.'
+              : restartRequired
+                ? 'Reconnect this session so Muse can use the macOS permissions you granted.'
+                : starting
+                  ? 'Complete the setup in macOS, then refresh the status.'
+                  : 'Set up Muse Computer Use while your Mac is unlocked. Muse may ask for permission to see and control the browser.'}
           </p>
+          {setup?.refused && setup.message && <p role="status">{setup.message.slice(0, 500)}</p>}
           <div className="row">
             <button
+              className="primary"
               type="button"
-              disabled={working || disabled}
+              disabled={working || disabled || starting || setupUnconfirmed}
               onClick={() =>
                 void act(async () => {
+                  if (canOptIn) {
+                    await reconnect(true);
+                    return;
+                  }
+                  if (restartRequired) {
+                    await reconnect();
+                    return;
+                  }
                   const reply = await mutate('browserSetupStart', { sessionId: session.id });
-                  if (reply?.result?.setup) setSetup(reply.result.setup);
-                  else if (reply?.error?.message) throw Error(reply.error.message);
+                  if (reply?.result?.setup) setSetup(reply.result);
+                  else if (!reply || reply.status === 'outcomeUnknown') {
+                    setSetup({ setup: 'unconfirmed' });
+                    throw Error(
+                      'Muse did not confirm setup. Refresh the status before trying again.',
+                    );
+                  } else throw Error(reply.error?.message ?? 'Muse did not return a setup status.');
                 })
               }
             >
-              Set up Computer Use
+              {canOptIn
+                ? 'Enable Computer Use'
+                : restartRequired
+                  ? 'Reconnect session'
+                  : 'Set up Computer Use'}
             </button>
-            <button
-              type="button"
-              disabled={working || disabled}
-              onClick={() =>
-                void act(async () => {
-                  setSetup((await read(session.id)).setup);
-                })
-              }
-            >
-              Check setup
+            {!canOptIn && (
+              <button
+                type="button"
+                disabled={working || disabled}
+                onClick={() =>
+                  void act(async () => {
+                    setSetup(await read(session.id));
+                  })
+                }
+              >
+                Refresh status
+              </button>
+            )}
+            <button type="button" disabled={working || disabled} onClick={() => setManual(true)}>
+              Open preview myself
             </button>
           </div>
         </>
@@ -105,6 +152,8 @@ export function BrowserVerification({
               This Muse host does not offer Computer Use for this session. You can open the preview
               yourself and record the result against a saved revision.
             </p>
+          ) : manualPreview ? (
+            <p>Open the preview yourself and record the result against a saved revision.</p>
           ) : (
             <p>
               Use a local preview and test data. Muse may open a browser window using your signed-in
@@ -133,7 +182,7 @@ export function BrowserVerification({
               onChange={(event) => setUrl(event.target.value)}
             />
           </label>
-          {!unavailable && (
+          {!manualPreview && (
             <label>
               Expected behaviour
               <textarea
@@ -146,15 +195,32 @@ export function BrowserVerification({
           )}
           <button
             className="primary"
-            disabled={working || disabled || (!unavailable && !criteria.trim())}
+            disabled={working || disabled || (!manualPreview && !criteria.trim())}
           >
             {working
               ? 'Preparing preview…'
-              : unavailable
+              : manualPreview
                 ? 'Capture revision and open preview'
                 : 'Capture revision and verify'}
           </button>
+          {manual && (!unavailable || canOptIn) && (
+            <button type="button" disabled={working || disabled} onClick={() => setManual(false)}>
+              Verify with Muse instead
+            </button>
+          )}
         </>
+      )}
+      {enabled && (
+        <div>
+          <button
+            className="quiet-button"
+            type="button"
+            disabled={working || disabled}
+            onClick={() => void act(() => reconnect(false))}
+          >
+            Turn off Computer Use for this session
+          </button>
+        </div>
       )}
       {error && <p role="alert">{error}</p>}
     </form>

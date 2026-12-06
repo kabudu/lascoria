@@ -3322,7 +3322,11 @@ export function App() {
                         </summary>
                         {browserPanel === task.id && (
                           <BrowserVerification
+                            key={session.generation}
                             session={session}
+                            canEnable={
+                              status.features?.includes('browserComputerUseOptIn') === true
+                            }
                             disabled={!available || busy || !!session.state.activeTurnId}
                             previous={task.browserCheck}
                             read={readBrowserSetup}

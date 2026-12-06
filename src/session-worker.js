@@ -18,7 +18,7 @@ import {
 const MAX_PROVENANCE_ITEMS = 10000;
 const MAX_PROVENANCE_BYTES = 2 * 1024 * 1024;
 
-export async function createSession(send, onDeath, trustWorkspace = false) {
+export async function createSession(send, onDeath, trustWorkspace = false, computerUse = false) {
   let ended = false;
   let closePromise;
   function close() {
@@ -259,15 +259,24 @@ export async function createSession(send, onDeath, trustWorkspace = false) {
     };
   }
   try {
+    const mac = process.platform === 'darwin';
     runtime = await spawnRuntime(
       {
         binary: process.env.MUSE_BIN,
         args: trustWorkspace ? ['--trust-workspace'] : [],
         provider: process.env.SCH_PROVIDER ?? 'echo',
+        // The pinned Muse host gates capability negotiation behind this opt-in.
+        // Setup itself still requires an explicit user action and Muse's approvals.
+        env: mac
+          ? {
+              ...process.env,
+              MUSE_EXPERIMENTAL_CUA: computerUse ? (process.env.MUSE_EXPERIMENTAL_CUA ?? '1') : '0',
+            }
+          : undefined,
         onHistory: rememberSource,
         capabilities: [
           ...(process.env.SCH_RELAY_HELPER ? ['sessionMcp'] : []),
-          ...(process.platform === 'darwin' ? ['computerUseSetup'] : []),
+          ...(mac && computerUse ? ['computerUseSetup'] : []),
         ],
         // Observed skill use and native permission profiles require the experimental surface.
         experimentalApi: true,

@@ -16,6 +16,7 @@ try {
       process.stdout.end(() => process.exit(1));
     },
     process.env.SCH_TRUST_WORKSPACE === '1',
+    process.env.SCH_COMPUTER_USE === '1',
   );
   send(slot.ready);
 } catch (error) {

@@ -39,6 +39,7 @@ input.on('line', (line) => {
               }
             },
             message.request.trustWorkspace === true,
+            message.request.computerUse === true,
           );
           reservation.session = await reservation.opening;
           if (closing || slots.get(key) !== reservation) {

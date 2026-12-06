@@ -9,6 +9,7 @@ test('browser verification captures before launch, then routes a native browser 
     workspace: '/fixture',
     lifecycle: 'connected',
     generation: 1,
+    durability: 'durable',
     interruptions: [],
     state: {
       current: true,
@@ -29,6 +30,8 @@ test('browser verification captures before launch, then routes a native browser 
     },
   };
   const actions: string[] = [];
+  let setup = 'dormant';
+  const features = ['browserVerification'];
   const artifact = {
     id: 'capture',
     sessionId: 's',
@@ -46,7 +49,7 @@ test('browser verification captures before launch, then routes a native browser 
       return {};
     }
     if (command === 'connect_supervisor' || operation === 'status')
-      return { pid: 1, features: ['browserVerification'], sessions: [session], commands: [] };
+      return { pid: 1, features, sessions: [session], commands: [] };
     switch (operation) {
       case 'presentation/get':
         return { revision, value };
@@ -54,7 +57,30 @@ test('browser verification captures before launch, then routes a native browser 
         value = params.value;
         return { revision: ++revision, value };
       case 'browserSetupRead':
-        return { setup: 'readyForTarget' };
+        return { setup };
+      case 'browserSetupStart':
+        return {
+          status: 'applied',
+          result: {
+            setup: 'dormant',
+            refused: 'launch.remote_session',
+            message: 'Computer Use runs only in a local session on this Mac.',
+          },
+        };
+      case 'resume':
+        if (params.computerUse !== undefined) {
+          expect(params).toEqual({
+            sessionId: 's',
+            computerUse: !session.browserComputerUseEnabled,
+          });
+          session.browserComputerUseEnabled = params.computerUse;
+          session.state.browserSetupSupported = params.computerUse;
+        } else {
+          expect(params).toEqual({ sessionId: 's' });
+          setup = 'readyForTarget';
+        }
+        session.generation++;
+        return { status: 'applied' };
       case 'review/list':
         return { artifacts: actions.includes('capture') ? [artifact] : [], evidence: [] };
       case 'artifact/read':
@@ -146,7 +172,20 @@ test('browser verification captures before launch, then routes a native browser 
     'true',
   );
   actions.length = 0;
-  session.state.browserSetupSupported = true;
+  features.push('browserComputerUseOptIn');
+  await page.getByRole('button', { name: 'Enable Computer Use' }).click();
+  await page.getByRole('button', { name: 'Set up Computer Use' }).click();
+  await expect(
+    page.getByRole('status').filter({ hasText: 'only in a local session' }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Open preview myself' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Capture revision and open preview' }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Verify with Muse instead' }).click();
+  setup = 'restartRequired';
+  await page.getByRole('button', { name: 'Refresh status' }).click();
+  await page.getByRole('button', { name: 'Reconnect session' }).click();
   await expect(page.getByLabel('Local preview address')).toBeVisible();
   await page.getByLabel('Local preview address').fill('https://example.com/');
   await page.getByLabel('Expected behaviour').fill('The checkout button opens payment details.');
@@ -170,4 +209,6 @@ test('browser verification captures before launch, then routes a native browser 
   await expect(page.getByLabel('Expected behaviour')).toHaveValue(
     'The checkout button opens payment details.',
   );
+  await page.getByRole('button', { name: 'Turn off Computer Use for this session' }).click();
+  await expect(page.getByRole('button', { name: 'Enable Computer Use' })).toBeVisible();
 });

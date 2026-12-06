@@ -5,6 +5,7 @@ User-visible changes in Lascoria. Detailed development and validation records li
 ## Unreleased
 
 - Start a linked browser verification task for a captured revision when the Muse host offers Computer Use. Review requested browser actions in Attention.
+- Set up Muse Computer Use for a local preview on macOS, or open the preview manually and record what you observed.
 
 ## 0.7.1 - 2026-12-02
 

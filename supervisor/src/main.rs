@@ -30,6 +30,8 @@ mod workspace;
 /// Capabilities this supervisor offers the desktop app, reported in every status snapshot.
 const FEATURES: &[&str] = &[
     "browserVerification",
+    #[cfg(target_os = "macos")]
+    "browserComputerUseOptIn",
     "skills",
     "usage",
     "modelSelection",
@@ -150,7 +152,10 @@ impl Actor {
             id.clone(),
             generation,
             &self.broker,
-            trust_workspace,
+            worker::HostOptions {
+                trust_workspace,
+                computer_use: cfg!(target_os = "macos") && row["browserComputerUseEnabled"] == true,
+            },
         )
         .await?;
         {
@@ -324,7 +329,7 @@ impl Actor {
     async fn recover(
         &mut self,
         id: &str,
-        request_id: Option<&str>,
+        request: Option<(&str, Value)>,
         trust_workspace: bool,
     ) -> Result<Value> {
         let mut row = self.row(id)?;
@@ -336,6 +341,12 @@ impl Actor {
             row["attempts"].as_u64().unwrap_or(0) < 2,
             "Recovery retry limit reached; explicit resume required"
         );
+        if let Some(enabled) = request
+            .as_ref()
+            .and_then(|(_, params)| params["computerUse"].as_bool())
+        {
+            row["browserComputerUseEnabled"] = json!(enabled);
+        }
         row["attempts"] = json!(row["attempts"].as_u64().unwrap_or(0) + 1);
         self.launch(&mut row, trust_workspace).await?;
         if row["durability"] != "durable" {
@@ -344,11 +355,16 @@ impl Actor {
             }
             bail!("Replacement host is not durable");
         }
-        let recovery_id = request_id
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("recovery_{}", Uuid::new_v4()));
+        let (recovery_id, params) = request
+            .map(|(request_id, params)| (request_id.to_owned(), params))
+            .unwrap_or_else(|| {
+                (
+                    format!("recovery_{}", Uuid::new_v4()),
+                    json!({"sessionId":id}),
+                )
+            });
         let command = self
-            .dispatch(&recovery_id, "resume", json!({"sessionId":id}), id, None)
+            .dispatch(&recovery_id, "resume", params, id, None)
             .await?;
         if command["status"] == "rejected" || command["status"] == "outcomeUnknown" {
             if let Some(mut worker) = self.workers.remove(id) {
@@ -537,7 +553,9 @@ impl Actor {
                 );
                 row["attempts"] = json!(0);
                 self.save(&row)?;
-                let result = self.recover(session, Some(id), trust).await;
+                let result = self
+                    .recover(session, Some((id, json!({"sessionId":session}))), trust)
+                    .await;
                 if let Err(error) = &result
                     && self.row(session)?["generation"] != row["generation"]
                 {
@@ -1180,15 +1198,50 @@ impl Actor {
             );
         }
         if operation == "resume" {
-            ensure!(
-                params == json!({"sessionId": session}),
-                "Resume accepts only sessionId"
-            );
+            let computer_use = params["computerUse"].as_bool();
+            match computer_use {
+                Some(enabled) => ensure!(
+                    cfg!(target_os = "macos")
+                        && params == json!({"sessionId":session,"computerUse":enabled}),
+                    "Computer Use can only be changed for a session on macOS"
+                ),
+                None => ensure!(
+                    params == json!({"sessionId": session}),
+                    "Resume accepts only sessionId or a Computer Use choice"
+                ),
+            }
+            if row["state"]["current"] == true {
+                workspace::idle(&self.db, &row)?;
+                ensure!(
+                    ["approvals", "userInputs"]
+                        .into_iter()
+                        .all(|field| { row["state"][field].as_array().is_none_or(Vec::is_empty) }),
+                    "Resolve pending questions or approvals before reconnecting"
+                );
+            }
+            let retain_workspace_trust =
+                row["state"]["current"] == true && row["state"]["relayWorkspaceTrusted"] == true;
+            if retain_workspace_trust {
+                workspace::check_trusted_root(&row)?;
+            }
+            if computer_use.is_some() {
+                ensure!(
+                    row["state"]["current"] == true,
+                    "Reconnect the session first"
+                );
+                ensure!(
+                    row["durability"] == "durable",
+                    "This session cannot reconnect"
+                );
+            }
             row["attempts"] = json!(0);
             self.save(&row)?;
-            let result = self.recover(session, Some(id), false).await;
+            let session = session.to_owned();
+            let result = self
+                .recover(&session, Some((id, params)), retain_workspace_trust)
+                .await;
             if let Err(error) = &result {
-                self.record_recovery_failure(session, error)?;
+                self.record_recovery_failure(&session, error)?;
             }
             return result;
         }
