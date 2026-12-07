@@ -128,7 +128,7 @@ function browserPipe(process, onEvent) {
       const id = ++nextId;
       const timer = setTimeout(
         () => finish({ error: true }),
-        method === 'Target.getTargets' ? 8000 : 1800,
+        method === 'Target.getTargets' ? 22000 : 1800,
       );
       function finish(message) {
         clearTimeout(timer);
