@@ -33,7 +33,7 @@ jobs:
         run: node testing/browser-preview-smoke.js
       - name: Exercise the dedicated browser on Linux
         if: runner.os == 'Linux'
-        run: xvfb-run -a node testing/browser-preview-smoke.js
+        run: dbus-run-session -- xvfb-run -a node testing/browser-preview-smoke.js
       - name: Install Linux native libraries
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev
