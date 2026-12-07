@@ -6,7 +6,7 @@ use reqwest::Url;
 use serde_json::Value;
 use std::path::Path;
 
-fn preview(value: &str) -> Result<Url> {
+pub(crate) fn preview(value: &str) -> Result<Url> {
     ensure!(
         value.len() <= 1024 && !value.chars().any(char::is_control),
         "Preview address is too long or contains control characters"
@@ -26,8 +26,12 @@ fn preview(value: &str) -> Result<Url> {
 
 pub async fn prompt(db: &SharedDb, row: &Value, check: &Value) -> Result<String> {
     ensure!(
-        row["state"]["browserSetupSupported"] == true,
-        "This Muse host does not offer Computer Use"
+        if check["linkedTabId"].is_string() {
+            row["state"]["relayToolsAvailable"] == true
+        } else {
+            row["state"]["browserSetupSupported"] == true
+        },
+        "This Muse host does not offer the selected browser mode"
     );
     let target = preview(check["url"].as_str().context("Preview address required")?)?;
     let criteria = check["criteria"].as_str().unwrap_or("");
@@ -104,6 +108,12 @@ pub async fn prompt(db: &SharedDb, row: &Value, check: &Value) -> Result<String>
             "\n\nFollow these browser steps in order. If a control or expected state is missing, report where the check stopped.\n{numbered}"
         )
     };
+    if check["linkedTabId"].is_string() {
+        crate::linked_browser::arm(row["id"].as_str().context("Session required")?, check)?;
+        return Ok(format!(
+            "Verify the local preview at {target}. Call the Lascoria MCP tool check_shared_preview once. The user approves the configured button click in the Browser card. Report the tool's observed outcome, even if it cannot complete. Do not use another browser, shell or file tool and do not retry the click. The observation is associated with repository snapshot {revision}. It does not identify the server's deployed build."
+        ));
+    }
     Ok(format!(
         "Browser verification of the local preview at {target}\n\n\
          Use Muse Computer Use to verify the expected behaviour with test data. \

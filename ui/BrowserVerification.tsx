@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { request } from './api';
 import type { BrowserCheck, Json, SessionRow, Task } from './types';
 
@@ -324,7 +324,7 @@ async function readScreenshot(scope: ScreenshotScope, screenshotId: string) {
   return `data:${image.mediaType};base64,${image.base64}`;
 }
 
-type TabPairing = { id: string; code: string };
+type TabPairing = { id: string };
 type TabObservation = {
   paired: boolean;
   frame: string | null;
@@ -337,16 +337,24 @@ export function BrowserTaskCard({
   status,
   ownsBrowser,
   canShowScreenshot,
+  linkedControls,
+  onEditCheck,
+  previewEnabled,
+  openBrowserSettings,
 }: {
   check: BrowserCheck;
   session: SessionRow;
   status: Task['status'];
   ownsBrowser: boolean;
   canShowScreenshot: boolean;
+  linkedControls?: (linkId: string) => ReactNode;
+  onEditCheck?: () => void;
+  previewEnabled: boolean;
+  openBrowserSettings: () => void;
 }) {
   const card = useRef<HTMLElement>(null);
   const [pairing, setPairing] = useState<TabPairing>();
-  const [starting, setStarting] = useState(false);
+  const [starting, setStarting] = useState(Boolean(linkedControls && previewEnabled));
   const [tab, setTab] = useState<TabObservation>();
   const [thumbnail, setThumbnail] = useState<{ src: string; createdAtMillis: number }>();
   const [busy, setBusy] = useState(false);
@@ -362,19 +370,27 @@ export function BrowserTaskCard({
     active &&
     (approvals.length > 0 ||
       (session.state.userInputs ?? []).some((input) => input.turnId === check.turnId));
-  const label = needsInput
-    ? 'Needs input'
-    : active
-      ? ownsBrowser
-        ? 'Browser in use'
-        : 'Checking'
-      : status === 'completed'
-        ? 'Finished'
-        : status === 'failed' || status === 'rejected'
-          ? 'Failed'
-          : status === 'cancelled'
-            ? 'Stopped'
-            : 'Status unavailable';
+  const label = check.observation
+    ? linkedOutcome(check.observation.outcome)
+    : linkedControls
+      ? tab?.paired
+        ? 'Preview live'
+        : pairing
+          ? 'Opening window'
+          : 'Ready to open'
+      : needsInput
+        ? 'Needs input'
+        : active
+          ? ownsBrowser
+            ? 'Browser in use'
+            : 'Checking'
+          : status === 'completed'
+            ? 'Finished'
+            : status === 'failed' || status === 'rejected'
+              ? 'Failed'
+              : status === 'cancelled'
+                ? 'Stopped'
+                : 'Status unavailable';
   const host = (() => {
     try {
       return new URL(check.url).host;
@@ -384,6 +400,7 @@ export function BrowserTaskCard({
   })();
   const reportedHost =
     typeof facts?.page?.hostAscii === 'string' && facts.page.hostAscii.trim().slice(0, 253);
+  const frame = thumbnail?.src ?? (tab?.frame ? `data:image/jpeg;base64,${tab.frame}` : null);
   const title = typeof facts?.windowTitle === 'string' && facts.windowTitle.trim().slice(0, 160);
 
   useEffect(() => {
@@ -408,7 +425,6 @@ export function BrowserTaskCard({
         const result = await invoke<TabObservation>('browser_tab_observe', { id });
         if (stopped) return;
         setTab(result);
-        if (result.paired) setPairing((current) => (current?.code ? { id, code: '' } : current));
         timer = setTimeout(() => void observe(), 700);
       } catch (error) {
         if (!stopped) {
@@ -433,7 +449,7 @@ export function BrowserTaskCard({
     };
   }, [pairing?.id]);
 
-  async function beginPairing() {
+  const beginPairing = useCallback(async () => {
     setMessage('');
     setStarting(true);
     try {
@@ -445,7 +461,21 @@ export function BrowserTaskCard({
     } finally {
       setStarting(false);
     }
-  }
+  }, [check.url]);
+
+  const openOnMount = useRef(Boolean(linkedControls && previewEnabled));
+  useEffect(() => {
+    if (!openOnMount.current) return;
+    openOnMount.current = false;
+    void beginPairing();
+  }, [beginPairing]);
+
+  useEffect(() => {
+    if (!previewEnabled) {
+      setPairing(undefined);
+      setTab(undefined);
+    }
+  }, [previewEnabled]);
 
   async function showScreenshot() {
     setBusy(true);
@@ -477,7 +507,7 @@ export function BrowserTaskCard({
   return (
     <section ref={card} className="browser-task-card" aria-label="Browser">
       <div className="browser-card-heading">
-        <strong>Browser</strong>
+        <strong>{linkedControls ? 'Shared preview' : 'Browser'}</strong>
         <span
           className={needsInput ? 'browser-card-status needs-input' : 'browser-card-status'}
           role="status"
@@ -485,8 +515,9 @@ export function BrowserTaskCard({
           {label}
         </span>
       </div>
+      {pairing && tab?.paired && linkedControls?.(pairing.id)}
       <button
-        className="browser-card-target"
+        className={frame ? 'browser-card-target with-preview' : 'browser-card-target'}
         type="button"
         title={check.url}
         onClick={() => {
@@ -498,36 +529,28 @@ export function BrowserTaskCard({
           void action.catch((error) => setMessage(String(error)));
         }}
       >
-        <span className="browser-card-page">
-          {title && <strong>{title}</strong>}
-          <span>{reportedHost || host}</span>
+        <span className="browser-card-target-bar">
+          <span className="browser-card-page">
+            {title && <strong>{title}</strong>}
+            <span>{reportedHost || host}</span>
+          </span>
+          <span className="browser-card-action">
+            {tab?.paired ? 'Focus preview window' : 'Open in browser'}{' '}
+            <span aria-hidden="true">↗</span>
+            {reportedHost && reportedHost !== host && <small>{host}</small>}
+          </span>
         </span>
-        <span className="browser-card-action">
-          {tab?.paired ? 'Focus linked tab' : 'Open local preview'}{' '}
-          <span aria-hidden="true">↗</span>
-          {reportedHost && reportedHost !== host && <small>{host}</small>}
-        </span>
-        {thumbnail ? (
-          <img src={thumbnail.src} alt="Saved browser screenshot" />
-        ) : (
-          tab?.frame && <img src={`data:image/jpeg;base64,${tab.frame}`} alt="Live tab preview" />
+        {frame && (
+          <span className="browser-card-preview">
+            <img src={frame} alt={thumbnail ? 'Saved browser screenshot' : 'Live tab preview'} />
+          </span>
         )}
       </button>
       {tab?.focusResult === 'failed' && <p role="status">Could not focus the linked tab.</p>}
-      {pairing &&
-        (tab?.paired ? (
-          !tab.frame && (
-            <small className="browser-card-caption">Tab linked · Waiting for a frame</small>
-          )
-        ) : (
-          <div className="browser-card-pairing">
-            <label>
-              Pairing code
-              <input readOnly value={pairing.code} onFocus={(event) => event.target.select()} />
-            </label>
-            <small>On the preview tab, open Lascoria Browser Companion and paste this code.</small>
-          </div>
-        ))}
+      {pairing && !tab?.paired && <p role="status">Opening the preview window…</p>}
+      {tab?.paired && !tab.frame && (
+        <small className="browser-card-caption">Waiting for the preview</small>
+      )}
       {thumbnail && (
         <small className="browser-card-caption">
           Saved screenshot · {new Date(thumbnail.createdAtMillis).toLocaleString()}
@@ -544,27 +567,20 @@ export function BrowserTaskCard({
               setMessage('');
             }}
           >
-            {tab?.paired ? 'Unlink tab' : 'Cancel link'}
+            {tab?.paired ? 'Close preview' : 'Cancel'}
           </button>
         ) : (
           <button
             className="quiet-button"
             type="button"
             disabled={starting}
-            onClick={() => void beginPairing()}
+            onClick={previewEnabled ? () => void beginPairing() : openBrowserSettings}
           >
-            {starting ? 'Opening link…' : 'Link live tab'}
-          </button>
-        )}
-        {pairing && !tab?.paired && (
-          <button
-            className="quiet-button"
-            type="button"
-            onClick={() => {
-              void invoke('browser_tab_open_companion').catch((error) => setMessage(String(error)));
-            }}
-          >
-            Companion files
+            {starting
+              ? 'Opening preview…'
+              : previewEnabled
+                ? 'Open preview window'
+                : 'Browser settings…'}
           </button>
         )}
         {canShowScreenshot && (
@@ -596,9 +612,274 @@ export function BrowserTaskCard({
             )}
           </>
         )}
+        {onEditCheck && (
+          <button className="text-button" type="button" onClick={onEditCheck}>
+            Edit check
+          </button>
+        )}
       </div>
+      {check.observation && (
+        <p className="muted">
+          Button {check.observation.button} · Expected {check.observation.expected}
+        </p>
+      )}
       {message && <p role="status">{message}</p>}
     </section>
+  );
+}
+
+type LinkedOutcome = 'matched' | 'notMatched' | 'unavailable' | 'denied';
+type LinkedPoll = {
+  requestId?: string;
+  button?: string;
+  expected?: string;
+  outcome?: LinkedOutcome;
+};
+export type LinkedCheck = { id: string; button: string; expected: string };
+
+function linkedOutcome(outcome: LinkedOutcome) {
+  switch (outcome) {
+    case 'matched':
+      return 'Expected text appeared';
+    case 'notMatched':
+      return 'Expected text did not appear';
+    case 'denied':
+      return 'Click declined';
+    case 'unavailable':
+      return 'Result could not be verified';
+  }
+}
+
+function LinkedCheckControls({
+  id,
+  disabled,
+  start,
+}: {
+  id: string;
+  disabled: boolean;
+  start: () => Promise<void>;
+}) {
+  const [started, setStarted] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [poll, setPoll] = useState<LinkedPoll>();
+  const [error, setError] = useState('');
+  const [answered, setAnswered] = useState<string>();
+  useEffect(() => {
+    return () => {
+      void request('browser/linkedEnd', { linkId: id }).catch(() => {});
+    };
+  }, [id]);
+  useEffect(() => {
+    if (!started) return;
+    let mounted = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function check() {
+      try {
+        const next = await request<LinkedPoll>('browser/linkedPoll', { linkId: id });
+        if (!mounted) return;
+        setPoll(next);
+        if (!next.outcome) timer = setTimeout(() => void check(), 800);
+      } catch {
+        if (mounted) setError('The linked check ended. Reopen the preview for a new check.');
+      }
+    }
+    void check();
+    return () => {
+      mounted = false;
+      clearTimeout(timer);
+    };
+  }, [id, started]);
+  async function approve(requestId: string, approval: boolean) {
+    setAnswered(requestId);
+    try {
+      await invoke('browser_tab_check', { id, requestId, approve: approval });
+    } catch (error) {
+      setError(String(error));
+    }
+  }
+  return (
+    <div className="linked-check-controls">
+      {!started && (
+        <button
+          className="primary"
+          type="button"
+          disabled={working || disabled}
+          onClick={() => {
+            setWorking(true);
+            setError('');
+            void start()
+              .then(
+                () => setStarted(true),
+                (error: unknown) => setError(String(error)),
+              )
+              .finally(() => setWorking(false));
+          }}
+        >
+          {working ? 'Capturing revision…' : 'Run check with Muse'}
+        </button>
+      )}
+      {started && !poll?.requestId && !poll?.outcome && !error && (
+        <p role="status">Waiting for Muse to request the click.</p>
+      )}
+      {poll?.requestId && answered !== poll.requestId && (
+        <div className="linked-check-approval">
+          <p role="status">
+            Muse wants to click <strong>{poll.button}</strong> and check for{' '}
+            <strong>{poll.expected}</strong>.
+          </p>
+          <div className="row">
+            <button
+              className="primary"
+              type="button"
+              onClick={() => void approve(poll.requestId!, true)}
+            >
+              Approve click
+            </button>
+            <button type="button" onClick={() => void approve(poll.requestId!, false)}>
+              Decline
+            </button>
+          </div>
+        </div>
+      )}
+      {poll?.requestId && answered === poll.requestId && !poll.outcome && !error && (
+        <p role="status">Waiting for the browser result…</p>
+      )}
+      {poll?.outcome && <p role="status">{linkedOutcome(poll.outcome)}</p>}
+      {error && <p role="status">{error}</p>}
+    </div>
+  );
+}
+
+export function LinkedPreviewCheck({
+  session,
+  sourceTurnId,
+  disabled,
+  launch,
+  previewEnabled,
+  openBrowserSettings,
+}: {
+  session: SessionRow;
+  sourceTurnId: string;
+  disabled: boolean;
+  launch: (url: string, linked: LinkedCheck) => Promise<void>;
+  previewEnabled: boolean;
+  openBrowserSettings: () => void;
+}) {
+  const [url, setUrl] = useState('');
+  const [button, setButton] = useState('');
+  const [expected, setExpected] = useState('');
+  const [ready, setReady] = useState<string>();
+  const [error, setError] = useState('');
+  return (
+    <details
+      className="layout-controls linked-preview"
+      onToggle={(event) => {
+        if (!event.currentTarget.open) setReady(undefined);
+      }}
+    >
+      <summary>Check a shared preview</summary>
+      <div className="linked-preview-body">
+        {!session.state.relayToolsAvailable ? (
+          <p>
+            Enable Muse tools for this workspace in Connect sessions before starting a shared
+            preview check.
+          </p>
+        ) : !previewEnabled ? (
+          <div className="linked-preview-settings">
+            <p>Enable browser previews to run this check in a separate browser window.</p>
+            <button type="button" onClick={openBrowserSettings}>
+              Browser settings…
+            </button>
+          </div>
+        ) : ready ? (
+          <BrowserTaskCard
+            check={{ turnId: '', sourceTurnId, url: ready, artifactId: '' }}
+            session={session}
+            status="draft"
+            ownsBrowser={false}
+            canShowScreenshot={false}
+            onEditCheck={() => setReady(undefined)}
+            previewEnabled={previewEnabled}
+            openBrowserSettings={openBrowserSettings}
+            linkedControls={(id) => (
+              <LinkedCheckControls
+                key={id}
+                id={id}
+                disabled={disabled}
+                start={() =>
+                  launch(ready, { id, button: button.trim(), expected: expected.trim() })
+                }
+              />
+            )}
+          />
+        ) : (
+          <form
+            className="linked-preview-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              setError('');
+              try {
+                const target = new URL(url);
+                if (
+                  !['http:', 'https:'].includes(target.protocol) ||
+                  !['localhost', '127.0.0.1', '[::1]'].includes(target.hostname) ||
+                  target.username ||
+                  target.password ||
+                  target.search ||
+                  target.port === '0'
+                ) {
+                  throw Error('Use a local address without credentials or a query string.');
+                }
+                setReady(target.href);
+              } catch (error) {
+                setError(error instanceof Error ? error.message : String(error));
+              }
+            }}
+          >
+            <p>Open a local preview. You approve the click here when Muse asks.</p>
+            <div className="linked-preview-fields">
+              <label className="linked-preview-address">
+                Local preview address
+                <input
+                  type="url"
+                  required
+                  maxLength={1024}
+                  placeholder="http://localhost:3000"
+                  value={url}
+                  onChange={(event) => setUrl(event.target.value)}
+                />
+              </label>
+              <label>
+                Button text
+                <input
+                  required
+                  maxLength={160}
+                  value={button}
+                  onChange={(event) => setButton(event.target.value)}
+                />
+              </label>
+              <label>
+                Expected text
+                <input
+                  required
+                  maxLength={160}
+                  value={expected}
+                  onChange={(event) => setExpected(event.target.value)}
+                />
+              </label>
+            </div>
+            {error && <p role="alert">{error}</p>}
+            <button
+              className="primary"
+              type="submit"
+              disabled={disabled || !button.trim() || !expected.trim()}
+            >
+              Open preview
+            </button>
+          </form>
+        )}
+      </div>
+    </details>
   );
 }
 

@@ -1,5 +1,7 @@
 import {
   BrowserScreenshots,
+  LinkedPreviewCheck,
+  type LinkedCheck,
   BrowserTaskCard,
   BrowserVerification,
   ComputerUseFacts,
@@ -23,6 +25,7 @@ import { SupportReport } from './SupportReport';
 import { TokenUse } from './TokenUse';
 import { checkForUpdates, UpdateSettings, type UpdateStatus } from './Updates';
 import {
+  BrowserSettings,
   EditorSettings,
   EfficiencySettings,
   GeneralSettings,
@@ -410,6 +413,22 @@ export function App() {
   const [missionProject, setMissionProject] = useState<string>();
   const [missionReturn, setMissionReturn] = useState<{ projectId: string; taskId: string }>();
   const [folderPicking, setFolderPicking] = useState(false);
+  const [previewEnabled, setPreviewEnabled] = useState(false);
+  const previewFeature = status.features?.includes('linkedBrowserVerification') === true;
+  useEffect(() => {
+    if (!previewFeature) return;
+    let active = true;
+    void invoke<boolean>('browser_preview_enabled').then(
+      (enabled) => {
+        if (active) setPreviewEnabled(enabled === true);
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [previewFeature]);
+
   const [modal, setModal] = useState<
       | 'archive'
       | 'rename'
@@ -431,6 +450,7 @@ export function App() {
       | 'support'
       | 'general'
       | 'editor'
+      | 'browser'
       | 'update'
       | 'updates'
       | 'efficiency'
@@ -1402,7 +1422,7 @@ export function App() {
       const result = await request(operation, params, id);
       setNotice(outcomeNotice(operation, result.status));
       if (operation !== 'stop') await refresh();
-      if (operation === 'turn' && result.result?.turnId) {
+      if (operation === 'turn' && result.result?.turnId && !params.browserCheck?.linkedTabId) {
         setRevealTarget(`${params.sessionId}:${result.result.turnId}`);
         updatePrefs({
           selection: `${params.sessionId}:${result.result.turnId}`,
@@ -1692,21 +1712,21 @@ export function App() {
   const discoveryRef = useRef<HTMLElement>(null);
   const chromeRef = useRef<HTMLDivElement>(null);
   const [panelTopInset, setPanelTopInset] = useState(76);
+  const [inspectorTopInset, setInspectorTopInset] = useState(76);
   const [panelViewportHeight, setPanelViewportHeight] = useState(window.innerHeight);
   useLayoutEffect(() => {
     const chrome = chromeRef.current;
     if (!chrome) {
       setPanelTopInset(76);
+      setInspectorTopInset(76);
       return;
     }
     // Narrow chrome keeps the toolbar in its layout in both disclosure states.
     const measure = () => {
       setPanelViewportHeight(window.innerHeight);
-      setPanelTopInset(
-        window.matchMedia('(max-width: 1100px)').matches
-          ? Math.ceil(chrome.getBoundingClientRect().bottom) + 8
-          : 76,
-      );
+      const inset = Math.ceil(chrome.getBoundingClientRect().bottom) + 8;
+      setInspectorTopInset(inset);
+      setPanelTopInset(window.matchMedia('(max-width: 1100px)').matches ? inset : 76);
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -1814,6 +1834,7 @@ export function App() {
     folderId?: string,
     manual = false,
     steps?: string[],
+    linked?: LinkedCheck,
   ) {
     if (!session || !task?.turnId) return;
     const target = new URL(url);
@@ -1852,6 +1873,17 @@ export function App() {
       setNotice('Preview opened. Record what you observed against the saved snapshot.');
       return;
     }
+    if (linked) {
+      await request('browser/linkedBind', {
+        linkId: linked.id,
+        sessionId: session.id,
+        sourceTurnId,
+        artifactId: snapshot.id,
+        url: target.href,
+        button: linked.button,
+        expected: linked.expected,
+      });
+    }
     const result = await mutate('turn', {
       sessionId: session.id,
       text: 'Browser verification',
@@ -1860,6 +1892,7 @@ export function App() {
         artifactId: snapshot.id,
         url: target.href,
         criteria,
+        ...(linked ? { linkedTabId: linked.id } : {}),
         ...(steps?.length ? { steps } : {}),
         ...(folderId ? { folderId } : {}),
       },
@@ -1868,8 +1901,10 @@ export function App() {
       throw Error(
         result?.error?.message ?? 'Check Command acknowledgements before starting another run.',
       );
-    setBrowserPanel(undefined);
-    setTab('transcript');
+    if (!linked) {
+      setBrowserPanel(undefined);
+      setTab('transcript');
+    }
     await loadReview();
   }
   async function capture() {
@@ -3216,7 +3251,7 @@ export function App() {
               <FloatingPanel
                 title="Task inspector"
                 bottomInset={discoveryInset}
-                topInset={panelTopInset}
+                topInset={inspectorTopInset}
                 badge={
                   (session.state.userInputs?.length ?? 0) +
                     (session.state.approvals?.length ?? 0) || undefined
@@ -3339,6 +3374,8 @@ export function App() {
                       status={task.status}
                       ownsBrowser={browserOwner?.id === session.id}
                       canShowScreenshot={status.features?.includes('browserEvidence') === true}
+                      previewEnabled={previewEnabled}
+                      openBrowserSettings={() => setModal('browser')}
                     />
                   )}
                   {task?.turnId &&
@@ -3377,6 +3414,23 @@ export function App() {
                           />
                         )}
                       </details>
+                    )}
+                  {task?.turnId &&
+                    !task.item &&
+                    task.status === 'completed' &&
+                    !session.projectContext &&
+                    status.features?.includes('linkedBrowserVerification') && (
+                      <LinkedPreviewCheck
+                        key={`${task.id}:${session.generation}`}
+                        session={session}
+                        sourceTurnId={task.turnId}
+                        previewEnabled={previewEnabled}
+                        openBrowserSettings={() => setModal('browser')}
+                        disabled={!available || busy || !!session.state.activeTurnId}
+                        launch={(url, linked) =>
+                          verifyInBrowser(url, linked.expected, undefined, false, undefined, linked)
+                        }
+                      />
                     )}
                   <TokenUse state={session.state} turnId={task?.turnId ?? undefined} />
                   <div className="tabs" role="tablist">
@@ -4629,13 +4683,15 @@ export function App() {
             section={modal}
             open={setModal}
             available={(id) =>
-              id === 'decisions'
-                ? Boolean(status.features?.includes('decisionAssistance'))
-                : id === 'data'
-                  ? Boolean(status.features?.includes('dataLifecycle'))
-                  : id === 'support'
-                    ? Boolean(status.features?.includes('supportReport'))
-                    : true
+              id === 'browser'
+                ? previewFeature
+                : id === 'decisions'
+                  ? Boolean(status.features?.includes('decisionAssistance'))
+                  : id === 'data'
+                    ? Boolean(status.features?.includes('dataLifecycle'))
+                    : id === 'support'
+                      ? Boolean(status.features?.includes('supportReport'))
+                      : true
             }
           >
             <h3 className="settings-heading">
@@ -4644,6 +4700,15 @@ export function App() {
                 : SETTINGS_SECTIONS.find(([id]) => id === modal)?.[1]}
             </h3>
             {modal === 'general' && <GeneralSettings prefs={prefs} update={updatePrefs} />}
+            {modal === 'browser' && (
+              <BrowserSettings
+                enabled={previewEnabled}
+                onChange={async (enabled) => {
+                  await invoke('browser_preview_set_enabled', { enabled });
+                  setPreviewEnabled(enabled);
+                }}
+              />
+            )}
             {modal === 'editor' && <EditorSettings prefs={prefs} update={updatePrefs} />}
             {modal === 'decisions' && (
               <DecisionSettings

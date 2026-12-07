@@ -1,0 +1,317 @@
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { access, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
+
+async function findBrowser() {
+  const candidates =
+    process.platform === 'darwin'
+      ? ['/Applications', join(process.env.HOME ?? '/nonexistent', 'Applications')].flatMap((dir) =>
+          ['Google Chrome', 'Microsoft Edge', 'Chromium'].map((name) =>
+            join(dir, `${name}.app/Contents/MacOS/${name}`),
+          ),
+        )
+      : process.platform === 'win32'
+        ? [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA]
+            .filter(Boolean)
+            .flatMap((dir) =>
+              ['Google/Chrome/Application/chrome.exe', 'Microsoft/Edge/Application/msedge.exe'].map(
+                (path) => join(dir, path),
+              ),
+            )
+        : ['/usr/bin', '/usr/local/bin'].flatMap((dir) =>
+            [
+              'google-chrome-stable',
+              'google-chrome',
+              'microsoft-edge-stable',
+              'chromium',
+              'chromium-browser',
+            ].map((name) => join(dir, name)),
+          );
+  for (const path of candidates) {
+    if (
+      await access(path).then(
+        () => true,
+        () => false,
+      )
+    )
+      return path;
+  }
+  throw new Error('Install Chrome, Edge or Chromium to open a Lascoria preview.');
+}
+
+// This function runs in an isolated world in the linked tab's top-level
+// document. It accepts labels only and never returns page text to the host.
+async function verifyButton(page, buttonLabel, expectedText, expiresAtMillis) {
+  const normal = (value) => value.trim().replace(/\s+/g, ' ');
+  const visible = (element) =>
+    element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
+    element.getClientRects().length > 0;
+  const pageMatches = () => location.href === page;
+  function scan() {
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
+    let element;
+    let button;
+    let found = false;
+    for (let count = 0; (element = walker.nextNode()); count++) {
+      if (count >= 2048) return null;
+      if (['SCRIPT', 'STYLE', 'TEMPLATE'].includes(element.tagName) || !visible(element)) continue;
+      if (element.tagName === 'BUTTON') {
+        if (normal(element.textContent) === buttonLabel) {
+          if (
+            button ||
+            element.disabled ||
+            (element.type !== 'button' && (element.type !== 'submit' || element.form))
+          )
+            return null;
+          button = element;
+        }
+      }
+      if (element.childElementCount === 0 && normal(element.textContent) === expectedText) {
+        found = true;
+      }
+    }
+    return { button, found };
+  }
+  if (!pageMatches() || !document.body) return 'unavailable';
+  const before = scan();
+  if (!before?.button || before.found || Date.now() >= expiresAtMillis) return 'unavailable';
+  before.button.click();
+  for (let attempt = 0; attempt <= 12; attempt++) {
+    if (!pageMatches()) return 'unavailable';
+    if (scan()?.found) return 'matched';
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return 'notMatched';
+}
+function browserPipe(process, onEvent) {
+  const socket = process.stdio[3];
+  const pending = new Map();
+  let nextId = 0;
+  let buffer = '';
+  let failed = false;
+  function close() {
+    failed = true;
+    for (const finish of pending.values()) finish({ error: true });
+    socket.destroy();
+  }
+  process.once('error', close);
+  process.once('exit', close);
+  socket.on('error', close);
+  process.stdio[4].setEncoding('utf8').on('data', (text) => {
+    if (failed) return;
+    buffer += text;
+    let end;
+    while ((end = buffer.indexOf('\0')) !== -1) {
+      try {
+        const message = JSON.parse(buffer.slice(0, end));
+        if (message.id) pending.get(message.id)?.(message);
+        else onEvent(message);
+      } catch {
+        close();
+        return;
+      }
+      buffer = buffer.slice(end + 1);
+    }
+    if (buffer.length > 512 * 1024) close();
+  });
+  return (method, params = {}, sessionId) =>
+    new Promise((resolve, reject) => {
+      if (failed) return reject(new Error('The preview browser closed.'));
+      if (pending.size >= 32) {
+        close();
+        return reject(new Error('The preview browser exceeded its request budget.'));
+      }
+      const id = ++nextId;
+      const timer = setTimeout(
+        () => finish({ error: true }),
+        method === 'Target.getTargets' ? 8000 : 1800,
+      );
+      function finish(message) {
+        clearTimeout(timer);
+        pending.delete(id);
+        if (message.error) reject(new Error(`The preview browser could not complete ${method}.`));
+        else resolve(message.result);
+      }
+      pending.set(id, finish);
+      socket.write(JSON.stringify({ id, method, params, sessionId }) + '\0');
+    });
+}
+
+async function run({ port, token, page }, lifetime) {
+  const browser = await findBrowser();
+  const profile = await mkdtemp(join(tmpdir(), 'lascoria-preview-'));
+  const child = spawn(
+    browser,
+    [
+      '--remote-debugging-pipe',
+      `--user-data-dir=${profile}`,
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-background-networking',
+      '--disable-sync',
+      '--use-mock-keychain',
+      '--password-store=basic',
+      '--disable-extensions',
+      '--window-size=1060,740',
+      'about:blank',
+    ],
+    { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] },
+  );
+  const closed = new Promise((resolve) => {
+    child.once('close', resolve);
+    child.once('error', resolve);
+  });
+  const origin = new URL(page).origin;
+  let sessionId;
+  let frameId;
+  let navigations = 0;
+  const cdp = browserPipe(child, (event) => {
+    if (event.sessionId !== sessionId) return;
+    if (event.method === 'Fetch.requestPaused') {
+      const { requestId, request } = event.params;
+      const allowed = new URL(request.url).origin === origin;
+      void cdp(
+        allowed ? 'Fetch.continueRequest' : 'Fetch.failRequest',
+        allowed ? { requestId } : { requestId, errorReason: 'BlockedByClient' },
+        sessionId,
+      ).catch(() => {});
+    }
+    if (
+      (event.method === 'Page.frameNavigated' && !event.params.frame.parentId) ||
+      (event.method === 'Page.navigatedWithinDocument' && event.params.frameId === frameId)
+    ) {
+      navigations++;
+    }
+  });
+  const send = (method, params) => cdp(method, params, sessionId);
+  const client = randomUUID();
+  const exchange = async (message) => {
+    const response = await fetch(`http://127.0.0.1:${port}/v1/exchange`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ ...message, client }),
+      signal: AbortSignal.any([lifetime, AbortSignal.timeout(1700)]),
+    });
+    if (!response.ok) throw new Error('The Lascoria preview ended.');
+    return response.json();
+  };
+  try {
+    const { targetInfos } = await cdp('Target.getTargets');
+    const targetId = targetInfos.find(
+      (target) => target.type === 'page' && target.url === 'about:blank',
+    )?.targetId;
+    if (!targetId) throw new Error('The preview window did not open.');
+    ({ sessionId } = await cdp('Target.attachToTarget', { targetId, flatten: true }));
+    await send('Page.enable');
+    await send('Page.setDownloadBehavior', { behavior: 'deny' });
+    await send('Fetch.enable', { patterns: [{ resourceType: 'Document' }] });
+    const navigation = await send('Page.navigate', { url: page });
+    frameId = navigation.frameId;
+    if (navigation.errorText) throw new Error('The preview address could not be opened.');
+    async function targetPage() {
+      const { targetInfo } = await cdp('Target.getTargetInfo', { targetId });
+      return targetInfo.url;
+    }
+    const opening = Date.now() + 4500;
+    while ((await targetPage()) !== page) {
+      if (lifetime.aborted || Date.now() >= opening)
+        throw new Error('The preview address changed or did not load.');
+      await delay(100);
+    }
+    await exchange({ kind: 'pair', origin });
+    let receipt;
+    let checkReceipt;
+    let checked = false;
+    while (!lifetime.aborted) {
+      const revision = navigations;
+      if ((await targetPage()) !== page) break;
+      const { cssVisualViewport: viewport } = await send('Page.getLayoutMetrics');
+      const { clientWidth: width, clientHeight: height } = viewport;
+      let frame;
+      if (width > 0 && height > 0) {
+        ({ data: frame } = await send('Page.captureScreenshot', {
+          format: 'jpeg',
+          quality: 48,
+          captureBeyondViewport: false,
+          clip: {
+            x: viewport.pageX,
+            y: viewport.pageY,
+            width,
+            height,
+            scale: Math.min(1, 480 / width, 270 / height),
+          },
+        }));
+      }
+      if (navigations !== revision || (await targetPage()) !== page) break;
+      const { focus, check } = await exchange({
+        kind: 'update',
+        frame: frame?.length <= 96 * 1024 ? frame : undefined,
+        receipt,
+        checkReceipt,
+      });
+      receipt = undefined;
+      checkReceipt = undefined;
+      if (focus) {
+        const focused = await cdp('Target.activateTarget', { targetId }).then(
+          () =>
+            send('Page.bringToFront').then(
+              () => true,
+              () => false,
+            ),
+          () => false,
+        );
+        receipt = { id: focus, focused };
+      }
+      if (check && !checked) {
+        checked = true;
+        let outcome = 'unavailable';
+        try {
+          if (check.page === page && (await targetPage()) === page && !lifetime.aborted) {
+            const { executionContextId } = await send('Page.createIsolatedWorld', {
+              frameId,
+              worldName: 'lascoria-preview',
+            });
+            const parameters = [check.page, check.button, check.expected, check.expiresAtMillis];
+            const { result } = await send('Runtime.evaluate', {
+              contextId: executionContextId,
+              expression: `(${verifyButton.toString()})(...${JSON.stringify(parameters)})`,
+              awaitPromise: true,
+              returnByValue: true,
+            });
+            if (['matched', 'notMatched'].includes(result?.value)) outcome = result.value;
+          }
+        } catch {
+          // Unknown delivery is a result. Never replay a click.
+        }
+        checkReceipt = { id: check.id, outcome };
+      }
+      if (!receipt && !checkReceipt) await delay(650);
+    }
+  } finally {
+    await cdp('Browser.close').catch(() => {});
+    child.kill();
+    await Promise.race([closed, delay(2000, undefined, { ref: false })]);
+    await rm(profile, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 }).catch(
+      () => {},
+    );
+  }
+}
+
+const lifetime = new AbortController();
+const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+input.once('close', () => lifetime.abort());
+input.once('line', (line) => {
+  void run(JSON.parse(line), lifetime.signal)
+    .catch((error) => {
+      process.stdout.write(JSON.stringify({ error: error.message }) + '\n');
+      process.exitCode = 1;
+    })
+    .finally(() => input.close());
+});

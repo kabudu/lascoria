@@ -105,6 +105,11 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
         "permissions",
         "browserSetupRead",
         "browserSetupStart",
+        "browser/linkedBind",
+        "browser/linkedPoll",
+        "browser/linkedApprove",
+        "browser/linkedResult",
+        "browser/linkedEnd",
         "browser/screenshotAdd",
         "browser/screenshotList",
         "browser/screenshotRead",
@@ -218,6 +223,12 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
 }
 #[tauri::command]
 async fn supervisor_request(operation: String, params: Value, id: String) -> Result<Value, String> {
+    if matches!(
+        operation.as_str(),
+        "browser/linkedApprove" | "browser/linkedResult"
+    ) {
+        return Err("Approve the click using the linked Browser card".into());
+    }
     if operation == "browser/screenshotAdd" {
         return Err("Choose the screenshot using the file picker".into());
     }
@@ -627,11 +638,13 @@ fn main() {
             editor::pick_editor_application,
             editor::open_in_editor,
             open_browser_preview,
-            browser_companion::browser_tab_open_companion,
+            browser_companion::browser_preview_enabled,
+            browser_companion::browser_preview_set_enabled,
             browser_companion::browser_tab_begin,
             browser_companion::browser_tab_observe,
             browser_companion::browser_tab_focus,
             browser_companion::browser_tab_end,
+            browser_companion::browser_tab_check,
             updates::update_status,
             updates::update_check,
             updates::update_download,

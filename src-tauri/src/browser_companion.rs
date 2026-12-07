@@ -1,5 +1,5 @@
-//! Ephemeral browser companion transport. Only the desktop WebView can create
-//! a link or request focus. The extension can publish pixels for that link.
+//! Ephemeral browser preview transport. Only the desktop can create a link.
+//! Its dedicated preview helper can publish pixels and deliver one approved action.
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{
     Method, Request, Response, StatusCode,
@@ -12,18 +12,22 @@ use hyper_util::rt::TokioIo;
 use serde::{Deserialize, Serialize};
 use std::{
     convert::Infallible,
+    path::PathBuf,
+    process::Stdio,
     sync::{Arc, Mutex},
     time::Instant,
 };
 use tauri::Manager;
 use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     net::TcpListener,
+    process::{ChildStdin, Command},
+    sync::oneshot,
     task::JoinHandle,
     time::{Duration, timeout},
 };
 use uuid::Uuid;
 
-const EXTENSION: &str = "chrome-extension://jgbahopdfdcfelbbampifnfndhbikdgk";
 const FRAME_LIMIT: usize = 96 * 1024;
 const PAIR_TIME: Duration = Duration::from_secs(120);
 const VIEW_TIME: Duration = Duration::from_secs(8);
@@ -40,6 +44,7 @@ struct Link {
     id: Uuid,
     inner: Arc<Mutex<Session>>,
     server: JoinHandle<()>,
+    _preview_lifetime: ChildStdin,
 }
 
 impl Drop for Link {
@@ -50,6 +55,7 @@ impl Drop for Link {
 
 struct Session {
     token: Uuid,
+    startup_error: Option<String>,
     origin: String,
     created: Instant,
     viewed: Instant,
@@ -58,6 +64,8 @@ struct Session {
     frame: Option<(Instant, String)>,
     focus: Option<(Uuid, Instant)>,
     focus_result: Option<FocusResult>,
+    page: String,
+    check: Option<PendingCheck>,
 }
 
 impl Session {
@@ -87,10 +95,40 @@ enum FocusResult {
     Failed,
 }
 
+#[derive(Clone, Serialize)]
+struct Check {
+    id: Uuid,
+    page: String,
+    button: String,
+    expected: String,
+    #[serde(rename = "expiresAtMillis")]
+    expires_at_millis: u64,
+}
+
+struct PendingCheck {
+    action: Check,
+    deadline: Instant,
+    result: Option<oneshot::Sender<CheckOutcome>>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum CheckOutcome {
+    Matched,
+    NotMatched,
+    Unavailable,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckReceipt {
+    id: Uuid,
+    outcome: CheckOutcome,
+}
+
 #[derive(Serialize)]
 pub(crate) struct Pairing {
     id: Uuid,
-    code: String,
 }
 
 #[derive(Serialize)]
@@ -112,6 +150,8 @@ enum Exchange {
         client: Uuid,
         frame: Option<String>,
         receipt: Option<Receipt>,
+        #[serde(rename = "checkReceipt")]
+        check_receipt: Option<CheckReceipt>,
     },
 }
 
@@ -125,29 +165,60 @@ struct Receipt {
 #[derive(Serialize)]
 struct Reply {
     focus: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    check: Option<Check>,
+}
+
+fn permission_path() -> PathBuf {
+    super::directory().join("browser-preview-enabled")
 }
 
 #[tauri::command]
-pub(crate) async fn browser_tab_open_companion(app: tauri::AppHandle) -> Result<(), String> {
-    let resources = app
-        .path()
-        .resource_dir()
-        .map_err(|_| "Browser companion files unavailable")?;
-    let folder = resources.join("browser-companion");
-    if !folder.join("manifest.json").is_file() {
-        return Err("Browser companion files are unavailable in this build.".into());
+pub(crate) fn browser_preview_enabled() -> bool {
+    permission_path().is_file()
+}
+
+#[tauri::command]
+pub(crate) fn browser_preview_set_enabled(
+    state: tauri::State<'_, Companion>,
+    enabled: bool,
+) -> Result<(), String> {
+    let mut link = state.0.lock().map_err(|_| EXPIRED)?;
+    let path = permission_path();
+    if enabled {
+        std::fs::create_dir_all(super::directory())
+            .and_then(|()| {
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .truncate(false)
+                    .write(true)
+                    .open(path)
+            })
+            .map_err(|_| "Could not save browser permission.")?;
+    } else {
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err("Could not revoke browser permission.".into()),
+        }
+        link.take();
     }
-    super::open_with_system(&folder).await
+    Ok(())
 }
 
 #[tauri::command]
 pub(crate) async fn browser_tab_begin(
+    app: tauri::AppHandle,
     state: tauri::State<'_, Companion>,
     url: String,
 ) -> Result<Pairing, String> {
-    let origin = super::browser_preview_url(&url)?
-        .origin()
-        .ascii_serialization();
+    if !browser_preview_enabled() {
+        return Err(
+            "Enable browser previews in Settings to open a protected preview window.".into(),
+        );
+    }
+    let page = super::browser_preview_url(&url)?;
+    let origin = page.origin().ascii_serialization();
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
         .map_err(|_| "Could not open the local browser companion link.")?;
@@ -159,6 +230,7 @@ pub(crate) async fn browser_tab_begin(
     let now = Instant::now();
     let inner = Arc::new(Mutex::new(Session {
         token,
+        startup_error: None,
         origin,
         created: now,
         viewed: now,
@@ -167,17 +239,65 @@ pub(crate) async fn browser_tab_begin(
         frame: None,
         focus: None,
         focus_result: None,
+        page: page.to_string(),
+        check: None,
     }));
+    let runtime = app
+        .path()
+        .resource_dir()
+        .map_err(|_| "Browser preview unavailable.")?
+        .join("runtime");
+    let mut child = Command::new(runtime.join(lascoria_runtime::executable("node")))
+        .arg(runtime.join("workers/browser-preview-worker.js"))
+        .env_remove("NODE_OPTIONS")
+        .env_remove("HTTP_PROXY")
+        .env_remove("HTTPS_PROXY")
+        .env_remove("ALL_PROXY")
+        .env_remove("NODE_USE_ENV_PROXY")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "The browser preview helper could not start.")?;
+    let mut input = child.stdin.take().ok_or("Browser preview unavailable.")?;
+    let mut output = BufReader::new(child.stdout.take().ok_or("Browser preview unavailable.")?);
+    let message =
+        serde_json::json!({"port":address.port(),"token":token.simple().to_string(),"page":page});
+    input
+        .write_all(format!("{message}\n").as_bytes())
+        .await
+        .map_err(|_| "The browser preview helper closed during setup.")?;
+    let mut link = state.0.lock().map_err(|_| EXPIRED)?;
+    if !browser_preview_enabled() {
+        return Err("Browser preview permission was turned off.".into());
+    }
+    let process_state = inner.clone();
+    tokio::spawn(async move {
+        let mut line = String::new();
+        let _ = output.read_line(&mut line).await;
+        let _ = child.wait().await;
+        if let Ok(mut current) = process_state.lock() {
+            let missing = line.contains("Install Chrome, Edge or Chromium");
+            current.startup_error = Some(
+                if missing {
+                    "Install Chrome, Edge or Chromium to open a Lascoria preview."
+                } else {
+                    "The preview window closed or could not load this address."
+                }
+                .into(),
+            );
+            current.frame = None;
+            current.check.take();
+        }
+    });
     let server = tokio::spawn(serve(listener, address.to_string(), inner.clone()));
-    state
-        .0
-        .lock()
-        .map_err(|_| EXPIRED)?
-        .replace(Link { id, inner, server });
-    Ok(Pairing {
+    link.replace(Link {
         id,
-        code: format!("lascoria1-{}-{}", address.port(), token.simple()),
-    })
+        inner,
+        server,
+        _preview_lifetime: input,
+    });
+    Ok(Pairing { id })
 }
 
 impl Companion {
@@ -185,6 +305,9 @@ impl Companion {
         let link = self.0.lock().map_err(|_| EXPIRED)?;
         let link = link.as_ref().filter(|link| link.id == id).ok_or(EXPIRED)?;
         let mut current = link.inner.lock().map_err(|_| EXPIRED)?;
+        if let Some(error) = &current.startup_error {
+            return Err(error.clone());
+        }
         if current.expired() {
             return Err(EXPIRED.into());
         }
@@ -227,6 +350,70 @@ pub(crate) fn browser_tab_focus(
         }
         Ok(())
     })?
+}
+
+fn unix_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|duration| duration.as_millis().try_into().ok())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub(crate) async fn browser_tab_check(
+    state: tauri::State<'_, Companion>,
+    id: Uuid,
+    request_id: Uuid,
+    approve: bool,
+) -> Result<(), String> {
+    let params = serde_json::json!({"linkId":id,"requestId":request_id,"approve":approve});
+    let grant = super::request("browser/linkedApprove", params, Uuid::new_v4().to_string()).await?;
+    if !approve {
+        return Ok(());
+    }
+    let (send, receive) = oneshot::channel();
+    let queued = state
+        .with_link(id, |current| {
+            if current.client.is_none() || current.check.is_some() || grant["url"] != current.page {
+                return false;
+            }
+            let (Some(button), Some(expected)) =
+                (grant["button"].as_str(), grant["expected"].as_str())
+            else {
+                return false;
+            };
+            current.check = Some(PendingCheck {
+                action: Check {
+                    id: request_id,
+                    page: current.page.clone(),
+                    button: button.to_owned(),
+                    expected: expected.to_owned(),
+                    expires_at_millis: unix_millis().saturating_add(4000),
+                },
+                deadline: Instant::now() + Duration::from_secs(5),
+                result: Some(send),
+            });
+            true
+        })
+        .unwrap_or(false);
+    let outcome = if queued {
+        timeout(Duration::from_secs(5), receive)
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or(CheckOutcome::Unavailable)
+    } else {
+        CheckOutcome::Unavailable
+    };
+    // Delivery is at most once. Report unknown delivery rather than clicking again.
+    super::request(
+        "browser/linkedResult",
+        serde_json::json!({"linkId":id,"requestId":request_id,"outcome":outcome}),
+        Uuid::new_v4().to_string(),
+    )
+    .await?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -306,13 +493,17 @@ async fn handle(
     }
     let (headers, body) = request.into_parts();
     if headers.headers.get(HOST).and_then(|h| h.to_str().ok()) != Some(host)
-        || headers.headers.get(ORIGIN).and_then(|h| h.to_str().ok()) != Some(EXTENSION)
         || headers
             .headers
             .get(CONTENT_TYPE)
             .and_then(|h| h.to_str().ok())
             != Some("application/json")
     {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    // Browser requests cannot supply or suppress this header for cross-origin POSTs.
+    // The token is passed to the bundled worker through its stdin only.
+    if headers.headers.contains_key(ORIGIN) {
         return Err(StatusCode::FORBIDDEN);
     }
     let supplied = headers
@@ -365,6 +556,7 @@ fn apply(current: &mut Session, input: Exchange) -> Result<Reply, StatusCode> {
             client,
             frame,
             receipt,
+            check_receipt,
         } if current.client == Some(client) => {
             if let Some(frame) = frame {
                 if !valid_frame(&frame) {
@@ -382,17 +574,30 @@ fn apply(current: &mut Session, input: Exchange) -> Result<Reply, StatusCode> {
                     FocusResult::Failed
                 });
             }
+            if let Some(receipt) = check_receipt
+                && let Some(check) = &mut current.check
+                && check.action.id == receipt.id
+                && Instant::now() < check.deadline
+                && let Some(result) = check.result.take()
+            {
+                let _ = result.send(receipt.outcome);
+            }
         }
         _ => return Err(StatusCode::FORBIDDEN),
     }
     current.last_exchange = Instant::now();
     Ok(Reply {
         focus: current.focus_request(),
+        check: current
+            .check
+            .as_ref()
+            .filter(|check| check.result.is_some() && Instant::now() < check.deadline)
+            .map(|check| check.action.clone()),
     })
 }
 
 fn valid_frame(frame: &str) -> bool {
-    // A JPEG signature and a bounded base64 alphabet. Only the trusted extension
+    // A JPEG signature and a bounded base64 alphabet. Only the bundled helper
     // produces frames and the WebView always uses a fixed image/jpeg data URL.
     frame.starts_with("/9j/")
         && frame.len() <= FRAME_LIMIT
@@ -410,6 +615,7 @@ mod tests {
     fn fixture() -> Session {
         Session {
             token: Uuid::new_v4(),
+            startup_error: None,
             origin: "http://localhost:3000".into(),
             created: Instant::now(),
             viewed: Instant::now(),
@@ -418,11 +624,13 @@ mod tests {
             frame: None,
             focus: None,
             focus_result: None,
+            page: "http://localhost:3000/".into(),
+            check: None,
         }
     }
 
     #[tokio::test]
-    async fn exact_extension_and_one_pair_control_the_bounded_link() {
+    async fn authenticated_native_helper_controls_one_bounded_link() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         let url = format!("http://{address}/v1/exchange");
@@ -431,8 +639,11 @@ mod tests {
         let server = tokio::spawn(serve(listener, address.clone(), state.clone()));
         let http = reqwest::Client::builder().no_proxy().build().unwrap();
         let request = async |origin: &str, token: &str, value: Value| {
-            http.post(&url)
-                .header(ORIGIN, origin)
+            let mut request = http.post(&url);
+            if !origin.is_empty() {
+                request = request.header(ORIGIN, origin);
+            }
+            request
                 .header(CONTENT_TYPE, "application/json")
                 .bearer_auth(token)
                 .body(value.to_string())
@@ -449,21 +660,21 @@ mod tests {
             StatusCode::FORBIDDEN
         );
         assert_eq!(
-            request(EXTENSION, "incorrect", pair.clone()).await.status(),
+            request("", "incorrect", pair.clone()).await.status(),
             StatusCode::FORBIDDEN
         );
         let mut wrong_preview = pair.clone();
         wrong_preview["origin"] = json!("http://localhost:3001");
         assert_eq!(
-            request(EXTENSION, &token, wrong_preview).await.status(),
+            request("", &token, wrong_preview).await.status(),
             StatusCode::FORBIDDEN
         );
         assert_eq!(
-            request(EXTENSION, &token, pair.clone()).await.status(),
+            request("", &token, pair.clone()).await.status(),
             StatusCode::OK
         );
         assert_eq!(
-            request(EXTENSION, &token, pair).await.status(),
+            request("", &token, pair).await.status(),
             StatusCode::FORBIDDEN
         );
 
@@ -473,16 +684,16 @@ mod tests {
         let mut wrong_client = update.clone();
         wrong_client["client"] = json!(Uuid::new_v4());
         assert_eq!(
-            request(EXTENSION, &token, wrong_client).await.status(),
+            request("", &token, wrong_client).await.status(),
             StatusCode::FORBIDDEN
         );
         let mut oversized = update.clone();
         oversized["frame"] = json!("a".repeat(FRAME_LIMIT + 2048));
         assert_eq!(
-            request(EXTENSION, &token, oversized).await.status(),
+            request("", &token, oversized).await.status(),
             StatusCode::PAYLOAD_TOO_LARGE
         );
-        let response = request(EXTENSION, &token, update).await;
+        let response = request("", &token, update).await;
         let body: Value = serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
         assert_eq!(body["focus"], json!(focus));
         assert_eq!(state.lock().unwrap().frame.as_ref().unwrap().1, "/9j/2Q==");
@@ -491,15 +702,12 @@ mod tests {
             "id": Uuid::new_v4(), "focused": true
         }});
         assert_eq!(
-            request(EXTENSION, &token, receipt.clone()).await.status(),
+            request("", &token, receipt.clone()).await.status(),
             StatusCode::OK
         );
         assert_eq!(state.lock().unwrap().focus_request(), Some(focus));
         receipt["receipt"]["id"] = json!(focus);
-        assert_eq!(
-            request(EXTENSION, &token, receipt).await.status(),
-            StatusCode::OK
-        );
+        assert_eq!(request("", &token, receipt).await.status(), StatusCode::OK);
         assert!(matches!(
             state.lock().unwrap().focus_result,
             Some(FocusResult::Focused)
@@ -512,7 +720,8 @@ mod tests {
                 Exchange::Update {
                     client,
                     frame: None,
-                    receipt: None
+                    receipt: None,
+                    check_receipt: None,
                 }
             )
             .is_err()

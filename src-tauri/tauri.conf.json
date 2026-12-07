@@ -31,8 +31,7 @@
     "category": "DeveloperTool",
     "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"],
     "resources": {
-      "../.dev/bundle-runtime/": "runtime/",
-      "../browser-companion/": "browser-companion/"
+      "../.dev/bundle-runtime/": "runtime/"
     },
     "macOS": {
       "minimumSystemVersion": "13.5"

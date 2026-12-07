@@ -21,7 +21,6 @@ The preview address is an input constraint for the verification task. Muse and t
 - [x] Save the ordered browser steps with each completed check so a developer can reuse them on a later revision or copy them into another check in that session. The pinned host provides observed action descriptions and batch step numbers. The developer supplies the repeatable steps and Muse interprets them on each run.
 - [x] Surface ownership changes reported by Muse and show the current holder in the one-time takeover approval. Preserve Muse's lock and consent rules.
 - [x] Add a Browser card in the task inspector with the reported page details, current check state, a local preview action and an optional saved screenshot. Fetch screenshot data only when requested.
-- [ ] Validate the [browser companion](#live-tab-companion) alongside a live Muse check on macOS.
 - [ ] Verify genuine browser ownership and takeover through two isolated Muse sessions, including decline, an approved handoff and release.
 - [ ] Run physical native visual and permission QA on an unlocked Mac, including narrow windows, light and dark themes, control and focus states, and screenshot selection and removal.
 
@@ -33,24 +32,29 @@ Muse 1.4.25 withholds Computer Use unless its experimental gate is enabled. Isol
 
 Muse Code 1.4.25-R9361.1 returned `setup.not_local_interactive` in isolated packaged macOS QA on an unlocked graphical console. Direct SDK requests to `computerUseSetup/check` and `computerUseSetup/start` reproduced the refusal outside Lascoria with the SDK setup capabilities granted. This occurs at Muse setup before it requests macOS permissions. A separate authenticated trial hit the subscription limit. Live Muse acceptance requires both successful setup and available subscription quota.
 
-## Live tab companion
+## Lascoria preview windows
 
-The pinned Muse host reports browser ownership and approvals but has no API for a live frame or a stable tab ID. The Browser card can pair directly with a tab you select in Chrome or Edge, including a tab Muse opened. Muse retains its existing browser approvals and control lock. The link is your selection and does not attest that Muse opened the tab.
+Turn on **Allow browser previews** in **Settings → Browser**. Lascoria opens the chosen local address in a separate Chrome, Edge or Chromium window with a temporary profile. Select the image in the Browser card to bring that preview window forward. **Open in browser** is available when you want to use your regular browser yourself.
 
-1. Select the browser check and choose **Link live tab** in its Browser card.
-2. For first-time setup, choose **Companion files**. On Chrome's or Edge's Extensions page, enable Developer mode and load the bundled `browser-companion` folder as an unpacked extension. The companion requires Chromium 116 or newer. In a source checkout, use the folder at the repository root.
-3. Switch to the local preview tab, open **Lascoria Browser Companion**, paste the pairing code, and choose **Share this tab**.
-4. Return to the Browser card. Click its preview to focus the linked tab. **Unlink tab**, leaving the card, or closing the browser tab ends the link. Use **Open local preview** when there is no link.
+The preview uses a private browser pipe. The desktop accepts frames and action receipts from its bundled helper using a short-lived capability passed through stdin. The desktop keeps one bounded thumbnail in memory. Frames become evidence only if the user explicitly saves a screenshot. Navigating away, closing the preview, leaving the card or disabling browser previews ends the connection. The preview window does not access tabs opened by Muse's own Computer Use feature.
 
-The desktop listener opens on an ephemeral IPv4 loopback port. It accepts only the bundled extension's origin, a random pairing capability, and the matching preview origin. The capability expires after two minutes if unused. A redeemed link accepts only its first browser client. The extension checks the selected tab's identity and origin around capture, and drops the link when the tab leaves the shared origin. The app drops the link when the card leaves view. Independent viewer and browser leases bound failure cleanup if either side cannot notify the other. A link can run for up to one hour.
+### Preview acceptance
 
-The companion shares video only from the selected tab. It sends small JPEG thumbnails locally, roughly once per second, and holds one frame in memory. Live frames never become evidence automatically. A focus action requires a click in Lascoria and acknowledgment from the companion. It activates the linked browser tab ID and its current window. It never looks up a tab by URL.
+- [x] Confirm the dedicated Chrome window opens on macOS, returns live pixels, accepts an exact-target focus request and executes one approved click against a local fixture.
+- [ ] Repeat the dedicated preview workflow on Windows and Linux.
+- [x] Inspect the native macOS form and live result in light and dark appearances.
+- [x] Verify layout at 1440px and 520px using the desktop UI fixture.
 
-### Companion acceptance
+### Check a shared preview with Muse
 
-- [x] Implement explicit pairing, local preview, tab-ID focus, and teardown for one Browser card at a time.
-- [x] Exercise the native bridge's origin and capability checks, one-time pairing, bounded frames, and matching focus acknowledgements through HTTP.
-- [x] Run the companion in headed Chromium with two tabs at the same URL. Verify real frames change with the linked page and focus raises the linked tab after the other tab was selected.
-- [x] Verify the packaged macOS Browser card with a controlled local check. Pair through the real Chromium popup, observe the live image in the native inspector, select a second tab at the identical URL, and use the native card to raise the shared tab. Verify unlink restores the preview action.
-- [x] Repeat controlled tab pairing and exact-tab focus in stable Microsoft Edge on macOS with the packaged desktop app. Verify the native preview updates when the linked page changes.
-- [ ] Repeat the tab-link workflow with a live, authenticated Muse Computer Use run.
+This browser check uses the linked tab and an ordinary Muse session tool. In an idle single-folder session, enable Muse tools using the workspace trust control in **Connect sessions**. Select a completed task, expand **Check a shared preview**, enter the local page address, the button label, and the visible text that should appear. Choose **Open preview** and Lascoria opens and links the dedicated window.
+
+**Run check with Muse** captures the workspace revision. Muse requests the check with the Lascoria MCP tool. If Muse asks for tool permission in Attention, review it there. The Browser card then names the exact button and expected text. **Approve click** allows one attempt. Keep the card open until the result appears.
+
+The browser checks the exact page in the shared tab, including its path, and refuses an ambiguous, hidden or form-submitting button. It checks for the expected text only after confirming that it is absent before the click. It sends the observation status back to Lascoria without sending page text to the model. Closing either the preview or the card ends access. An in-flight click can already have reached the page. A timeout never replays a click.
+
+A finished browser task stores the observed outcome with the captured revision. Verify that the local server was serving that revision if you use the result as acceptance evidence.
+
+- [x] Validate the installed Muse SDK host with a controlled provider, including a rejected receipt before approval, a refused duplicate approval and the stored outcome.
+- [x] Validate the full packaged macOS workflow with dedicated Chrome and a controlled provider, including the one-click result reaching Muse.
+- [ ] Repeat with a live Muse subscription in an isolated session.

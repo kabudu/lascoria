@@ -13,6 +13,7 @@ test('browser verification captures before launch, then routes a native browser 
     interruptions: [],
     state: {
       current: true,
+      relayToolsAvailable: true,
       turns: [implementation],
       items: [],
       approvals: [],
@@ -26,12 +27,17 @@ test('browser verification captures before launch, then routes a native browser 
     selection: 's:implementation',
     panels: {
       attention: { x: 16, y: 300, collapsed: false },
-      inspector: { x: 980, y: 150, collapsed: false },
+      inspector: { x: 980, y: 112, collapsed: false },
     },
   };
   const actions: string[] = [];
   let setup = 'dormant';
-  const features = ['browserVerification', 'browserJourneys', 'browserEvidence'];
+  const features = [
+    'browserVerification',
+    'browserJourneys',
+    'browserEvidence',
+    'linkedBrowserVerification',
+  ];
   const steps = ['Open the cart', 'Choose Checkout'];
   const image = { id: 'shot', createdAtMillis: 1_700_000_000_000 };
   const preview = await page.context().newPage();
@@ -46,6 +52,8 @@ test('browser verification captures before launch, then routes a native browser 
   let screenshotRequests = 0;
   const liveFrame = (await page.screenshot({ type: 'jpeg' })).toString('base64');
   let tabLinked = false;
+  let previewEnabled = false;
+  let previewLaunches = 0;
   let focusRequests = 0;
   let endedLinks = 0;
   const opened: string[] = [];
@@ -67,9 +75,16 @@ test('browser verification captures before launch, then routes a native browser 
   };
   await page.exposeFunction('browserCheckBridge', async (command: string, args: any) => {
     const { operation, params } = args ?? {};
+    if (command === 'browser_preview_enabled') return previewEnabled;
+    if (command === 'browser_preview_set_enabled') {
+      previewEnabled = args.enabled;
+      return {};
+    }
     if (command === 'browser_tab_begin') {
+      expect(previewEnabled).toBe(true);
+      previewLaunches++;
       expect(args.url).toBe('http://localhost:3000/cart');
-      return { id: 'fixture-link', code: 'fixture-pair-code' };
+      return { id: 'fixture-link' };
     }
     if (command === 'browser_tab_observe') {
       expect(args.id).toBe('fixture-link');
@@ -221,6 +236,56 @@ test('browser verification captures before launch, then routes a native browser 
     };
   });
   await page.goto('/');
+  const chrome = page.getByRole('region', { name: 'Canvas controls' });
+  const inspector = page.getByRole('region', { name: 'Task inspector panel' });
+  await expect
+    .poll(async () => {
+      const [top, controls] = await Promise.all([inspector.boundingBox(), chrome.boundingBox()]);
+      return top!.y - controls!.y - controls!.height;
+    })
+    .toBeGreaterThanOrEqual(8);
+  const sharedPreview = page.locator('.linked-preview');
+  await sharedPreview.getByText('Check a shared preview', { exact: true }).click();
+  await sharedPreview.getByRole('button', { name: 'Browser settings…' }).click();
+  await page.getByRole('switch', { name: 'Allow browser previews' }).click();
+  await expect(page.getByRole('switch', { name: 'Allow browser previews' })).toBeChecked();
+  await page.keyboard.press('Escape');
+  for (const [width, height] of [
+    [1440, 900],
+    [520, 680],
+  ]) {
+    await page.setViewportSize({ width, height });
+    const address = sharedPreview.getByLabel('Local preview address');
+    const label = sharedPreview.getByLabel('Button text');
+    const expected = sharedPreview.getByLabel('Expected text');
+    const open = sharedPreview.getByRole('button', { name: 'Open preview', exact: true });
+    await address.fill('http://localhost:3000/cart');
+    await label.fill('Run check');
+    await expected.fill('Passed');
+    await open.scrollIntoViewIfNeeded();
+    await expect(open).toBeInViewport();
+    const [a, b, c, d] = await Promise.all(
+      [address, label, expected, open].map((locator) => locator.boundingBox()),
+    );
+    expect(Math.abs(a!.x - b!.x)).toBeLessThan(2);
+    expect(d!.y).toBeGreaterThanOrEqual(c!.y + c!.height + 8);
+    expect(a!.x + a!.width).toBeLessThan(width);
+    await page.screenshot({ path: testInfo.outputPath(`shared-preview-form-${width}.png`) });
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await sharedPreview.getByRole('button', { name: 'Open preview', exact: true }).click();
+  await expect.poll(() => previewLaunches).toBe(1);
+  tabLinked = true;
+  await expect(sharedPreview.getByRole('img', { name: 'Live tab preview' })).toBeVisible();
+  await expect(sharedPreview.getByRole('button', { name: 'Run check with Muse' })).toBeVisible();
+  await expect(sharedPreview.getByLabel('Pairing code')).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('shared-preview-live.png') });
+  await sharedPreview.getByRole('button', { name: 'Edit check' }).click();
+  await expect(sharedPreview.getByLabel('Expected text')).toHaveValue('Passed');
+  await expect.poll(() => endedLinks).toBe(1);
+  tabLinked = false;
+  endedLinks = 0;
+  await sharedPreview.getByText('Check a shared preview', { exact: true }).click();
   await page.getByText('Verify in browser', { exact: true }).click();
   await expect(
     page.getByText(/This Muse host does not offer Computer Use for this session/),
@@ -228,7 +293,9 @@ test('browser verification captures before launch, then routes a native browser 
   await expect(
     page.getByRole('button', { name: 'Capture revision and open preview' }),
   ).toBeVisible();
-  await page.getByLabel('Local preview address').fill('http://localhost:3000/manual');
+  await page
+    .getByRole('textbox', { name: 'Local preview address' })
+    .fill('http://localhost:3000/manual');
   await page.getByRole('button', { name: 'Capture revision and open preview' }).click();
   await expect.poll(() => actions.slice()).toEqual(['capture', 'open preview']);
   await expect(page.getByRole('tab', { name: 'evidence' })).toHaveAttribute(
@@ -252,18 +319,20 @@ test('browser verification captures before launch, then routes a native browser 
   setup = 'restartRequired';
   await page.getByRole('button', { name: 'Refresh status' }).click();
   await page.getByRole('button', { name: 'Reconnect session' }).click();
-  await expect(page.getByLabel('Local preview address')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Local preview address' })).toBeVisible();
   await expect(
     page.getByText('Muse reports browser control in Preview review.', { exact: false }),
   ).toBeVisible();
-  await page.getByLabel('Local preview address').fill('https://example.com/');
+  await page.getByRole('textbox', { name: 'Local preview address' }).fill('https://example.com/');
   await page.getByLabel('Expected behaviour').fill('The checkout button opens payment details.');
   await page.getByText('Browser steps', { exact: false }).click();
   await page.getByLabel('Steps, one per line').fill(steps.join('\n'));
   await page.getByRole('button', { name: 'Capture revision and verify' }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'localhost' })).toBeVisible();
   expect(actions).toEqual([]);
-  await page.getByLabel('Local preview address').fill('http://localhost:3000/cart');
+  await page
+    .getByRole('textbox', { name: 'Local preview address' })
+    .fill('http://localhost:3000/cart');
   await page.getByRole('button', { name: 'Capture revision and verify' }).click();
   await expect(page.locator('[id="node-s:verification"]')).toContainText('Browser verification');
   const browserCard = page.getByRole('region', { name: 'Browser', exact: true });
@@ -272,16 +341,15 @@ test('browser verification captures before launch, then routes a native browser 
   await expect(browserCard.getByText('preview.example.invalid')).toBeVisible();
   expect(screenshotRequests).toBe(0);
   await expect(browserCard.getByRole('button', { name: /Open controlled tab/ })).toHaveCount(0);
-  await browserCard.getByRole('button', { name: /Open local preview/ }).focus();
+  await browserCard.getByRole('button', { name: /Open in browser/ }).focus();
   await page.keyboard.press('Enter');
   await expect.poll(() => opened.at(-1)).toBe('http://localhost:3000/cart');
   await page.screenshot({ path: testInfo.outputPath('browser-card-attention.png') });
-  await browserCard.getByRole('button', { name: 'Link live tab' }).click();
-  await expect(browserCard.getByLabel('Pairing code')).toHaveValue('fixture-pair-code');
+  await browserCard.getByRole('button', { name: 'Open preview window' }).click();
   tabLinked = true;
   await expect(browserCard.getByRole('img', { name: 'Live tab preview' })).toBeVisible();
   await expect(browserCard.getByLabel('Pairing code')).toHaveCount(0);
-  await browserCard.getByRole('button', { name: /Focus linked tab/ }).click();
+  await browserCard.getByRole('button', { name: /Focus preview window/ }).click();
   await expect.poll(() => focusRequests).toBe(1);
   screenshots = [image];
   await browserCard.getByRole('button', { name: 'Show saved screenshot' }).click();
@@ -292,7 +360,7 @@ test('browser verification captures before launch, then routes a native browser 
   expect(endedLinks).toBe(0);
   screenshots = [];
   expect(opened).toEqual(['http://localhost:3000/manual', 'http://localhost:3000/cart']);
-  await browserCard.getByRole('button', { name: 'Unlink tab' }).click();
+  await browserCard.getByRole('button', { name: 'Close preview' }).click();
   await expect.poll(() => endedLinks).toBe(1);
   await expect(browserCard.getByRole('img', { name: 'Live tab preview' })).toHaveCount(0);
   const attention = page.getByRole('region', { name: 'Attention panel', exact: true });
@@ -317,7 +385,7 @@ test('browser verification captures before launch, then routes a native browser 
   await page.screenshot({ path: testInfo.outputPath('browser-card-desktop.png') });
   await page.setViewportSize({ width: 820, height: 720 });
   await browserCard.scrollIntoViewIfNeeded();
-  await expect(browserCard.getByRole('button', { name: /Open local preview/ })).toBeInViewport();
+  await expect(browserCard.getByRole('button', { name: /Open in browser/ })).toBeInViewport();
   await expect(browserCard.getByRole('button', { name: 'Refresh screenshot' })).toBeInViewport({
     ratio: 1,
   });
@@ -356,7 +424,9 @@ test('browser verification captures before launch, then routes a native browser 
   await browserCard.getByRole('button', { name: 'Show saved screenshot' }).click();
   await expect(browserCard.getByText('No screenshot saved for this check.')).toBeVisible();
   await page.getByText('Repeat browser verification', { exact: true }).click();
-  await expect(page.getByLabel('Local preview address')).toHaveValue('http://localhost:3000/cart');
+  await expect(page.getByRole('textbox', { name: 'Local preview address' })).toHaveValue(
+    'http://localhost:3000/cart',
+  );
   await expect(page.getByLabel('Expected behaviour')).toHaveValue(
     'The checkout button opens payment details.',
   );

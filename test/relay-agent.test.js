@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import readline from 'node:readline';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -364,5 +364,148 @@ test(
     assert.deepEqual(await api('relay/send', sendDraft, 'restart-draft'), sent);
     assert.equal((await api('relay/draftsGet')).drafts[`${a}:${b}`].text, '');
     assert.equal((await api('relay/get', { sessionId: a })).messages.length, 9);
+  },
+);
+
+test(
+  'real Muse requests a one-shot linked preview click and receives revision-bound evidence',
+  { timeout: 90000 },
+  async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'lascoria-linked-browser-'));
+    const state = join(root, 'state');
+    const workspace = join(root, 'demo');
+    await mkdir(workspace);
+    execFileSync('git', ['-C', workspace, 'init', '-q']);
+    await writeFile(join(workspace, 'demo.txt'), 'linked browser fixture');
+    execFileSync('git', ['-C', workspace, 'add', 'demo.txt']);
+    execFileSync('git', [
+      '-C',
+      workspace,
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=fixture@example.invalid',
+      'commit',
+      '-qm',
+      'Initial preview',
+    ]);
+
+    const model = await provider(root, { linkedBrowser: true, responseDelayMs: 100 });
+    const env = {
+      ...process.env,
+      ...(app ? { SCH_RESOURCES: join(app, 'runtime'), SCH_NODE: process.execPath } : {}),
+      SCH_STATE_DIR: state,
+      SCH_PROVIDER: 'meta',
+      ...model.env,
+      XDG_CONFIG_HOME: join(root, 'config'),
+      XDG_DATA_HOME: join(root, 'data'),
+      XDG_CACHE_HOME: join(root, 'cache'),
+    };
+    const child = spawn(supervisor, [], { env, stdio: 'ignore' });
+    t.after(async () => {
+      await stop(child);
+      await model.close();
+      await rm(root, { recursive: true, force: true });
+    });
+    const api = (op, params = {}) => request(state, op, params);
+    const row = async () => (await api('status')).sessions.find((item) => item.id === sessionId);
+    await until(
+      () => api('status'),
+      (s) => s.pid === child.pid,
+      'supervisor ready',
+    );
+    const { sessionId } = await api('start', { workspace: await realpath(workspace) });
+    const source = await api('turn', {
+      sessionId,
+      text: 'Create completed preview implementation',
+    });
+    const sourceTurnId = source.result.turnId;
+    await until(
+      row,
+      (r) => r.state.turns.some((x) => x.turnId === sourceTurnId && x.terminal === 'completed'),
+      'source completed',
+    );
+    await api('relay/workspaceTrust', {
+      sessionId,
+      workspace: await realpath(workspace),
+      trusted: true,
+    });
+    await until(row, (r) => r.state.relayToolsAvailable, 'Muse MCP tools listed');
+    const artifact = await api('artifact/capture', { sessionId, taskId: sourceTurnId });
+    const linkId = randomUUID();
+    const url = 'http://127.0.0.1:43210/';
+    await api('browser/linkedBind', {
+      linkId,
+      sessionId,
+      sourceTurnId,
+      artifactId: artifact.id,
+      url,
+      button: 'Run check',
+      expected: 'Passed',
+    });
+    const started = await api('turn', {
+      sessionId,
+      text: 'Browser verification',
+      browserCheck: {
+        sourceTurnId,
+        artifactId: artifact.id,
+        url,
+        criteria: 'Expected text appears',
+        linkedTabId: linkId,
+      },
+    });
+    assert.ok(started.result?.turnId, JSON.stringify(started.error ?? {}));
+    const approved = new Set();
+    const pending = await until(
+      async () => {
+        const current = await row();
+        for (const { requested } of current.state.approvals ?? []) {
+          if (approved.has(requested.approvalId)) continue;
+          approved.add(requested.approvalId);
+          const choice = requested.availableChoices.find((item) => item.decision === 'approved');
+          assert.ok(choice, 'Muse must allow an explicit MCP tool approval');
+          await api('decide', {
+            sessionId,
+            approvalId: requested.approvalId,
+            requirementId: requested.currentRequirementId,
+            choiceId: choice.choiceId,
+          });
+        }
+        return api('browser/linkedPoll', { linkId });
+      },
+      (entry) => entry.requestId,
+      'Muse requests browser click',
+    );
+    assert.equal(pending.button, 'Run check');
+    const receipt = { linkId, requestId: pending.requestId, outcome: 'matched' };
+    await assert.rejects(api('browser/linkedResult', receipt), /no longer current/);
+    await assert.rejects(
+      api('browser/linkedApprove', { ...receipt, requestId: randomUUID(), approve: true }),
+      /expired|handled/,
+    );
+    await api('browser/linkedApprove', { ...receipt, approve: true });
+    await assert.rejects(
+      api('browser/linkedApprove', { ...receipt, approve: true }),
+      /expired|handled/,
+    );
+    await api('browser/linkedResult', receipt);
+    const after = await until(
+      row,
+      (r) =>
+        r.state.turns.some((x) => x.turnId === started.result.turnId && x.terminal === 'completed'),
+      'browser turn completed',
+    );
+    assert.deepEqual(
+      after.browserChecks.find((check) => check.turnId === started.result.turnId).observation,
+      { button: 'Run check', expected: 'Passed', outcome: 'matched' },
+    );
+    assert.equal(
+      after.browserChecks.find((check) => check.turnId === started.result.turnId).artifactId,
+      artifact.id,
+    );
+    assert.ok(
+      model.requests.some((body) => body.includes('\\\"outcome\\\":\\\"matched\\\"')),
+      'Muse model receives the actual tool outcome',
+    );
   },
 );

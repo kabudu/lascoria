@@ -30,6 +30,7 @@ export const SETTINGS_GROUPS = [
   {
     name: 'Integrations',
     sections: [
+      ['browser', 'Browser', 'preview verification tab browser control permission chrome edge'],
       [
         'decisions',
         'Decision assistance',
@@ -136,6 +137,42 @@ export function SettingsShell({
       </nav>
       <div className="settings-section">{children}</div>
     </div>
+  );
+}
+
+export function BrowserSettings({
+  enabled,
+  onChange,
+}: {
+  enabled: boolean;
+  onChange: (enabled: boolean) => Promise<void>;
+}) {
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState('');
+  return (
+    <section className="settings-group" aria-label="Browser settings">
+      <label className="toggle-switch">
+        <input
+          type="checkbox"
+          role="switch"
+          checked={enabled}
+          disabled={working}
+          onChange={(event) => {
+            setWorking(true);
+            setError('');
+            void onChange(event.target.checked)
+              .catch((error: unknown) => setError(String(error)))
+              .finally(() => setWorking(false));
+          }}
+        />
+        <span>Allow browser previews</span>
+      </label>
+      <p className="setting-help">
+        Lascoria opens local previews in a separate Chrome, Edge or Chromium window. You approve
+        each click requested by Muse. Turning this off closes any open Lascoria preview.
+      </p>
+      {error && <p role="alert">{error}</p>}
+    </section>
   );
 }
 

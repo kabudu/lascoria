@@ -10,6 +10,7 @@ mod decisions;
 mod dedicated;
 mod delivery;
 mod git;
+mod linked_browser;
 mod metrics;
 mod mission;
 mod peer;
@@ -33,6 +34,7 @@ const FEATURES: &[&str] = &[
     "browserVerification",
     "browserEvidence",
     "browserJourneys",
+    "linkedBrowserVerification",
     #[cfg(target_os = "macos")]
     "browserComputerUseOptIn",
     "skills",
@@ -311,7 +313,7 @@ impl Actor {
             checks.push(
                 json!({"turnId":turn_id,"sourceTurnId":check["sourceTurnId"],
                 "artifactId":check["artifactId"],"url":check["url"],"criteria":check["criteria"],
-                "folderId":check["folderId"],"steps":check["steps"]}),
+                "folderId":check["folderId"],"steps":check["steps"],"linkedTabId":check["linkedTabId"]}),
             );
             for expired in checks.iter().take(checks.len().saturating_sub(100)) {
                 transaction.execute(
@@ -1312,7 +1314,10 @@ impl Actor {
         fields.remove("attachments");
         if let Some(prompt) = browser_prompt {
             fields.insert("text".into(), json!(prompt));
-            fields.insert("browserCheck".into(), json!(true));
+            fields.insert(
+                "browserCheck".into(),
+                json!(params["browserCheck"]["linkedTabId"].is_null()),
+            );
         }
         if let Some(items) = &images {
             let of = |kind: &str| {
@@ -1484,6 +1489,14 @@ async fn connection(
                 std::process::id(),
                 lascoria_runtime::platform::parent_pid,
             )?;
+        }
+        if request["operation"] == "browser/linkedAgent" {
+            ensure!(!enforced || peer_class == peer::Peer::RelayHelper, "Session helper required");
+            return linked_browser::agent(&db, request["params"]["sessionId"].as_str().context("Session required")?).await;
+        }
+        if let Some(operation) = request["operation"].as_str().filter(|op| op.starts_with("browser/linked")) {
+            ensure!(!enforced || peer_class == peer::Peer::Desktop, "Desktop browser confirmation required");
+            return linked_browser::desktop(&db, operation, &request["params"]);
         }
         if request["operation"] == "relay/toolsListed" {
             ensure!(!enforced || peer_class == peer::Peer::RelayHelper, "Relay helper required");

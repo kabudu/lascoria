@@ -84,6 +84,11 @@ export interface BrowserCheck {
   folderId?: string;
   artifactId: string;
   url: string;
+  observation?: {
+    outcome: 'matched' | 'notMatched' | 'unavailable';
+    button: string;
+    expected: string;
+  };
 }
 export interface Task {
   id: string;
