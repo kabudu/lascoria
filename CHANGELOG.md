@@ -4,13 +4,9 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
-- Ask Muse to check one button in a shared local preview. Approve the click in the Browser card and see the observed result on the captured revision.
-
-- Start a linked browser verification task for a captured revision when the Muse host offers Computer Use. Review requested browser actions in Attention.
-- Set up Muse Computer Use for a local preview on macOS, or open the preview manually and record what you observed.
-- Reuse browser steps on a fresh revision, keep selected screenshots with the check and see who has browser control before approving a handoff.
-- See browser activity in the task inspector, open the local preview and show a saved screenshot on demand.
-- Open a dedicated local preview from Lascoria, see live thumbnails and bring the preview window forward from the Browser card.
+- Open and focus a dedicated local browser preview from the task inspector. Let Muse check a button with one-time approval and see the result alongside the captured revision.
+- Reuse browser verification steps, keep selected screenshots alongside the check and record manual observations when native Computer Use is unavailable.
+- Keep large Muse sessions responsive by paging transcripts, reducing repeated work and isolating slow readers and oversized checkpoints.
 
 ## 0.7.1 - 2026-12-02
 

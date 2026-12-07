@@ -301,6 +301,12 @@ async fn fingerprint(root: &Path, with_head: bool) -> Result<String> {
         )
         .await?,
     );
+    tokio::task::spawn_blocking(move || fingerprint_files(&root, &head, &names, with_head)).await?
+}
+
+fn fingerprint_files(root: &Path, head: &str, names: &str, with_head: bool) -> Result<String> {
+    use std::io::Read;
+
     let mut paths: Vec<_> = names.split('\0').filter(|p| !p.is_empty()).collect();
     paths.sort_unstable();
     paths.dedup();
@@ -318,7 +324,7 @@ async fn fingerprint(root: &Path, with_head: bool) -> Result<String> {
         digest.update((name.len() as u64).to_be_bytes());
         digest.update(name.as_bytes());
         let path = root.join(name);
-        let meta = match tokio::fs::symlink_metadata(&path).await {
+        let meta = match std::fs::symlink_metadata(&path) {
             Ok(meta) => meta,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 if with_head {
@@ -331,15 +337,13 @@ async fn fingerprint(root: &Path, with_head: bool) -> Result<String> {
         ensure!(
             meta.is_file()
                 && !meta.file_type().is_symlink()
-                && std::fs::canonicalize(&path)?.starts_with(&root),
+                && std::fs::canonicalize(&path)?.starts_with(root),
             "Workspace contains a non-regular or external file"
         );
         let mut bytes = Vec::new();
-        tokio::fs::File::open(&path)
-            .await?
+        std::fs::File::open(&path)?
             .take(1024 * 1024 + 1)
-            .read_to_end(&mut bytes)
-            .await?;
+            .read_to_end(&mut bytes)?;
         total += bytes.len();
         ensure!(
             bytes.len() <= 1024 * 1024 && total <= 16 * 1024 * 1024,

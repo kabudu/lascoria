@@ -292,13 +292,15 @@ export function App() {
   const accountRequest = useRef(0);
   const accountAccepted = useRef(0);
   const lastAccount = useRef('');
+  const accountAuthenticated = useRef(false);
   async function refreshAccount() {
     const order = ++accountRequest.current;
     try {
       const next = await request<AccountStatus>('account/status');
       if (order < accountAccepted.current) return;
       accountAccepted.current = order;
-      // Polled every two seconds: keep the same object when nothing changed, so an idle
+      accountAuthenticated.current = next.authenticated;
+      // Keep the same object when nothing changed, so an idle
       // window does not re-render the whole workspace on every poll.
       const text = JSON.stringify(next);
       if (text !== lastAccount.current) {
@@ -313,6 +315,7 @@ export function App() {
       if (order >= accountAccepted.current) {
         accountAccepted.current = order;
         lastAccount.current = '';
+        accountAuthenticated.current = false;
         setAccount((previous) =>
           previous ? { ...previous, authenticated: false, unavailable: true } : null,
         );
@@ -330,7 +333,8 @@ export function App() {
       } catch {
         /* Account screen exposes reconnect without claiming a live credential. */
       } finally {
-        if (!cancelled) timer = setTimeout(pollAccount, 2000);
+        if (!cancelled)
+          timer = setTimeout(pollAccount, accountAuthenticated.current ? 15000 : 2000);
       }
     }
     void pollAccount();
@@ -1305,6 +1309,8 @@ export function App() {
   useEffect(() => {
     setArtifactId('');
     setFresh(null);
+  }, [session?.id, task?.id]);
+  useEffect(() => {
     setReview({ artifacts: [], evidence: [] });
     let alive = true;
     if (session)
@@ -1318,7 +1324,7 @@ export function App() {
     return () => {
       alive = false;
     };
-  }, [session?.id, task?.id]);
+  }, [session?.id]);
   useEffect(() => {
     let alive = true;
     setFresh(null);
@@ -3582,6 +3588,11 @@ export function App() {
                               : 'Browse history'}
                           </button>
                         </div>
+                        {history === null && session.state.previewLimited === true && (
+                          <p className="muted">
+                            Large output is shortened in the live view. Browse history to see more.
+                          </p>
+                        )}
                         <label className="transcript-background toggle-switch">
                           <input
                             type="checkbox"

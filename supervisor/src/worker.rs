@@ -85,7 +85,7 @@ impl Broker {
                 FramedRead::new(stdout, LinesCodec::new_with_max_length(4 * 1024 * 1024));
             let mut reason = json!({"kind":"brokerEof"});
             while let Some(frame) = frames.next().await {
-                let frame: Value =
+                let mut frame: Value =
                     match frame.ok().and_then(|line| serde_json::from_str(&line).ok()) {
                         Some(value) => value,
                         None => {
@@ -119,7 +119,7 @@ impl Broker {
                                 &database,
                                 &session,
                                 generation,
-                                frame["state"].clone(),
+                                frame["state"].take(),
                                 &Value::Null,
                                 &frame["facts"],
                             )
@@ -361,6 +361,7 @@ impl Worker {
                 session,
                 generation,
             } => {
+                let mut reason = json!({"kind":"contextClosed"});
                 if broker.alive() {
                     let closed = broker
                         .call(
@@ -375,14 +376,18 @@ impl Worker {
                         .as_ref()
                         .is_ok_and(|frame| frame.get("error").is_none())
                     {
-                        broker.stop().await;
+                        reason["closeUnconfirmed"] = json!(true);
+                    } else if let Ok(frame) = closed
+                        && let Some(error) = frame["result"].get("checkpointError")
+                    {
+                        reason["projectionFailure"] = error.clone();
                     }
                 }
                 crate::unsaved::interruption(
                     &broker.db.lock().unwrap(),
                     session,
                     *generation,
-                    json!({"kind":"contextClosed"}),
+                    reason,
                 );
                 broker.slots.lock().unwrap().remove(key);
             }

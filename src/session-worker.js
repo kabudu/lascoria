@@ -7,6 +7,12 @@ import { createHash } from 'node:crypto';
 import { toNamespacedPath } from 'node:path';
 import { bounded, spawnRuntime } from './runtime.js';
 import {
+  compareItems,
+  previewWindow,
+  ProjectionWindow,
+  transcriptPage,
+} from './projection-window.js';
+import {
   permissionTracker,
   initialProfile,
   checkPermissionChange,
@@ -188,7 +194,7 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
       stateTimer = undefined;
       send({ kind: 'state', state: snapshot(), facts: [...stateFacts.values()] });
       stateFacts.clear();
-    } else if (!stateTimer) stateTimer = setTimeout(() => publishState([], true), 25);
+    } else if (!stateTimer) stateTimer = setTimeout(() => publishState([], true), 100);
   }
   const commandFact = (event) => ({
     method: event.method,
@@ -235,17 +241,14 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
       },
     };
   }
+  const window = new ProjectionWindow();
+  let turns;
   function buildSnapshot() {
     const fold = runtime?.session?.fold;
-    // Cold replay and live gap repair may discover items in different insertion orders.
-    // Keep content, provenance and provisional text in the same presentation window.
-    const items = (fold?.items.list() ?? [])
-      .sort(
-        (a, b) =>
-          (a.recordedAt ?? '').localeCompare(b.recordedAt ?? '') ||
-          a.itemId.localeCompare(b.itemId),
-      )
-      .slice(-100);
+    const tail = fold ? window.items(fold.items) : [];
+    const { items, provisionalText, previewLimited } = previewWindow(tail, (id) =>
+      fold.items.accumulated(id, 'text'),
+    );
     return {
       sessionId,
       ...(shutdown ? { shutdown } : {}),
@@ -262,20 +265,16 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
           fold.sessionState.get(family),
         ]),
       ),
-      turns: fold?.turns().slice(-100) ?? [],
+      turns: (turns ??= fold?.turns().slice(-100)) ?? [],
       gap: fold?.pendingGap,
       gaps,
       failure: staleReason,
       activeTurnId: fold?.activeTurnId,
       items,
-      provisionalText: Object.fromEntries(
-        items
-          .filter((item) => item.status === 'inProgress')
-          .map((item) => [item.itemId, fold.items.accumulated(item.itemId, 'text')])
-          .filter(([, value]) => value !== undefined),
-      ),
+      provisionalText,
+      previewLimited,
       totalItems: fold?.items.size ?? 0,
-      itemsTruncated: (fold?.items.size ?? 0) > 100,
+      itemsTruncated: (fold?.items.size ?? 0) > items.length,
       approvals: fold?.pendingApprovals() ?? [],
       userInputs: fold?.pendingUserInputs() ?? [],
       eventCount,
@@ -321,11 +320,15 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
           return;
         }
         rememberSource(event);
-        // Cumulative traffic is useful for diagnostics, but retains no raw events.
+        // Advisory byte count. Estimate the envelope on high-frequency deltas
+        // so streaming need not re-encode text already decoded by the SDK.
         // A long-running turn can cross these historical thresholds with a current fold.
         eventCount = Math.min(eventCount + 1, Number.MAX_SAFE_INTEGER);
         eventBytes = Math.min(
-          eventBytes + Buffer.byteLength(JSON.stringify(event)),
+          eventBytes +
+            (event.method === 'item/delta' && typeof event.params.delta === 'string'
+              ? Buffer.byteLength(event.params.delta) + 64
+              : Buffer.byteLength(JSON.stringify(event))),
           Number.MAX_SAFE_INTEGER,
         );
         // Advisory: the session's invocable skills changed, so cached catalogs are stale.
@@ -346,6 +349,9 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
         }
         if (event.method === 'view/gap' && !gapRecovery) runtime.beginGap();
         const applied = !stale ? runtime.session.apply(event) : undefined;
+        if (event.method.startsWith('turn/')) turns = undefined;
+        if (event.params.item?.itemId && runtime.session.fold.current)
+          window.update(runtime.session.fold.items, event.params.item.itemId);
         if (event.method === 'view/gap' && !stale) {
           gaps.push({
             ...event.params,
@@ -363,6 +369,8 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
                   publishState([], true);
                   return fail({ kind: 'projectionUnavailable', message: staleReason });
                 }
+                window.reset();
+                turns = undefined;
                 for (const gap of gaps)
                   if (!gap.recovered) {
                     gap.recovered = true;
@@ -504,19 +512,12 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
         fold = child.fold;
       }
       const offset = params.offset ?? 0;
-      if (!Number.isInteger(offset) || offset < 0 || offset > 10000)
+      if (!Number.isSafeInteger(offset) || offset < 0)
         throw new ValidationError('Invalid transcript offset');
-      const items = fold.items
-        .list()
-        .sort(
-          (a, b) =>
-            (a.recordedAt ?? '').localeCompare(b.recordedAt ?? '') ||
-            a.itemId.localeCompare(b.itemId),
-        );
+      const items = fold.items.list().sort(compareItems);
       return {
-        items: items.slice(offset, offset + 100),
+        ...transcriptPage(items, offset),
         totalItems: items.length,
-        nextOffset: offset + 100 < items.length ? offset + 100 : null,
         current: fold.current,
       };
     }
@@ -619,6 +620,7 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
         provenanceBytes = 0;
         for (const event of events) rememberSource(event);
         runtime.attach(sessionId, events);
+        turns = undefined;
         stale = false;
         await runtime.request('view/subscribe', {
           sessionId,

@@ -2,8 +2,15 @@
 import readline from 'node:readline';
 import { createSession } from './session-worker.js';
 const send = (value) => {
-  const text = JSON.stringify(value);
-  if (Buffer.byteLength(text) > 4 * 1024 * 1024) process.exit(1);
+  let text = JSON.stringify(value);
+  if (Buffer.byteLength(text) > 4 * 1024 * 1024) {
+    if (value.kind !== 'response') process.exit(1);
+    text = JSON.stringify({
+      kind: 'response',
+      id: value.id,
+      error: { message: 'Muse reply exceeds the display limit' },
+    });
+  }
   if (!process.stdout.write(text + '\n') && process.stdout.writableLength > 8 * 1024 * 1024)
     process.exit(1);
 };
