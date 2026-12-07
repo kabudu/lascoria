@@ -41,7 +41,8 @@ The preview uses a private browser pipe. The desktop accepts frames and action r
 ### Preview acceptance
 
 - [x] Confirm the dedicated Chrome window opens on macOS, returns live pixels, accepts an exact-target focus request and executes one approved click against a local fixture.
-- [ ] Repeat the dedicated preview workflow on Windows and Linux.
+- [x] Run the dedicated preview worker against real browsers on Windows and Linux. Confirm launch, bounded thumbnails, focus acknowledgement and one approved click despite repeated delivery.
+- [ ] Repeat the dedicated preview interaction check in the installed desktop app on Windows and Linux.
 - [x] Inspect the native macOS form and live result in light and dark appearances.
 - [x] Verify layout at 1440px and 520px using the desktop UI fixture.
 
