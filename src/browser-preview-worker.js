@@ -118,7 +118,7 @@ function browserPipe(process, onEvent) {
     }
     if (buffer.length > 512 * 1024) close();
   });
-  return (method, params = {}, sessionId) =>
+  return (method, params = {}, sessionId, timeout = 1800) =>
     new Promise((resolve, reject) => {
       if (failed) return reject(new Error('The preview browser closed.'));
       if (pending.size >= 32) {
@@ -126,10 +126,7 @@ function browserPipe(process, onEvent) {
         return reject(new Error('The preview browser exceeded its request budget.'));
       }
       const id = ++nextId;
-      const timer = setTimeout(
-        () => finish({ error: true }),
-        method === 'Target.getTargets' ? 22000 : 1800,
-      );
+      const timer = setTimeout(() => finish({ error: true }), timeout);
       function finish(message) {
         clearTimeout(timer);
         pending.delete(id);
@@ -187,7 +184,7 @@ async function run({ port, token, page }, lifetime) {
       navigations++;
     }
   });
-  const send = (method, params) => cdp(method, params, sessionId);
+  const send = (method, params, timeout) => cdp(method, params, sessionId, timeout);
   const client = randomUUID();
   const exchange = async (message) => {
     const response = await fetch(`http://127.0.0.1:${port}/v1/exchange`, {
@@ -203,7 +200,7 @@ async function run({ port, token, page }, lifetime) {
     return response.json();
   };
   try {
-    const { targetInfos } = await cdp('Target.getTargets');
+    const { targetInfos } = await cdp('Target.getTargets', {}, undefined, 22000);
     const targetId = targetInfos.find(
       (target) => target.type === 'page' && target.url === 'about:blank',
     )?.targetId;
@@ -226,17 +223,13 @@ async function run({ port, token, page }, lifetime) {
       await delay(100);
     }
     await exchange({ kind: 'pair', origin });
-    let receipt;
-    let checkReceipt;
-    let checked = false;
-    while (!lifetime.aborted) {
-      const revision = navigations;
-      if ((await targetPage()) !== page) break;
+    async function captureThumbnail() {
       const { cssVisualViewport: viewport } = await send('Page.getLayoutMetrics');
       const { clientWidth: width, clientHeight: height } = viewport;
-      let frame;
-      if (width > 0 && height > 0) {
-        ({ data: frame } = await send('Page.captureScreenshot', {
+      if (width <= 0 || height <= 0) return undefined;
+      const { data } = await send(
+        'Page.captureScreenshot',
+        {
           format: 'jpeg',
           quality: 48,
           captureBeyondViewport: false,
@@ -247,12 +240,37 @@ async function run({ port, token, page }, lifetime) {
             height,
             scale: Math.min(1, 480 / width, 270 / height),
           },
-        }));
+        },
+        8000,
+      );
+      return data?.length <= 96 * 1024 ? data : undefined;
+    }
+
+    let receipt;
+    let checkReceipt;
+    let checked = false;
+    let frame;
+    let capturing = false;
+    while (!lifetime.aborted) {
+      const revision = navigations;
+      if ((await targetPage()) !== page) break;
+      const ready = frame?.revision === revision ? frame.data : undefined;
+      frame = undefined;
+      // A slow compositor must not stall focus, approval or the link heartbeat.
+      if (!capturing) {
+        capturing = true;
+        void captureThumbnail()
+          .then((data) => {
+            if (data && navigations === revision) frame = { revision, data };
+          })
+          .catch(() => {})
+          .finally(() => {
+            capturing = false;
+          });
       }
-      if (navigations !== revision || (await targetPage()) !== page) break;
       const { focus, check } = await exchange({
         kind: 'update',
-        frame: frame?.length <= 96 * 1024 ? frame : undefined,
+        frame: ready,
         receipt,
         checkReceipt,
       });

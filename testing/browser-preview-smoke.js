@@ -90,7 +90,7 @@ const worker = spawn(
   { stdio: ['pipe', 'inherit', 'inherit'], windowsHide: true },
 );
 const exited = once(worker, 'exit');
-const deadline = Date.now() + 40000;
+const deadline = Date.now() + 50000;
 async function until(predicate, condition) {
   while (!predicate()) {
     assert.equal(worker.exitCode, null, `Preview worker exited before ${condition}`);
