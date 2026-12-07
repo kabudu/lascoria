@@ -2204,7 +2204,7 @@ dependencies = [
 
 [[package]]
 name = "lascoria-runtime"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "dunce",
  "getrandom 0.4.3",
@@ -3964,7 +3964,7 @@ dependencies = [
 
 [[package]]
 name = "spatial-constellation-desktop"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "dunce",
  "http-body-util",

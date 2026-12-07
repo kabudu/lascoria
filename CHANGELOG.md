@@ -4,6 +4,8 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-07
+
 - Open and focus a dedicated local browser preview from the task inspector. Let Muse check a button with one-time approval and see the result alongside the captured revision.
 - Reuse browser verification steps, keep selected screenshots alongside the check and record manual observations when native Computer Use is unavailable.
 - Keep large Muse sessions responsive by paging transcripts, reducing repeated work and isolating slow readers and oversized checkpoints.
