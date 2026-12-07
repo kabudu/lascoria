@@ -18,7 +18,29 @@ import {
 const MAX_PROVENANCE_ITEMS = 10000;
 const MAX_PROVENANCE_BYTES = 2 * 1024 * 1024;
 
-export async function createSession(send, onDeath, trustWorkspace = false) {
+export function observeBrowserControl(previous, change) {
+  if (
+    !Number.isSafeInteger(change?.epoch) ||
+    change.epoch < 0 ||
+    !['acquired', 'lost'].includes(change.kind) ||
+    (previous &&
+      (change.epoch < previous.epoch ||
+        (change.epoch === previous.epoch && previous.kind === 'lost')))
+  )
+    return previous;
+  return {
+    kind: change.kind,
+    epoch: change.epoch,
+    ...(change.kind === 'lost' &&
+    change.reason === 'takenOver' &&
+    typeof change.bySessionId === 'string' &&
+    change.bySessionId.length <= 100
+      ? { bySessionId: change.bySessionId }
+      : {}),
+  };
+}
+
+export async function createSession(send, onDeath, trustWorkspace = false, computerUse = false) {
   let ended = false;
   let closePromise;
   function close() {
@@ -75,6 +97,7 @@ export async function createSession(send, onDeath, trustWorkspace = false) {
   let shutdown;
   let modelRoute;
   let skillsRevision = 0;
+  let browserControl;
   const diagnostics = { snapshots: 0, snapshotTotalMs: 0, snapshotMaxMs: 0 };
   const gaps = [];
   const itemProvenance = new Map();
@@ -187,6 +210,9 @@ export async function createSession(send, onDeath, trustWorkspace = false) {
       reasoningEffort: runtime?.session?.fold.sessionState.get('session/reasoningEffortChanged')
         ?.reasoningEffort,
       skillsRevision,
+      browserSetupSupported:
+        runtime?.handshake.grantedCapabilities?.includes('computerUseSetup') === true,
+      ...(browserControl && { browserControl }),
       permissions: permissions?.state ?? { current: false },
       permissionProbe: lastPermissionProbe
         ? {
@@ -257,13 +283,25 @@ export async function createSession(send, onDeath, trustWorkspace = false) {
     };
   }
   try {
+    const mac = process.platform === 'darwin';
     runtime = await spawnRuntime(
       {
         binary: process.env.MUSE_BIN,
         args: trustWorkspace ? ['--trust-workspace'] : [],
         provider: process.env.SCH_PROVIDER ?? 'echo',
+        // The pinned Muse host gates capability negotiation behind this opt-in.
+        // Setup itself still requires an explicit user action and Muse's approvals.
+        env: mac
+          ? {
+              ...process.env,
+              MUSE_EXPERIMENTAL_CUA: computerUse ? (process.env.MUSE_EXPERIMENTAL_CUA ?? '1') : '0',
+            }
+          : undefined,
         onHistory: rememberSource,
-        capabilities: process.env.SCH_RELAY_HELPER ? ['sessionMcp'] : [],
+        capabilities: [
+          ...(process.env.SCH_RELAY_HELPER ? ['sessionMcp'] : []),
+          ...(mac && computerUse ? ['computerUseSetup'] : []),
+        ],
         // Observed skill use and native permission profiles require the experimental surface.
         experimentalApi: true,
         onUsage: (usage) => {
@@ -272,6 +310,16 @@ export async function createSession(send, onDeath, trustWorkspace = false) {
       },
       (event) => {
         if (ended || event.params?.sessionId !== sessionId) return;
+        if (event.method === 'cua/lockChanged') {
+          if (runtime.handshake.grantedCapabilities?.includes('computerUseSetup')) {
+            const updated = observeBrowserControl(browserControl, event.params.change);
+            if (updated !== browserControl) {
+              browserControl = updated;
+              publishState();
+            }
+          }
+          return;
+        }
         rememberSource(event);
         // Cumulative traffic is useful for diagnostics, but retains no raw events.
         // A long-running turn can cross these historical thresholds with a current fold.
@@ -354,6 +402,30 @@ export async function createSession(send, onDeath, trustWorkspace = false) {
         throw new ValidationError('Session state unavailable');
       const { session } = await runtime.request('session/read', { sessionId, excludeItems: true });
       return { workspaceRoot: session.workspaceRoot, turnCount: session.turnCount };
+    }
+    if (operation === 'browserSetupRead' || operation === 'browserSetupStart') {
+      if (ended || stale || !runtime.session?.fold.current || params.sessionId !== sessionId)
+        throw new ValidationError('Session state unavailable');
+      if (!runtime.handshake.grantedCapabilities?.includes('computerUseSetup')) {
+        if (operation === 'browserSetupRead') return { setup: 'unavailable' };
+        throw new ValidationError('This Muse host does not offer Computer Use');
+      }
+      if (operation === 'browserSetupRead') {
+        try {
+          return await runtime.request('computerUseSetup/read', { sessionId });
+        } catch (error) {
+          if (error.kind === 'computerUseUnavailable' || error.code === -32033)
+            return { setup: 'unavailable' };
+          throw error;
+        }
+      }
+      if (
+        runtime.session.fold.activeTurnId ||
+        runtime.session.fold.pendingApprovals().length ||
+        runtime.session.fold.pendingUserInputs().length
+      )
+        throw new ValidationError('Finish the current task before setting up Computer Use');
+      return runtime.request('computerUseSetup/start', { sessionId, commandId });
     }
     if (operation === 'permissions') {
       if (stale || !runtime.session?.fold.current || params.sessionId !== sessionId)
@@ -624,6 +696,19 @@ export async function createSession(send, onDeath, trustWorkspace = false) {
         input = [{ type: 'skill', selector: shortcut[1], arguments: shortcut[2] ?? '' }];
       }
       wire = { sessionId, input };
+      if (params.browserCheck === true) {
+        if (
+          operation !== 'turn' ||
+          runtime.session.fold.activeTurnId ||
+          !runtime.handshake.grantedCapabilities?.includes('computerUseSetup')
+        )
+          throw new ValidationError('An idle session with Muse Computer Use is required');
+        const setup = await runtime.request('computerUseSetup/read', { sessionId });
+        if (setup.setup !== 'readyForTarget')
+          throw new ValidationError(
+            'Finish Muse Computer Use setup before starting a browser check',
+          );
+      }
       if (params.images !== undefined) {
         // Verified private files staged by the supervisor; bytes are read only now, on send.
         if (operation !== 'turn' || !Array.isArray(params.images) || params.images.length > 4)
@@ -810,6 +895,14 @@ export async function createSession(send, onDeath, trustWorkspace = false) {
         throw new ValidationError(
           'This approval scope or decision is not supported. Review it directly in Muse',
         );
+      if (
+        (approval.cuaCardFacts || approval.subject?.kind === 'computerUseTakeover') &&
+        (choice.scope !== 'once' ||
+          ['approvedForSession', 'approvedPolicyAmendment', 'deniedPolicyAmendment'].includes(
+            choice.decision,
+          ))
+      )
+        throw new ValidationError('Review durable Computer Use permissions in Muse');
       if (['approved', 'approvedForSession', 'approvedPolicyAmendment'].includes(choice.decision)) {
         const effective = await permissions.refresh(sessionId);
         if (

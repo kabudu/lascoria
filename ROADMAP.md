@@ -47,6 +47,10 @@ Shipped today: native skill discovery, selection and requested/observed attribut
 
 - Add Authenticode publisher signing for the Windows app and installer, with secure key/service ownership and native validation. Current Windows installers are not publisher-signed; their updater artifacts are signed. Until signing ships, Smart App Control and managed policies that refuse unsigned apps can block installation.
 
+## Browser verification
+
+Connect a local preview check to the task and revision it verifies. Reuse Muse's approval flow in Attention and retain the observed result for review. See the [implementation plan and acceptance checklist](docs/browser-verification.md).
+
 ## Other candidates
 
 - A Rust-native Muse protocol adapter, only after it passes the parity gates in the [SDK assessment](docs/rust-sdk-assessment.md). The official SDK stays the production path until then.

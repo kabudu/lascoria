@@ -365,6 +365,7 @@ name = "constellation-supervisor"
 version = "0.7.1"
 dependencies = [
  "anyhow",
+ "base64",
  "dunce",
  "fs2",
  "futures-util",

@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod browser_companion;
 mod drops;
 mod editor;
 mod folder_picker;
@@ -102,6 +103,17 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
         "setModel",
         "setEffort",
         "permissions",
+        "browserSetupRead",
+        "browserSetupStart",
+        "browser/linkedBind",
+        "browser/linkedPoll",
+        "browser/linkedApprove",
+        "browser/linkedResult",
+        "browser/linkedEnd",
+        "browser/screenshotAdd",
+        "browser/screenshotList",
+        "browser/screenshotRead",
+        "browser/screenshotRemove",
         "permissionPreflight",
         "setPermissionProfile",
         "setApprovalMode",
@@ -211,7 +223,44 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
 }
 #[tauri::command]
 async fn supervisor_request(operation: String, params: Value, id: String) -> Result<Value, String> {
+    if matches!(
+        operation.as_str(),
+        "browser/linkedApprove" | "browser/linkedResult"
+    ) {
+        return Err("Approve the click using the linked Browser card".into());
+    }
+    if operation == "browser/screenshotAdd" {
+        return Err("Choose the screenshot using the file picker".into());
+    }
     request(&operation, params, id).await
+}
+
+#[tauri::command]
+async fn save_browser_screenshot(
+    window: tauri::WebviewWindow,
+    picker: tauri::State<'_, folder_picker::FolderPicker>,
+    session_id: String,
+    turn_id: String,
+    artifact_id: String,
+    id: String,
+) -> Result<Value, String> {
+    let path = folder_picker::pick_file(
+        &window,
+        &picker,
+        "Save screenshot to browser evidence",
+        "Screenshots",
+        &["png", "jpg", "jpeg"],
+    )
+    .await?;
+    let Some(path) = path else {
+        return Ok(Value::Null);
+    };
+    request(
+        "browser/screenshotAdd",
+        json!({"sessionId":session_id,"turnId":turn_id,"artifactId":artifact_id,"path":path}),
+        id,
+    )
+    .await
 }
 #[tauri::command]
 async fn connect_supervisor(app: tauri::AppHandle) -> Result<Value, String> {
@@ -367,6 +416,29 @@ fn pull_request_url(url: &str) -> bool {
         && !parts[3].is_empty()
         && parts[3].len() <= 12
         && parts[3].bytes().all(|b| b.is_ascii_digit())
+}
+
+fn browser_preview_url(value: &str) -> Result<tauri::Url, String> {
+    let invalid = || "Use a localhost preview without credentials or query parameters".to_string();
+    if value.len() > 1024 || value.chars().any(char::is_control) {
+        return Err(invalid());
+    }
+    let url = tauri::Url::parse(value).map_err(|_| invalid())?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+        || url.port() == Some(0)
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+    {
+        return Err(invalid());
+    }
+    Ok(url)
+}
+
+#[tauri::command]
+async fn open_browser_preview(url: String) -> Result<(), String> {
+    open_browser(browser_preview_url(&url)?.to_string()).await
 }
 
 async fn open_browser(url: String) -> Result<(), String> {
@@ -546,6 +618,7 @@ fn main() {
         .manage(folder_picker::FolderPicker::default())
         .manage(muse_setup::Setup::default())
         .manage(drops::Drops::default())
+        .manage(browser_companion::Companion::default())
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::DragDrop(drop) = event {
                 drops::on_event(window, &window.state::<drops::Drops>(), drop);
@@ -558,11 +631,20 @@ fn main() {
             folder_picker::pick_workspace_folder,
             folder_picker::pick_backup_destination,
             folder_picker::pick_backup_file,
+            save_browser_screenshot,
             folder_picker::pick_transcript_destination,
             folder_picker::pick_support_report_destination,
             editor::list_editors,
             editor::pick_editor_application,
             editor::open_in_editor,
+            open_browser_preview,
+            browser_companion::browser_preview_enabled,
+            browser_companion::browser_preview_set_enabled,
+            browser_companion::browser_tab_begin,
+            browser_companion::browser_tab_observe,
+            browser_companion::browser_tab_focus,
+            browser_companion::browser_tab_end,
+            browser_companion::browser_tab_check,
             updates::update_status,
             updates::update_check,
             updates::update_download,
@@ -594,6 +676,22 @@ fn main() {
 
 #[cfg(test)]
 mod pull_request_tests {
+    #[test]
+    fn browser_preview_opens_only_validated_local_addresses() {
+        assert!(super::browser_preview_url("http://localhost:3000/cart").is_ok());
+        assert!(super::browser_preview_url("http://[::1]:8080").is_ok());
+        for value in [
+            "http://localhost.example/",
+            "http://localhost@example.com/",
+            "http://someone@localhost/",
+            "http://localhost/?token=value",
+            "http://localhost:0/",
+            "file:///tmp/demo",
+        ] {
+            assert!(super::browser_preview_url(value).is_err(), "{value}");
+        }
+    }
+
     #[test]
     fn only_github_pull_request_addresses_open() {
         assert!(super::pull_request_url("https://github.com/o/r/pull/7"));

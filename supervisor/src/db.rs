@@ -11,7 +11,7 @@ pub fn now_ms() -> u128 {
 }
 
 /// Highest journal schema this supervisor reads. Newer databases and backups are refused, never downgraded.
-pub const SCHEMA_VERSION: u32 = 4;
+pub const SCHEMA_VERSION: u32 = 5;
 /// Full command records retained for review. Older terminal records can be compacted to tombstones.
 pub const JOURNAL_LIMIT: usize = 2000;
 /// Tombstones keep request identity forever; this hard bound keeps the journal finite.
@@ -47,9 +47,12 @@ impl Db {
           CREATE TABLE IF NOT EXISTS presentation(id TEXT PRIMARY KEY, value TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS artifacts(id TEXT PRIMARY KEY, value TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS evidence(id TEXT PRIMARY KEY, value TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS decisions(id TEXT PRIMARY KEY, value TEXT NOT NULL);",
+          CREATE TABLE IF NOT EXISTS decisions(id TEXT PRIMARY KEY, value TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS browser_screenshots(
+            id TEXT PRIMARY KEY, session TEXT NOT NULL, turn TEXT NOT NULL, artifact TEXT NOT NULL,
+            media TEXT NOT NULL, created INTEGER NOT NULL, image BLOB NOT NULL);",
         )?;
-        db.execute_batch("PRAGMA user_version=4;")?;
+        db.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         Ok(Self(db, uuid::Uuid::new_v4().to_string()))
     }
     /// Inspect only auth-failure IDs and command timestamps, never materialize retained transcripts.

@@ -5,12 +5,20 @@ export function tasks(session: SessionRow, prefs: Pick<Prefs, 'labels'>): Task[]
       (i) => i.turnId === turn.turnId && i.kind === 'userMessage',
     );
     const id = `${session.id}:${turn.turnId}`;
+    const browserCheck = session.browserChecks?.find((check) => check.turnId === turn.turnId);
     return {
       id,
       sessionId: session.id,
       turnId: turn.turnId,
+      ...(browserCheck
+        ? {
+            browserCheck,
+            parentId: `${session.id}:${browserCheck.sourceTurnId}`,
+          }
+        : {}),
       label:
         prefs.labels?.[id] ??
+        (browserCheck && 'Browser verification') ??
         // displayText is what the user typed when Lascoria added a model-visible note.
         taskTitle(prompt?.displayText ?? prompt?.text) ??
         `Turn ${turn.turnId.slice(-8)}`,
@@ -111,7 +119,10 @@ export function attention(status: Status, prefs: Prefs) {
         sessionId: session.id,
         target: target(a.requested.turnId),
         kind: 'approval',
-        label: 'Permission decision required',
+        label:
+          a.requested.cuaCardFacts || a.requested.subject?.kind === 'computerUseTakeover'
+            ? 'Computer Use approval required'
+            : 'Permission decision required',
       })),
       ...(session.state.userInputs ?? []).map((a) => ({
         id: a.userInputId,

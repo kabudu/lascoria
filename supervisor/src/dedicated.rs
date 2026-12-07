@@ -36,7 +36,7 @@ impl Dedicated {
         db: SharedDb,
         session: String,
         generation: u64,
-        trust_workspace: bool,
+        options: crate::worker::HostOptions,
     ) -> Result<Self> {
         let mut command = lascoria_runtime::command(node);
         crate::auth::configure(&mut command, &db).await?;
@@ -52,7 +52,11 @@ impl Dedicated {
             .arg(script)
             .env(
                 "SCH_TRUST_WORKSPACE",
-                if trust_workspace { "1" } else { "0" },
+                if options.trust_workspace { "1" } else { "0" },
+            )
+            .env(
+                "SCH_COMPUTER_USE",
+                if options.computer_use { "1" } else { "0" },
             )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

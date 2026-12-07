@@ -253,6 +253,10 @@ pub struct Worker {
     session: String,
     generation: u64,
 }
+pub struct HostOptions {
+    pub trust_workspace: bool,
+    pub computer_use: bool,
+}
 impl Worker {
     pub async fn spawn(
         node: &str,
@@ -261,20 +265,13 @@ impl Worker {
         session: String,
         generation: u64,
         pool: &tokio::sync::Mutex<Option<Arc<Broker>>>,
-        trust_workspace: bool,
+        options: HostOptions,
     ) -> Result<Self> {
         if std::env::var_os("SCH_WORKER").is_some()
             || std::env::var_os("SCH_DEDICATED_WORKERS").is_some()
         {
-            let worker = Dedicated::spawn(
-                node,
-                script,
-                db,
-                session.clone(),
-                generation,
-                trust_workspace,
-            )
-            .await?;
+            let worker =
+                Dedicated::spawn(node, script, db, session.clone(), generation, options).await?;
             return Ok(Self {
                 ready: worker.ready.clone(),
                 backend: Backend::Dedicated(Box::new(worker)),
@@ -314,7 +311,7 @@ impl Worker {
                 &session,
                 generation,
                 "open",
-                json!({"id":uuid::Uuid::new_v4().to_string(),"trustWorkspace":trust_workspace}),
+                json!({"id":uuid::Uuid::new_v4().to_string(),"trustWorkspace":options.trust_workspace,"computerUse":options.computer_use}),
             )
             .await;
         match result {

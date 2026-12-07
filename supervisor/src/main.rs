@@ -1,6 +1,7 @@
 mod attachments;
 mod auth;
 mod base_update;
+mod browser;
 mod coordination;
 mod credentials;
 mod data;
@@ -9,6 +10,7 @@ mod decisions;
 mod dedicated;
 mod delivery;
 mod git;
+mod linked_browser;
 mod metrics;
 mod mission;
 mod peer;
@@ -17,6 +19,7 @@ mod relay;
 mod relay_identity;
 mod relay_mcp;
 mod review;
+mod screenshots;
 mod search;
 mod session_names;
 mod staging;
@@ -28,6 +31,12 @@ mod workspace;
 
 /// Capabilities this supervisor offers the desktop app, reported in every status snapshot.
 const FEATURES: &[&str] = &[
+    "browserVerification",
+    "browserEvidence",
+    "browserJourneys",
+    "linkedBrowserVerification",
+    #[cfg(target_os = "macos")]
+    "browserComputerUseOptIn",
     "skills",
     "usage",
     "modelSelection",
@@ -148,7 +157,10 @@ impl Actor {
             id.clone(),
             generation,
             &self.broker,
-            trust_workspace,
+            worker::HostOptions {
+                trust_workspace,
+                computer_use: cfg!(target_os = "macos") && row["browserComputerUseEnabled"] == true,
+            },
         )
         .await?;
         {
@@ -290,7 +302,32 @@ impl Actor {
         if prior["status"] == "applied" {
             command["status"] = json!("applied");
         }
-        db.put("commands", id, &command)?;
+        if operation == "turn"
+            && let Some(check) = command["params"].get("browserCheck")
+            && let Some(turn_id) = command["result"]["turnId"].as_str()
+            && let Some(mut row) = db.get("sessions", session)?
+        {
+            let transaction = db.0.unchecked_transaction()?;
+            db.put("commands", id, &command)?;
+            let mut checks = row["browserChecks"].as_array().cloned().unwrap_or_default();
+            checks.push(
+                json!({"turnId":turn_id,"sourceTurnId":check["sourceTurnId"],
+                "artifactId":check["artifactId"],"url":check["url"],"criteria":check["criteria"],
+                "folderId":check["folderId"],"steps":check["steps"],"linkedTabId":check["linkedTabId"]}),
+            );
+            for expired in checks.iter().take(checks.len().saturating_sub(100)) {
+                transaction.execute(
+                    "DELETE FROM browser_screenshots WHERE session=?1 AND turn=?2",
+                    rusqlite::params![session, expired["turnId"].as_str()],
+                )?;
+            }
+            checks.drain(..checks.len().saturating_sub(100));
+            row["browserChecks"] = json!(checks);
+            db.put("sessions", session, &row)?;
+            transaction.commit()?;
+        } else {
+            db.put("commands", id, &command)?;
+        }
         Ok(command)
     }
     fn record_recovery_failure(&self, session: &str, error: &anyhow::Error) -> Result<()> {
@@ -306,7 +343,7 @@ impl Actor {
     async fn recover(
         &mut self,
         id: &str,
-        request_id: Option<&str>,
+        request: Option<(&str, Value)>,
         trust_workspace: bool,
     ) -> Result<Value> {
         let mut row = self.row(id)?;
@@ -318,6 +355,12 @@ impl Actor {
             row["attempts"].as_u64().unwrap_or(0) < 2,
             "Recovery retry limit reached; explicit resume required"
         );
+        if let Some(enabled) = request
+            .as_ref()
+            .and_then(|(_, params)| params["computerUse"].as_bool())
+        {
+            row["browserComputerUseEnabled"] = json!(enabled);
+        }
         row["attempts"] = json!(row["attempts"].as_u64().unwrap_or(0) + 1);
         self.launch(&mut row, trust_workspace).await?;
         if row["durability"] != "durable" {
@@ -326,11 +369,16 @@ impl Actor {
             }
             bail!("Replacement host is not durable");
         }
-        let recovery_id = request_id
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("recovery_{}", Uuid::new_v4()));
+        let (recovery_id, params) = request
+            .map(|(request_id, params)| (request_id.to_owned(), params))
+            .unwrap_or_else(|| {
+                (
+                    format!("recovery_{}", Uuid::new_v4()),
+                    json!({"sessionId":id}),
+                )
+            });
         let command = self
-            .dispatch(&recovery_id, "resume", json!({"sessionId":id}), id, None)
+            .dispatch(&recovery_id, "resume", params, id, None)
             .await?;
         if command["status"] == "rejected" || command["status"] == "outcomeUnknown" {
             if let Some(mut worker) = self.workers.remove(id) {
@@ -519,7 +567,9 @@ impl Actor {
                 );
                 row["attempts"] = json!(0);
                 self.save(&row)?;
-                let result = self.recover(session, Some(id), trust).await;
+                let result = self
+                    .recover(session, Some((id, json!({"sessionId":session}))), trust)
+                    .await;
                 if let Err(error) = &result
                     && self.row(session)?["generation"] != row["generation"]
                 {
@@ -790,6 +840,7 @@ impl Actor {
             "usage",
             "skills",
             "permissions",
+            "browserSetupRead",
         ]
         .contains(&operation)
         {
@@ -803,7 +854,7 @@ impl Actor {
                 .get_mut(session)
                 .context("Worker unavailable")?
                 .call(
-                    json!({"id":Uuid::new_v4().to_string(),"operation":if operation == "output" {"readOutput"} else if ["models", "usage", "skills", "permissions"].contains(&operation) {operation} else {"inspect"},"params":params}),
+                    json!({"id":Uuid::new_v4().to_string(),"operation":if operation == "output" {"readOutput"} else if ["models", "usage", "skills", "permissions", "browserSetupRead"].contains(&operation) {operation} else {"inspect"},"params":params}),
                 )
                 .await?;
             ensure!(
@@ -876,7 +927,8 @@ impl Actor {
                 "permissionPreflight",
                 "setPermissionProfile",
                 "setApprovalMode",
-                "compact"
+                "compact",
+                "browserSetupStart"
             ]
             .contains(&operation),
             "Unsupported operation"
@@ -1160,15 +1212,50 @@ impl Actor {
             );
         }
         if operation == "resume" {
-            ensure!(
-                params == json!({"sessionId": session}),
-                "Resume accepts only sessionId"
-            );
+            let computer_use = params["computerUse"].as_bool();
+            match computer_use {
+                Some(enabled) => ensure!(
+                    cfg!(target_os = "macos")
+                        && params == json!({"sessionId":session,"computerUse":enabled}),
+                    "Computer Use can only be changed for a session on macOS"
+                ),
+                None => ensure!(
+                    params == json!({"sessionId": session}),
+                    "Resume accepts only sessionId or a Computer Use choice"
+                ),
+            }
+            if row["state"]["current"] == true {
+                workspace::idle(&self.db, &row)?;
+                ensure!(
+                    ["approvals", "userInputs"]
+                        .into_iter()
+                        .all(|field| { row["state"][field].as_array().is_none_or(Vec::is_empty) }),
+                    "Resolve pending questions or approvals before reconnecting"
+                );
+            }
+            let retain_workspace_trust =
+                row["state"]["current"] == true && row["state"]["relayWorkspaceTrusted"] == true;
+            if retain_workspace_trust {
+                workspace::check_trusted_root(&row)?;
+            }
+            if computer_use.is_some() {
+                ensure!(
+                    row["state"]["current"] == true,
+                    "Reconnect the session first"
+                );
+                ensure!(
+                    row["durability"] == "durable",
+                    "This session cannot reconnect"
+                );
+            }
             row["attempts"] = json!(0);
             self.save(&row)?;
-            let result = self.recover(session, Some(id), false).await;
+            let session = session.to_owned();
+            let result = self
+                .recover(&session, Some((id, params)), retain_workspace_trust)
+                .await;
             if let Err(error) = &result {
-                self.record_recovery_failure(session, error)?;
+                self.record_recovery_failure(&session, error)?;
             }
             return result;
         }
@@ -1206,7 +1293,17 @@ impl Actor {
         } else {
             None
         };
-        if replacement.is_none() && images.is_none() && brief.is_none() {
+        let browser_prompt = if let Some(check) = params.get("browserCheck") {
+            ensure!(
+                operation == "turn" && replacement.is_none() && images.is_none(),
+                "Start browser verification as a separate task"
+            );
+            Some(browser::prompt(&self.db, &row, check).await?)
+        } else {
+            None
+        };
+        if replacement.is_none() && images.is_none() && brief.is_none() && browser_prompt.is_none()
+        {
             return self
                 .dispatch(id, operation, params.clone(), session, None)
                 .await;
@@ -1215,6 +1312,13 @@ impl Actor {
         let fields = wire.as_object_mut().unwrap();
         fields.remove("projectRevision");
         fields.remove("attachments");
+        if let Some(prompt) = browser_prompt {
+            fields.insert("text".into(), json!(prompt));
+            fields.insert(
+                "browserCheck".into(),
+                json!(params["browserCheck"]["linkedTabId"].is_null()),
+            );
+        }
         if let Some(items) = &images {
             let of = |kind: &str| {
                 items
@@ -1386,6 +1490,14 @@ async fn connection(
                 lascoria_runtime::platform::parent_pid,
             )?;
         }
+        if request["operation"] == "browser/linkedAgent" {
+            ensure!(!enforced || peer_class == peer::Peer::RelayHelper, "Session helper required");
+            return linked_browser::agent(&db, request["params"]["sessionId"].as_str().context("Session required")?).await;
+        }
+        if let Some(operation) = request["operation"].as_str().filter(|op| op.starts_with("browser/linked")) {
+            ensure!(!enforced || peer_class == peer::Peer::Desktop, "Desktop browser confirmation required");
+            return linked_browser::desktop(&db, operation, &request["params"]);
+        }
         if request["operation"] == "relay/toolsListed" {
             ensure!(!enforced || peer_class == peer::Peer::RelayHelper, "Relay helper required");
             let session = request["params"]["sessionId"].as_str().context("Session required")?;
@@ -1404,6 +1516,14 @@ async fn connection(
         if request["operation"] == "diagnostics" { return Ok(metrics.lock().unwrap().snapshot()); }
         // The cached account observation: no host, session lane or model request involved.
         if request["operation"] == "usage/latest" { return Ok(usage::latest()); }
+        if let Some(operation @ ("browser/screenshotAdd" | "browser/screenshotList" | "browser/screenshotRead" | "browser/screenshotRemove")) =
+            request["operation"].as_str()
+        {
+            let operation = operation.to_owned();
+            return tokio::task::spawn_blocking(move || {
+                screenshots::handle(&db, &operation, &request["params"], &request["id"])
+            }).await?;
+        }
         // Snapshot reads bypass session command lanes, including during recovery.
         if request["operation"] == "status" {
             let db = db.lock().unwrap();
@@ -1821,7 +1941,7 @@ async fn supervisor_main() -> Result<()> {
                     if stop { let _ = timeout(Duration::from_secs(5), call.delivered).await; break; }
                     continue;
                 }
-                if ["start", "turn", "steer", "resume", "setModel", "setEffort", "permissionPreflight", "setPermissionProfile", "setApprovalMode", "compact", "answer", "decide", "relay/deliver", "relay/workspaceTrust", "mission/launch", "mission/review", "mission/alternativeStart", "mission/alternativeLaunch"].iter().any(|op| call.request["operation"] == *op)
+                if ["start", "turn", "steer", "resume", "setModel", "setEffort", "permissionPreflight", "setPermissionProfile", "setApprovalMode", "browserSetupStart", "compact", "answer", "decide", "relay/deliver", "relay/workspaceTrust", "mission/launch", "mission/review", "mission/alternativeStart", "mission/alternativeLaunch"].iter().any(|op| call.request["operation"] == *op)
                     && !account_ready.load(std::sync::atomic::Ordering::SeqCst) {
                     let _ = call.response.send(Err(anyhow::anyhow!("Sign in or reconnect your Muse account before continuing")));
                     continue;
