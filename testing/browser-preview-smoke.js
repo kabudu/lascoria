@@ -73,9 +73,20 @@ server.listen(0, '127.0.0.1');
 await once(server, 'listening');
 const { port } = server.address();
 origin = `http://127.0.0.1:${port}`;
+// On the controlled synthetic runner only, keep the browser's launch diagnostics.
+const traceLaunch = `import subprocess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+const spawnBrowser = subprocess.spawn;
+subprocess.spawn = (file, args, options) =>
+  spawnBrowser(file, args, { ...options, stdio: options.stdio.map((entry, index) =>
+    index === 2 ? 'inherit' : entry) });
+syncBuiltinESMExports();`;
+const diagnostics = process.env.CI
+  ? ['--import', `data:text/javascript,${encodeURIComponent(traceLaunch)}`]
+  : [];
 const worker = spawn(
   process.execPath,
-  [fileURLToPath(new URL('../src/browser-preview-worker.js', import.meta.url))],
+  [...diagnostics, fileURLToPath(new URL('../src/browser-preview-worker.js', import.meta.url))],
   { stdio: ['pipe', 'inherit', 'inherit'], windowsHide: true },
 );
 const exited = once(worker, 'exit');
