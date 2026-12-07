@@ -171,7 +171,7 @@ test(
     helpers.push(hc);
     assert.deepEqual(
       (await ha.call('tools/list')).result.tools.map((t) => t.name),
-      ['local_peers', 'read_messages', 'send_message'],
+      ['check_shared_preview', 'local_peers', 'read_messages', 'send_message'],
     );
     assert.equal(JSON.parse((await ha.tool('local_peers')).content[0].text).peers.length, 0);
     await api('relay/connect', { sessionId: a, peerId: b, expectedRevision: 0 });
