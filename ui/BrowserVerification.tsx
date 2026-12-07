@@ -864,6 +864,10 @@ export function LinkedPreviewCheck({
                   required
                   maxLength={160}
                   value={expected}
+                  onFocus={(event) => {
+                    const action = event.currentTarget.form?.querySelector('button[type="submit"]');
+                    requestAnimationFrame(() => action?.scrollIntoView({ block: 'nearest' }));
+                  }}
                   onChange={(event) => setExpected(event.target.value)}
                 />
               </label>

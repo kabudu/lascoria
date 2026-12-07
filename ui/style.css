@@ -1855,6 +1855,9 @@ main {
 .linked-preview-fields input {
   min-width: 0;
 }
+.linked-preview-form > button {
+  scroll-margin-block: 8px;
+}
 @container (min-width: 336px) {
   .linked-preview-fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));

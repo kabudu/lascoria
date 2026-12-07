@@ -57,4 +57,4 @@ A finished browser task stores the observed outcome with the captured revision. 
 
 - [x] Validate the installed Muse SDK host with a controlled provider, including a rejected receipt before approval, a refused duplicate approval and the stored outcome.
 - [x] Validate the full packaged macOS workflow with dedicated Chrome and a controlled provider, including the one-click result reaching Muse.
-- [ ] Repeat with a live Muse subscription in an isolated session.
+- [x] Repeat with a live Muse subscription in an isolated session on macOS. The fixture received exactly one click and Muse completed the turn.
