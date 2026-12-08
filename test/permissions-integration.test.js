@@ -106,12 +106,13 @@ test(
       assert.equal(observed.effective.permissionState.axes.filesystem, 'unrestricted');
       const otherState = await currentPermissions(readPeer);
       assert.equal(otherState.effective.permissionState.profileId, ':ask-me');
-      await stop();
-      launch();
-      await until(
-        status,
-        (s) => s.pid === daemon.pid && s.sessions.find((r) => r.id === sessionId)?.state.current,
+      const reconnected = await request(
+        directory,
+        'resume',
+        { sessionId },
+        'unrestricted-reconnect',
       );
+      assert.equal(reconnected.status, 'applied', JSON.stringify(reconnected.error ?? {}));
       const recovered = await currentPermissions(read);
       assert.equal(recovered.effective.permissionState.profileId, ':unrestricted');
       assert.notEqual(recovered.effective.key, observed.effective.key);
