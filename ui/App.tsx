@@ -470,7 +470,9 @@ export function App() {
       | null
     >(null),
     [tab, setTab] = useState('transcript');
+  const computerFeature = status.features?.includes('desktopWindowSharing') === true;
   const computer = useComputerUse(
+    computerFeature,
     prefs.panels?.inspector?.collapsed !== true && !modal,
     modal === 'computer',
   );
@@ -4790,15 +4792,17 @@ export function App() {
             section={modal}
             open={setModal}
             available={(id) =>
-              id === 'browser'
-                ? previewFeature
-                : id === 'decisions'
-                  ? Boolean(status.features?.includes('decisionAssistance'))
-                  : id === 'data'
-                    ? Boolean(status.features?.includes('dataLifecycle'))
-                    : id === 'support'
-                      ? Boolean(status.features?.includes('supportReport'))
-                      : true
+              id === 'computer'
+                ? computerFeature
+                : id === 'browser'
+                  ? previewFeature
+                  : id === 'decisions'
+                    ? Boolean(status.features?.includes('decisionAssistance'))
+                    : id === 'data'
+                      ? Boolean(status.features?.includes('dataLifecycle'))
+                      : id === 'support'
+                        ? Boolean(status.features?.includes('supportReport'))
+                        : true
             }
           >
             <h3 className="settings-heading">
@@ -4816,7 +4820,7 @@ export function App() {
                 }}
               />
             )}
-            {modal === 'computer' && <ComputerUseSettings computer={computer} />}
+            {modal === 'computer' && computerFeature && <ComputerUseSettings computer={computer} />}
             {modal === 'editor' && <EditorSettings prefs={prefs} update={updatePrefs} />}
             {modal === 'decisions' && (
               <DecisionSettings

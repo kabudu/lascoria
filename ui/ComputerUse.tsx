@@ -11,7 +11,11 @@ type WindowStatus = {
   accessibilityAllowed: boolean;
 };
 
-export function useComputerUse(includePreview: boolean, settingsOpen: boolean) {
+export function useComputerUse(
+  featureAvailable: boolean,
+  includePreview: boolean,
+  settingsOpen: boolean,
+) {
   const [status, setStatus] = useState<WindowStatus>();
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
@@ -28,6 +32,7 @@ export function useComputerUse(includePreview: boolean, settingsOpen: boolean) {
   }
 
   useEffect(() => {
+    if (!featureAvailable) return;
     void read(includePreview);
     const refresh = () => void read(includePreview);
     window.addEventListener('focus', refresh);
@@ -36,7 +41,7 @@ export function useComputerUse(includePreview: boolean, settingsOpen: boolean) {
       window.removeEventListener('focus', refresh);
       if (timer !== undefined) clearInterval(timer);
     };
-  }, [includePreview, status?.sessionId, settingsOpen]);
+  }, [featureAvailable, includePreview, status?.sessionId, settingsOpen]);
 
   async function run(command: string, args?: Record<string, unknown>) {
     setWorking(true);

@@ -36,6 +36,7 @@ const FEATURES: &[&str] = &[
     "browserEvidence",
     "browserJourneys",
     "linkedBrowserVerification",
+    "desktopWindowSharing",
     #[cfg(target_os = "macos")]
     "browserComputerUseOptIn",
     "skills",

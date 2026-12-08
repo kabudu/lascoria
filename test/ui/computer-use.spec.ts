@@ -23,7 +23,13 @@ test('Computer Use stays quiet when off and can stop a share from the header', a
   await page.exposeFunction('computerUseBridge', (command: string, args: any) => {
     switch (command) {
       case 'connect_supervisor':
-        return { pid: 1, features: [], sessions: [session], commands: [], version: 'fixture' };
+        return {
+          pid: 1,
+          features: ['desktopWindowSharing'],
+          sessions: [session],
+          commands: [],
+          version: 'fixture',
+        };
       case 'computer_use_status':
         return {
           enabled,
@@ -49,7 +55,13 @@ test('Computer Use stays quiet when off and can stop a share from the header', a
     }
     switch (args?.operation) {
       case 'status':
-        return { pid: 1, features: [], sessions: [session], commands: [], version: 'fixture' };
+        return {
+          pid: 1,
+          features: ['desktopWindowSharing'],
+          sessions: [session],
+          commands: [],
+          version: 'fixture',
+        };
       case 'review/list':
         return { artifacts: [], evidence: [] };
       case 'presentation/get':
