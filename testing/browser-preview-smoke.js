@@ -42,6 +42,10 @@ const server = createServer(async (request, response) => {
     if (input.kind === 'pair') {
       assert.equal(input.origin, origin);
       assert.equal(client, undefined);
+      if (process.platform === 'win32') {
+        assert.ok(Number.isInteger(input.browserPid) && input.browserPid > 0);
+        process.kill(input.browserPid, 0);
+      }
       client = input.client;
     } else {
       assert.equal(input.client, client);

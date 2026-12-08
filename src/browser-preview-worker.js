@@ -222,7 +222,11 @@ async function run({ port, token, page }, lifetime) {
         throw new Error('The preview address changed or did not load.');
       await delay(100);
     }
-    await exchange({ kind: 'pair', origin });
+    await exchange({
+      kind: 'pair',
+      origin,
+      ...(process.platform === 'win32' ? { browserPid: child.pid } : {}),
+    });
     async function captureThumbnail() {
       const { cssVisualViewport: viewport } = await send('Page.getLayoutMetrics');
       const { clientWidth: width, clientHeight: height } = viewport;

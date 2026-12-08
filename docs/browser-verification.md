@@ -43,6 +43,7 @@ The preview uses a private browser pipe. The desktop accepts frames and action r
 - [x] Confirm the dedicated Chrome window opens on macOS, returns live pixels, accepts an exact-target focus request and executes one approved click against a local fixture.
 - [x] Run the dedicated preview worker against real browsers on Windows and Linux. Confirm launch, bounded thumbnails, focus acknowledgement and one approved click despite repeated delivery.
 - [ ] Repeat the dedicated preview interaction check in the installed desktop app on Windows and Linux.
+- [ ] On Windows, verify that selecting the thumbnail raises the dedicated Chrome or Edge window, launching it shows no helper console, and using **Needs your input** preserves the preview through both approvals and exactly one click.
 - [x] Inspect the native macOS form and live result in light and dark appearances.
 - [x] Verify layout at 1440px and 520px using the desktop UI fixture.
 
@@ -50,7 +51,7 @@ The preview uses a private browser pipe. The desktop accepts frames and action r
 
 This browser check uses the linked tab and an ordinary Muse session tool. In an idle single-folder session, enable Muse tools using the workspace trust control in **Connect sessions**. Select a completed task, expand **Check a shared preview**, enter the local page address, the button label, and the visible text that should appear. Choose **Open preview** and Lascoria opens and links the dedicated window.
 
-**Run check with Muse** captures the workspace revision. Muse requests the check with the Lascoria MCP tool. If Muse asks for tool permission in Attention, review it there. The Browser card then names the exact button and expected text. **Approve click** allows one attempt. Keep the card open until the result appears.
+**Run check with Muse** captures the workspace revision. Muse requests the check with the Lascoria MCP tool. If Muse asks for tool permission, **Needs your input** opens the decision in Attention while keeping the source preview available. The Browser card then names the exact button and expected text. **Approve click** allows one attempt. Keep the card open until the result appears.
 
 The browser checks the exact page in the shared tab, including its path, and refuses an ambiguous, hidden or form-submitting button. It checks for the expected text only after confirming that it is absent before the click. It sends the observation status back to Lascoria without sending page text to the model. Closing either the preview or the card ends access. An in-flight click can already have reached the page. A timeout never replays a click.
 

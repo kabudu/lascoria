@@ -86,7 +86,7 @@ The sections below keep the detailed acceptance contract and dated evidence. Dat
 
 - [ ] Complete the [native Muse browser verification checklist](browser-verification.md), including an actual local preview, Attention approval, rerun, and revision-bound result on a host that grants Computer Use.
 - [ ] Complete native acceptance for saved browser steps, screenshot evidence and a two-session browser handoff.
-- [ ] Complete [dedicated preview acceptance](browser-verification.md#preview-acceptance) on Windows and Linux.
+- [ ] Complete [dedicated preview acceptance](browser-verification.md#preview-acceptance) on Windows and Linux. The Windows desktop fix requests foreground activation from Lascoria and keeps the preview open when Attention routes its tool approval. Confirm both on the rebuilt package.
 - [ ] Complete [shared preview verification](browser-verification.md#check-a-shared-preview-with-muse) through the packaged desktop and a live Muse subscription.
 
 ## Release blockers

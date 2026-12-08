@@ -80,6 +80,7 @@ export interface Status {
 }
 export interface BrowserCheck {
   turnId: string;
+  linkedTabId?: string | null;
   sourceTurnId: string;
   criteria?: string;
   steps?: string[];

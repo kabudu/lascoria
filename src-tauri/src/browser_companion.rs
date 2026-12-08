@@ -61,6 +61,8 @@ struct Session {
     viewed: Instant,
     last_exchange: Instant,
     client: Option<Uuid>,
+    #[cfg(windows)]
+    browser_pid: Option<std::num::NonZeroU32>,
     frame: Option<(Instant, String)>,
     focus: Option<(Uuid, Instant)>,
     focus_result: Option<FocusResult>,
@@ -145,6 +147,9 @@ enum Exchange {
     Pair {
         client: Uuid,
         origin: String,
+        #[cfg(windows)]
+        #[serde(rename = "browserPid")]
+        browser_pid: Option<std::num::NonZeroU32>,
     },
     Update {
         client: Uuid,
@@ -236,6 +241,8 @@ pub(crate) async fn browser_tab_begin(
         viewed: now,
         last_exchange: now,
         client: None,
+        #[cfg(windows)]
+        browser_pid: None,
         frame: None,
         focus: None,
         focus_result: None,
@@ -247,7 +254,14 @@ pub(crate) async fn browser_tab_begin(
         .resource_dir()
         .map_err(|_| "Browser preview unavailable.")?
         .join("runtime");
-    let mut child = Command::new(runtime.join(lascoria_runtime::executable("node")))
+    let mut command = Command::new(runtime.join(lascoria_runtime::executable("node")));
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command
         .arg(runtime.join("workers/browser-preview-worker.js"))
         .env_remove("NODE_OPTIONS")
         .env_remove("HTTP_PROXY")
@@ -335,6 +349,73 @@ pub(crate) fn browser_tab_observe(
     })
 }
 
+#[cfg(windows)]
+fn focus_preview_window(pid: std::num::NonZeroU32) -> bool {
+    use windows_sys::Win32::{
+        Foundation::{HWND, LPARAM},
+        UI::WindowsAndMessaging::{
+            EnumWindows, GW_OWNER, GetClassNameW, GetWindow, GetWindowThreadProcessId, IsIconic,
+            IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindowAsync,
+        },
+    };
+
+    struct Search {
+        pid: u32,
+        window: HWND,
+        ambiguous: bool,
+    }
+
+    unsafe extern "system" fn find_window(window: HWND, context: LPARAM) -> i32 {
+        // EnumWindows invokes this callback synchronously with the live Search pointer.
+        let search = unsafe { &mut *(context as *mut Search) };
+        let mut owner_pid = 0;
+        let mut class = [0_u16; 32];
+        // These calls inspect only the handle supplied by EnumWindows.
+        unsafe {
+            GetWindowThreadProcessId(window, &mut owner_pid);
+            if owner_pid != search.pid
+                || IsWindowVisible(window) == 0
+                || !GetWindow(window, GW_OWNER).is_null()
+            {
+                return 1;
+            }
+            let length = GetClassNameW(window, class.as_mut_ptr(), 32);
+            if class
+                .get(..length as usize)
+                .is_some_and(|name| name.iter().copied().eq("Chrome_WidgetWin_1".encode_utf16()))
+            {
+                search.ambiguous = !search.window.is_null();
+                search.window = window;
+                return i32::from(!search.ambiguous);
+            }
+        }
+        1
+    }
+
+    let mut search = Search {
+        pid: pid.get(),
+        window: std::ptr::null_mut(),
+        ambiguous: false,
+    };
+    // No HWND is stored across requests. The foreground app makes this call in
+    // response to the user's click, leaving Windows in charge of activation.
+    unsafe {
+        EnumWindows(Some(find_window), &mut search as *mut Search as LPARAM);
+        if search.window.is_null() || search.ambiguous {
+            return false;
+        }
+        let mut owner_pid = 0;
+        GetWindowThreadProcessId(search.window, &mut owner_pid);
+        if owner_pid != search.pid {
+            return false;
+        }
+        if IsIconic(search.window) != 0 {
+            ShowWindowAsync(search.window, SW_RESTORE);
+        }
+        SetForegroundWindow(search.window) != 0
+    }
+}
+
 #[tauri::command]
 pub(crate) fn browser_tab_focus(
     state: tauri::State<'_, Companion>,
@@ -343,6 +424,12 @@ pub(crate) fn browser_tab_focus(
     state.with_link(id, |current| {
         if current.client.is_none() {
             return Err("Link a browser tab first.".into());
+        }
+        #[cfg(windows)]
+        if !current.browser_pid.is_some_and(focus_preview_window) {
+            return Err(
+                "Windows could not bring the preview forward. Select it in the taskbar.".into(),
+            );
         }
         if current.focus_request().is_none() {
             current.focus = Some((Uuid::new_v4(), Instant::now()));
@@ -546,9 +633,16 @@ fn apply(current: &mut Session, input: Exchange) -> Result<Reply, StatusCode> {
         return Err(StatusCode::GONE);
     }
     match input {
-        Exchange::Pair { client, origin }
-            if current.client.is_none() && origin == current.origin =>
-        {
+        Exchange::Pair {
+            client,
+            origin,
+            #[cfg(windows)]
+            browser_pid,
+        } if current.client.is_none() && origin == current.origin => {
+            #[cfg(windows)]
+            {
+                current.browser_pid = browser_pid;
+            }
             current.client = Some(client);
             current.viewed = Instant::now();
         }
@@ -621,6 +715,8 @@ mod tests {
             viewed: Instant::now(),
             last_exchange: Instant::now(),
             client: None,
+            #[cfg(windows)]
+            browser_pid: None,
             frame: None,
             focus: None,
             focus_result: None,

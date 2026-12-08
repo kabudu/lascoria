@@ -1660,12 +1660,28 @@ export function App() {
       requestAnimationFrame(() => document.getElementById(`tab-${destination}`)?.focus());
     }
   }
+  function attentionSelection(entry: (typeof queue)[number]) {
+    if (entry.kind === 'approval' && session?.id === entry.sessionId && task?.turnId) {
+      const linkedCheck = session.browserChecks?.find(
+        (check) =>
+          check.linkedTabId &&
+          check.sourceTurnId === task.turnId &&
+          `${entry.sessionId}:${check.turnId}` === entry.target,
+      );
+      // The second approval belongs to the preview on the source task. Switching the
+      // inspector to its child would close the live browser before the click is offered.
+      if (linkedCheck) return task.id;
+    }
+    return entry.target;
+  }
   function goToAttention(blockingOnly = false) {
     const items = blockingOnly
       ? latestQueue.current.filter(({ kind }) => kind === 'approval' || kind === 'question')
       : latestQueue.current;
     const current = items.find(
-      (entry) => entry.id === lastJump.current && entry.target === latestPrefs.current.selection,
+      (entry) =>
+        entry.id === lastJump.current &&
+        attentionSelection(entry) === latestPrefs.current.selection,
     );
     const entry = nextAttention(items, blockingOnly ? undefined : current?.id);
     if (!entry) {
@@ -1673,9 +1689,10 @@ export function App() {
       return;
     }
     lastJump.current = entry.id;
+    const selection = attentionSelection(entry);
     updatePrefs({
       sessionId: entry.sessionId,
-      selection: entry.target,
+      selection,
       search: '',
       view: 'map',
       collapsed: (latestPrefs.current.collapsed ?? []).filter((id) => id !== entry.target),
@@ -1958,7 +1975,7 @@ export function App() {
       key={entry.id}
       className="attention-row"
       onClick={() => {
-        updatePrefs({ sessionId: entry.sessionId, selection: entry.target });
+        updatePrefs({ sessionId: entry.sessionId, selection: attentionSelection(entry) });
         const destination = attentionTab(entry);
         setTab(destination);
         openInspector();

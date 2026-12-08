@@ -56,6 +56,7 @@ test('browser verification captures before launch, then routes a native browser 
   let previewLaunches = 0;
   let focusRequests = 0;
   let endedLinks = 0;
+  let sharedApproval: 'tool' | 'click' | 'complete' | undefined;
   const opened: string[] = [];
   const peer = {
     ...session,
@@ -93,6 +94,12 @@ test('browser verification captures before launch, then routes a native browser 
     if (command === 'browser_tab_focus') {
       expect(args.id).toBe('fixture-link');
       focusRequests++;
+      return {};
+    }
+    if (command === 'browser_tab_check') {
+      expect(args).toEqual({ id: 'fixture-link', requestId: 'fixture-click', approve: true });
+      expect(sharedApproval).toBe('click');
+      sharedApproval = 'complete';
       return {};
     }
     if (command === 'browser_tab_end') {
@@ -169,7 +176,45 @@ test('browser verification captures before launch, then routes a native browser 
         expect(params.taskId).toBe('implementation');
         actions.push('capture');
         return artifact;
+      case 'browser/linkedBind':
+        expect(params).toMatchObject({
+          linkId: 'fixture-link',
+          sessionId: 's',
+          sourceTurnId: 'implementation',
+          artifactId: 'capture',
+          button: 'Run check',
+          expected: 'Passed',
+        });
+        return {};
+      case 'browser/linkedPoll':
+        expect(params.linkId).toBe('fixture-link');
+        if (sharedApproval === 'complete') return { outcome: 'matched' };
+        if (sharedApproval === 'click')
+          return { requestId: 'fixture-click', button: 'Run check', expected: 'Passed' };
+        return {};
       case 'turn':
+        if (params.browserCheck.linkedTabId) {
+          expect(params.browserCheck.linkedTabId).toBe('fixture-link');
+          session.browserChecks = [{ ...params.browserCheck, turnId: 'shared-verification' }];
+          session.state.turns.push({ turnId: 'shared-verification' });
+          session.state.activeTurnId = 'shared-verification';
+          session.state.approvals = [
+            {
+              requested: {
+                approvalId: 'shared-tool',
+                turnId: 'shared-verification',
+                toolName: 'mcp__lascoria_local__check_shared_preview',
+                subject: { kind: 'tool', toolName: 'mcp__lascoria_local__check_shared_preview' },
+                currentRequirementId: { sourceIndex: 0 },
+                availableChoices: [
+                  { choiceId: 'once', scope: 'once', decision: 'approved', label: 'Allow once' },
+                ],
+              },
+            },
+          ];
+          sharedApproval = 'tool';
+          return { status: 'accepted', result: { turnId: 'shared-verification' } };
+        }
         expect(actions).toEqual(['capture']);
         expect(params.browserCheck).toMatchObject({
           artifactId: 'capture',
@@ -213,6 +258,11 @@ test('browser verification captures before launch, then routes a native browser 
         return { status: 'accepted', result: { turnId: 'verification' } };
       case 'decide':
         expect(params.choiceId).toBe('once');
+        if (sharedApproval === 'tool') {
+          sharedApproval = 'click';
+          session.state.approvals = [];
+          return { status: 'applied' };
+        }
         actions.push('approve');
         peer.state.browserControl = { kind: 'lost', epoch: 1 };
         session.state.browserControl = { kind: 'acquired', epoch: 2 };
@@ -283,6 +333,23 @@ test('browser verification captures before launch, then routes a native browser 
   await sharedPreview.getByRole('button', { name: 'Edit check' }).click();
   await expect(sharedPreview.getByLabel('Expected text')).toHaveValue('Passed');
   await expect.poll(() => endedLinks).toBe(1);
+  tabLinked = false;
+  await sharedPreview.getByRole('button', { name: 'Open preview', exact: true }).click();
+  await expect.poll(() => previewLaunches).toBe(2);
+  tabLinked = true;
+  await sharedPreview.getByRole('button', { name: 'Run check with Muse' }).click();
+  await page.getByRole('button', { name: /Needs your input/ }).click();
+  const attentionPanel = page.getByRole('region', { name: 'Attention panel', exact: true });
+  await attentionPanel.getByRole('button', { name: 'Allow once', exact: true }).click();
+  await sharedPreview.getByRole('button', { name: 'Approve click', exact: true }).click();
+  await expect(sharedPreview.getByText('Expected text appeared', { exact: true })).toBeVisible();
+  expect(endedLinks).toBe(1);
+  await sharedPreview.getByRole('button', { name: 'Close preview', exact: true }).click();
+  await expect.poll(() => endedLinks).toBe(2);
+  session.browserChecks = [];
+  session.state.turns = [implementation];
+  session.state.activeTurnId = undefined;
+  actions.length = 0;
   tabLinked = false;
   endedLinks = 0;
   await sharedPreview.getByText('Check a shared preview', { exact: true }).click();
