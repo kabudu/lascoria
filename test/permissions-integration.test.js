@@ -64,8 +64,36 @@ test(
     await until(status, (s) => s.pid === daemon.pid);
     await assert.rejects(
       request(directory, 'start', { workspace, permissionProfile: ':unrestricted' }),
-      /Choose/,
+      /Confirm Unrestricted/,
     );
+    const startDefault = { defaultPermissionProfile: ':unrestricted' };
+    const presentation = { expectedRevision: 0, value: startDefault };
+    await assert.rejects(
+      request(directory, 'presentation/save', presentation, 'default-unconfirmed'),
+      /Confirm Unrestricted/,
+    );
+    assert.equal((await request(directory, 'presentation/get')).revision, 0);
+    const confirmed = { ...presentation, unrestrictedDefaultConfirmed: true };
+    const savedDefault = await request(
+      directory,
+      'presentation/save',
+      confirmed,
+      'default-confirmed',
+    );
+    assert.equal(savedDefault.value.defaultPermissionProfile, ':unrestricted');
+    assert.deepEqual(
+      await request(directory, 'presentation/save', confirmed, 'default-confirmed'),
+      savedDefault,
+    );
+    await assert.rejects(
+      request(directory, 'presentation/save', presentation, 'default-confirmed'),
+      /retry payload changed/,
+    );
+    const updated = await request(directory, 'presentation/save', {
+      expectedRevision: savedDefault.revision,
+      value: { ...startDefault, view: 'map' },
+    });
+    assert.equal(updated.value.defaultPermissionProfile, ':unrestricted');
     const first = await request(directory, 'start', { workspace }, 'permission-start');
     assert.equal(first.status, 'applied');
     const sessionId = first.sessionId;
@@ -384,5 +412,18 @@ test(
       (s) =>
         s.sessions.find((r) => r.id === sessionId).state.permissionProbe?.currentBoundary === false,
     );
+    if (unrestricted.available) {
+      const launched = await request(directory, 'start', {
+        workspace,
+        permissionProfile: ':unrestricted',
+        permissionProfileConfirmed: true,
+      });
+      assert.equal(launched.status, 'applied', JSON.stringify(launched.error ?? {}));
+      const { effective } = await currentPermissions(() =>
+        request(directory, 'permissions', { sessionId: launched.sessionId }),
+      );
+      assert.equal(effective.permissionState.profileId, ':unrestricted');
+      assert.equal(effective.permissionState.axes.filesystem, 'unrestricted');
+    }
   },
 );

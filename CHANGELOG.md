@@ -4,7 +4,7 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
-- Choose Muse’s Unrestricted profile for an existing session after reviewing the change. Other sessions keep their permissions.
+- Choose Muse’s Unrestricted profile for an existing or new session, or save it as the default. The app asks you to confirm each Unrestricted launch and the separate choice to save it as your default.
 
 ## 0.8.0 - 2026-12-07
 

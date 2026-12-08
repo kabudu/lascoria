@@ -177,7 +177,11 @@ test('session header permissions and model controls: native changes, cross-windo
     ).toHaveLength(unrestrictedAvailable ? 2 : 1);
     await dialog.getByText('Default for new sessions', { exact: true }).click();
     const futureProfile = dialog.getByLabel('Permission profile', { exact: true });
-    await expect(futureProfile.locator('option[value=":unrestricted"]')).toHaveCount(0);
+    await futureProfile.selectOption(':unrestricted');
+    await expect(dialog.getByRole('button', { name: 'Save new-session default' })).toBeDisabled();
+    expect(
+      (await request(directory, 'presentation/get')).value.defaultPermissionProfile,
+    ).toBeUndefined();
     await futureProfile.selectOption(':read-only');
     await dialog.getByRole('button', { name: 'Save new-session default', exact: true }).click();
     await expect(dialog).toContainText('Existing sessions keep their own permissions');
@@ -259,6 +263,50 @@ test('session header permissions and model controls: native changes, cross-windo
       .evaluate((e) => ({ client: e.clientWidth, scroll: e.scrollWidth }));
     expect(bounds.scroll).toBeLessThanOrEqual(bounds.client + 1);
     expect((await status()).commands.some((c: any) => c.operation === 'workspace/run')).toBe(false);
+
+    // A default needs its own confirmation. Preselecting it still never consents to a launch.
+    await dialog.getByText('Default for new sessions', { exact: true }).click();
+    await futureProfile.selectOption(':unrestricted');
+    const saveDefault = dialog.getByRole('button', { name: 'Save new-session default' });
+    await expect(saveDefault).toBeDisabled();
+    await dialog.getByLabel('Confirm Unrestricted as the default for new sessions').check();
+    await saveDefault.click();
+    await expect(dialog).toContainText('Existing sessions keep their own permissions');
+    expect((await request(directory, 'presentation/get')).value.defaultPermissionProfile).toBe(
+      ':unrestricted',
+    );
+    await page.reload();
+    const header = page.getByRole('button', { name: 'Session permissions', exact: true });
+    await expect(header).toContainText('Ask me');
+    const newSession = page.getByRole('button', { name: 'New session', exact: true });
+    await newSession.click();
+    const launchProfile = dialog.getByLabel('Permission profile', { exact: true });
+    const launchConfirmation = dialog.getByLabel('Confirm Unrestricted for this session');
+    const startSession = dialog.getByRole('button', { name: 'Start session', exact: true });
+    await expect(launchProfile).toHaveValue(':unrestricted');
+    await expect(launchConfirmation).not.toBeChecked();
+    await expect(startSession).toBeDisabled();
+    await launchConfirmation.check();
+    await launchProfile.selectOption(':ask-me');
+    await launchProfile.selectOption(':unrestricted');
+    await expect(launchConfirmation).not.toBeChecked();
+
+    await dialog.getByRole('button', { name: 'Project', exact: true }).click();
+    const projectConfirmation = dialog.getByLabel('Confirm Unrestricted for this Project session');
+    await expect(launchProfile).toHaveValue(':unrestricted');
+    await expect(projectConfirmation).not.toBeChecked();
+    await dialog.getByRole('button', { name: 'Session', exact: true }).click();
+    await expect(startSession).toBeDisabled();
+    await dialog.getByLabel('Existing repository path').fill(workspace);
+    await dialog.getByRole('checkbox', { name: 'Create an isolated task worktree' }).uncheck();
+    await dialog.getByLabel('Initial task').fill('Say ready');
+    await launchConfirmation.check();
+    await startSession.click();
+    await expect(header).toContainText('Unrestricted');
+    await expect(header).toContainText('Sandbox off');
+    await newSession.click();
+    await expect(launchConfirmation).not.toBeChecked();
+    await expect(startSession).toBeDisabled();
   } finally {
     await context.close();
     if (daemon.exitCode === null) {

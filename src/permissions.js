@@ -1,12 +1,11 @@
 // Presentation/control adapter only. Muse owns policy admission and OS enforcement.
 import { createHash, randomUUID } from 'node:crypto';
 export class PermissionValidationError extends Error {}
-const START_PROFILES = [':ask-me', ':auto-review', ':read-only'];
-const SESSION_PROFILES = [...START_PROFILES, ':unrestricted'];
+const SESSION_PROFILES = [':ask-me', ':auto-review', ':read-only', ':unrestricted'];
 export const APPROVAL_MODES = ['onRequest', 'promptUnmatched', 'denyUnmatched', 'allowAll'];
 export function initialProfile(value = ':ask-me') {
-  if (!START_PROFILES.includes(value))
-    throw new PermissionValidationError('Choose Ask me, Auto-review or Read-only');
+  if (!SESSION_PROFILES.includes(value))
+    throw new PermissionValidationError('Choose Ask me, Auto-review, Read-only or Unrestricted');
   return value;
 }
 export function permissionTracker(read, handshake) {

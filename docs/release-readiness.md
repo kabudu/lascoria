@@ -84,7 +84,8 @@ The sections below keep the detailed acceptance contract and dated evidence. Dat
 
 ### Muse Unrestricted
 
-- [x] Verify native admission, explicit confirmation, effective read-back, restart recovery and return to Ask me in isolated macOS sessions with Muse 1.4.28. Unit tests cover catalogue exclusion and the new-session defaults.
+- [x] Verify native admission, explicit confirmation, effective read-back, restart recovery and return to Ask me in isolated macOS sessions with Muse 1.4.28. Unit tests cover catalogue exclusion.
+- [x] The native supervisor and Rust-backed macOS UI checks verified separate confirmation for saving the default and starting standalone and Project sessions. The saved choice survived reload and still required a launch confirmation.
 - [ ] Confirm the Windows and Linux permission lifecycle checks on the reviewed head.
 
 ### Browser verification

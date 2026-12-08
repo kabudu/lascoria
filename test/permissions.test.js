@@ -58,10 +58,10 @@ test('permission reads fail closed, invalidate stale/ABA confirmations and coale
   );
   assert.equal((await missing.refresh('fixture')).current, false);
 });
-test('Unrestricted is a current-session choice that respects Muse availability and cannot be a launch default', () => {
+test('Unrestricted is a built-in profile and current-session choices respect Muse availability', () => {
   assert.equal(initialProfile(), ':ask-me');
-  for (const id of [':unrestricted', 'custom', null, {}, ''])
-    assert.throws(() => initialProfile(id));
+  assert.equal(initialProfile(':unrestricted'), ':unrestricted');
+  for (const id of ['custom', null, {}, '']) assert.throws(() => initialProfile(id));
   const rows = profileChoices({
     profiles: [
       { profileId: ':read-only', available: true },

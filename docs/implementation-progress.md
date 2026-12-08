@@ -28,12 +28,13 @@ External credentials, platform access or human-trial gates will be recorded prec
 
 ## Running checklist
 
-### Muse Unrestricted for the current session
+### Muse Unrestricted
 
-Session permissions can select Muse's built-in Unrestricted profile after an explicit confirmation. Muse's catalogue controls availability, and the existing permission receipt and fresh-state read-back show the effective profile. The current-session selector is separate from launch choices and future-session defaults.
+Session permissions can select Muse's built-in Unrestricted profile after an explicit confirmation. Muse's catalogue controls availability, and the existing permission receipt and fresh-state read-back show the effective profile. New standalone and Project sessions offer Unrestricted. A saved default can preselect it, and saving that default and starting each Unrestricted session have independent explicit confirmations.
 
 - [x] On macOS with the pinned Muse 1.4.28 host and a controlled endpoint, verified that the profile applies to one session, survives a supervisor restart and can be switched back to Ask me. A second session retained Ask me. Lascoria refused the unconfirmed change, before the mutation was dispatched.
-- [x] The macOS UI workflow through the Rust bridge verified the disclosure, focused Cancel action, explicit confirmation, effective header, return to Ask me and exclusion from the default picker.
+- [x] The macOS UI workflow through the Rust bridge verified the disclosure, focused Cancel action, explicit confirmation, effective header, and return to Ask me.
+- [x] Real Muse and Rust-backed macOS UI checks verified standalone and Project launch confirmations, separate confirmation for the saved default, reload and fresh launch confirmation after reload. The supervisor refused both unconfirmed requests.
 - [ ] Confirm the same native lifecycle through the reviewed Windows and Linux CI jobs.
 
 ### v0.8.0 Muse Ember 1.1
