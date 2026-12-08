@@ -71,7 +71,10 @@ test(
     const sessionId = first.sessionId;
     const other = await request(directory, 'start', { workspace }, 'permission-peer');
     const read = () => request(directory, 'permissions', { sessionId });
-    let p = await read();
+    const readPeer = () => request(directory, 'permissions', { sessionId: other.sessionId });
+    const currentPermissions = (readPermissions) =>
+      until(readPermissions, ({ effective }) => effective.current === true);
+    let p = await currentPermissions(read);
     assert.equal(p.effective.current, true);
     assert.equal(p.effective.permissionState.profileId, ':ask-me');
     const unrestricted = p.profiles.find((r) => r.profileId === ':unrestricted');
@@ -101,7 +104,7 @@ test(
       const observed = await read();
       assert.equal(observed.effective.permissionState.profileId, ':unrestricted');
       assert.equal(observed.effective.permissionState.axes.filesystem, 'unrestricted');
-      const otherState = await request(directory, 'permissions', { sessionId: other.sessionId });
+      const otherState = await currentPermissions(readPeer);
       assert.equal(otherState.effective.permissionState.profileId, ':ask-me');
       await stop();
       launch();
@@ -109,7 +112,7 @@ test(
         status,
         (s) => s.pid === daemon.pid && s.sessions.find((r) => r.id === sessionId)?.state.current,
       );
-      const recovered = await read();
+      const recovered = await currentPermissions(read);
       assert.equal(recovered.effective.permissionState.profileId, ':unrestricted');
       assert.notEqual(recovered.effective.key, observed.effective.key);
       const restored = await request(
@@ -159,8 +162,7 @@ test(
     );
     assert.equal(old.status, 'rejected');
     assert.equal(
-      (await request(directory, 'permissions', { sessionId: other.sessionId })).effective
-        .permissionState.profileId,
+      (await currentPermissions(readPeer)).effective.permissionState.profileId,
       ':ask-me',
     );
     assert.equal(model.requests.length, 0);
@@ -170,7 +172,7 @@ test(
       status,
       (s) => s.pid === daemon.pid && s.sessions.find((r) => r.id === sessionId)?.state.current,
     );
-    p = await read();
+    p = await currentPermissions(read);
     assert.equal(p.effective.permissionState.profileId, ':read-only');
     assert.notEqual(
       p.effective.key,
