@@ -817,7 +817,7 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
       const effective = await permissions.refresh(sessionId);
       checkPermissionChange(params, effective);
       if (operation === 'setPermissionProfile') {
-        const profileId = initialProfile(params.profileId);
+        const { profileId } = params;
         const catalog = profileChoices(
           await runtime.request('permissionProfile/list', { sessionId }),
         );

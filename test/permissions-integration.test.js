@@ -74,7 +74,56 @@ test(
     let p = await read();
     assert.equal(p.effective.current, true);
     assert.equal(p.effective.permissionState.profileId, ':ask-me');
-    assert.equal(p.profiles.find((r) => r.profileId === ':unrestricted').selectable, false);
+    const unrestricted = p.profiles.find((r) => r.profileId === ':unrestricted');
+    assert.ok(unrestricted, 'Muse advertises the Unrestricted profile');
+    assert.equal(unrestricted.selectable, unrestricted.available);
+    const unrestrictedChange = {
+      sessionId,
+      profileId: ':unrestricted',
+      expectedKey: p.effective.key,
+    };
+    const unconfirmed = await request(
+      directory,
+      'setPermissionProfile',
+      unrestrictedChange,
+      'unrestricted-without-confirmation',
+    );
+    assert.equal(unconfirmed.status, 'rejected');
+    assert.match(unconfirmed.error.message, /Confirm/);
+    if (unrestricted.available) {
+      const elevated = await request(
+        directory,
+        'setPermissionProfile',
+        { ...unrestrictedChange, confirmed: true },
+        'unrestricted-confirmation',
+      );
+      assert.equal(elevated.status, 'applied', JSON.stringify(elevated.error ?? {}));
+      const observed = await read();
+      assert.equal(observed.effective.permissionState.profileId, ':unrestricted');
+      assert.equal(observed.effective.permissionState.axes.filesystem, 'unrestricted');
+      const otherState = await request(directory, 'permissions', { sessionId: other.sessionId });
+      assert.equal(otherState.effective.permissionState.profileId, ':ask-me');
+      await stop();
+      launch();
+      await until(
+        status,
+        (s) => s.pid === daemon.pid && s.sessions.find((r) => r.id === sessionId)?.state.current,
+      );
+      const recovered = await read();
+      assert.equal(recovered.effective.permissionState.profileId, ':unrestricted');
+      assert.notEqual(recovered.effective.key, observed.effective.key);
+      const restored = await request(
+        directory,
+        'setPermissionProfile',
+        { sessionId, profileId: ':ask-me', expectedKey: recovered.effective.key, confirmed: true },
+        'unrestricted-restore',
+      );
+      assert.equal(restored.status, 'applied', JSON.stringify(restored.error ?? {}));
+      p = await read();
+      assert.equal(p.effective.permissionState.profileId, ':ask-me');
+    } else {
+      t.diagnostic('Muse withheld Unrestricted on this host. The catalogue kept it disabled.');
+    }
     assert.equal(
       model.requests.length,
       0,

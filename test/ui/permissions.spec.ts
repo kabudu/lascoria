@@ -99,8 +99,36 @@ test('session header permissions and model controls: native changes, cross-windo
     await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
     await page.getByRole('button', { name: 'Session permissions', exact: true }).click();
     dialog = page.getByRole('dialog');
-    await expect(dialog.getByLabel('This session’s profile')).toBeEnabled();
-    await dialog.getByLabel('This session’s profile').selectOption(':read-only');
+    const sessionProfile = dialog.getByLabel('This session’s profile');
+    await expect(sessionProfile).toBeEnabled();
+    const unrestricted = sessionProfile.locator('option[value=":unrestricted"]');
+    await expect(unrestricted).toHaveCount(1);
+    const unrestrictedAvailable = await unrestricted.isEnabled();
+    if (unrestrictedAvailable) {
+      await sessionProfile.selectOption(':unrestricted');
+      await dialog.getByRole('button', { name: 'Review profile change', exact: true }).click();
+      await expect(dialog).toContainText('outside this workspace');
+      await expect(dialog.getByRole('button', { name: 'Cancel change' })).toBeFocused();
+      await dialog.getByRole('button', { name: 'Cancel change' }).click();
+      await expect(sessionProfile).toBeEnabled();
+      expect(
+        (await request(directory, 'permissions', { sessionId })).effective.permissionState
+          .profileId,
+      ).toBe(':ask-me');
+      await dialog.getByRole('button', { name: 'Review profile change', exact: true }).click();
+      await dialog.getByRole('button', { name: 'Use Unrestricted', exact: true }).click();
+      const header = page.getByRole('button', { name: 'Session permissions', exact: true });
+      await expect(header).toContainText('Unrestricted');
+      await expect(header).toContainText('Sandbox off');
+      await expect(sessionProfile).toBeEnabled();
+      await expect(dialog.getByRole('button', { name: 'Review capability check' })).toBeDisabled();
+      await sessionProfile.selectOption(':ask-me');
+      await dialog.getByRole('button', { name: 'Review profile change', exact: true }).click();
+      await dialog.getByRole('button', { name: 'Confirm permission change', exact: true }).click();
+      await expect(header).toContainText('Ask me');
+      await expect(sessionProfile).toBeEnabled();
+    }
+    await sessionProfile.selectOption(':read-only');
     await dialog.getByRole('button', { name: 'Review profile change', exact: true }).click();
     await dialog.getByRole('button', { name: 'Cancel change', exact: true }).click();
     expect(
@@ -146,9 +174,11 @@ test('session header permissions and model controls: native changes, cross-windo
       (await status()).commands.filter(
         (c: any) => c.operation === 'setPermissionProfile' && c.params?.profileId === ':ask-me',
       ),
-    ).toHaveLength(1);
+    ).toHaveLength(unrestrictedAvailable ? 2 : 1);
     await dialog.getByText('Default for new sessions', { exact: true }).click();
-    await dialog.getByLabel('Permission profile', { exact: true }).selectOption(':read-only');
+    const futureProfile = dialog.getByLabel('Permission profile', { exact: true });
+    await expect(futureProfile.locator('option[value=":unrestricted"]')).toHaveCount(0);
+    await futureProfile.selectOption(':read-only');
     await dialog.getByRole('button', { name: 'Save new-session default', exact: true }).click();
     await expect(dialog).toContainText('Existing sessions keep their own permissions');
     await page.getByRole('button', { name: 'Close dialog', exact: true }).click();

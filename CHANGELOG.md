@@ -4,6 +4,8 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+- Choose Muse’s Unrestricted profile for an existing session after reviewing the change. Other sessions keep their permissions.
+
 ## 0.8.0 - 2026-12-07
 
 - Choose Muse Ember in new standalone or Project sessions, or switch to it from the session model picker when Muse offers it. Update the supported Muse Code and SDK pair to 1.4.28.

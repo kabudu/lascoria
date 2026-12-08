@@ -240,6 +240,12 @@ export function Permissions({
               permission hooks may also decide requests.
             </p>
           )}
+          {proposal.profileId === ':unrestricted' && (
+            <p className="error">
+              Muse runs without its filesystem sandbox or approval prompts in this session. It can
+              access the network and files outside this workspace with your account’s permissions.
+            </p>
+          )}
           {proposal.mode === 'allowAll' && (
             <p className="error">
               Approval requests will be skipped. The sandbox remains required, but it is not a
@@ -264,7 +270,9 @@ export function Permissions({
             <button className="primary" disabled={!ready || changed} onClick={() => void confirm()}>
               {proposal.operation === 'permissionPreflight'
                 ? 'Run capability check'
-                : 'Confirm permission change'}
+                : proposal.profileId === ':unrestricted'
+                  ? 'Use Unrestricted'
+                  : 'Confirm permission change'}
             </button>
           </div>
         </section>
@@ -376,6 +384,7 @@ export function Permissions({
               disabled={
                 !ready ||
                 effective?.permissionState?.profileId === ':read-only' ||
+                effective?.permissionState?.axes?.filesystem === 'unrestricted' ||
                 Boolean(session?.state.activeTurnId) ||
                 Boolean(session?.state.approvals?.length) ||
                 Boolean(session?.state.userInputs?.length)
