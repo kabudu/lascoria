@@ -3458,7 +3458,9 @@ export function App() {
                               })
                           : undefined
                       }
-                      canTrust={!session.state.activeTurnId && session.state.turns.length > 0}
+                      canTrust={
+                        !session.state.activeTurnId && (session.state.turns?.length ?? 0) > 0
+                      }
                     />
                   )}
                   {task?.browserCheck && (

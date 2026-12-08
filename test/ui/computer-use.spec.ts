@@ -11,7 +11,6 @@ test('Computer Use stays quiet when off and can stop a share from the header', a
     state: {
       current: true,
       relayToolsAvailable: true,
-      turns: [{ turnId: 'work', terminal: 'completed' }],
       items: [],
       totalItems: 0,
       approvals: [],
