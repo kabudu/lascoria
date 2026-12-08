@@ -1,5 +1,7 @@
+import type { ViewEvent } from '@muse-code/sdk';
+
 export type Json = any;
-export type Item = import('@muse-code/sdk/dist/src/msp.js').Item & {
+export type Item = Extract<ViewEvent, { method: 'item/completed' }>['params']['item'] & {
   sourceSessionId?: string;
   [key: string]: Json;
 };

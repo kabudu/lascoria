@@ -94,7 +94,7 @@ await cp(join(root, 'node_modules/@muse-code/sdk'), join(output, 'node_modules/@
   recursive: true,
   force: true,
 });
-// SDK 1.4.25 keeps a second copy of completed streamed text. Apply the
+// SDK 1.4.28 keeps a second copy of completed streamed text. Apply the
 // compatibility patch only to the packaged SDK and verify the upstream bytes.
 const itemStore = 'node_modules/@muse-code/sdk/dist/src/fold/item-store.js';
 const upstreamItemStore = await readFile(join(root, itemStore), 'utf8');

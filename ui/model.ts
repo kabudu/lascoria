@@ -1,3 +1,4 @@
+import type { NotificationListener } from '@muse-code/sdk';
 import type { SessionRow, Task, Prefs, Status } from './types';
 export function tasks(session: SessionRow, prefs: Pick<Prefs, 'labels'>): Task[] {
   const turns = (session.state.turns ?? []).map((turn) => {
@@ -169,7 +170,7 @@ export function attention(status: Status, prefs: Prefs) {
 }
 
 export function questionAnswers(
-  questions: import('@muse-code/sdk/dist/src/msp.js').UserInputQuestion[],
+  questions: Parameters<NotificationListener<'userInput/requested'>>[0]['questions'],
   data: FormData,
 ) {
   return questions.map((q) => ({

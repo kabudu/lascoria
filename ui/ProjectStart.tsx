@@ -3,6 +3,7 @@ import { request } from './api';
 import type { Json } from './types';
 import { PermissionProfileField } from './Permissions';
 import { FolderPath } from './FolderPath';
+import { InitialModelOptions } from './SessionSettings';
 import { ProjectMap, type MapLayout } from './ProjectMap';
 import { DROP_EVENT, type NativeDrop } from './drops';
 type Folder = { id: string; name: string; path: string; note?: string };
@@ -416,9 +417,7 @@ export function ProjectStart({
       <label>
         Project model
         <select value={model} disabled={locked} onChange={(e) => setModel(e.target.value)}>
-          <option value="">Muse catalog default</option>
-          <option value="muse-wonder-1.0">Muse Wonder 1.0</option>
-          <option value="muse-spark-1.3">Muse Spark 1.3</option>
+          <InitialModelOptions />
         </select>
       </label>
       {permissionControls && (

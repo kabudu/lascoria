@@ -86,6 +86,21 @@ export async function provider(root, options = {}) {
                   },
                 ]
               : []),
+            ...(options.ember
+              ? [
+                  {
+                    id: 'muse-ember-1.1',
+                    object: 'model',
+                    metadata: {
+                      'muse-code': {
+                        release_date: '2025-12-01',
+                        is_hidden: false,
+                        limit: { context: 1000000, output: 1024 },
+                      },
+                    },
+                  },
+                ]
+              : []),
           ],
         }),
       );

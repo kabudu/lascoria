@@ -48,7 +48,7 @@ import { ArchiveSession } from './ArchiveSession';
 import { SessionRelay } from './SessionRelay';
 import { SessionConnections } from './SessionConnections';
 import { RenameSession } from './RenameSession';
-import { SessionSettings } from './SessionSettings';
+import { InitialModelOptions, SessionSettings } from './SessionSettings';
 import { ProjectMission } from './ProjectMission';
 import { Permissions, PermissionProfileField } from './Permissions';
 import { permissionSummary } from './permissionPresentation';
@@ -4987,9 +4987,7 @@ export function App() {
                 defaultValue=""
                 disabled={!status.features?.includes('modelSelection')}
               >
-                <option value="">Muse catalog default</option>
-                <option value="muse-wonder-1.0">Muse Wonder 1.0</option>
-                <option value="muse-spark-1.3">Muse Spark 1.3</option>
+                <InitialModelOptions />
               </select>
               {!status.features?.includes('modelSelection') && (
                 <p className="muted">

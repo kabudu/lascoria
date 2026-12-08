@@ -6,6 +6,7 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## 0.8.0 - 2026-12-07
 
+- Choose Muse Ember in new standalone or Project sessions, or switch to it from the session model picker when Muse offers it. Update the supported Muse Code and SDK pair to 1.4.28.
 - Open and focus a dedicated local browser preview from the task inspector. Let Muse check a button with one-time approval and see the result alongside the captured revision.
 - Reuse browser verification steps, keep selected screenshots alongside the check and record manual observations when native Computer Use is unavailable.
 - Keep large Muse sessions responsive by paging transcripts, reducing repeated work and isolating slow readers and oversized checkpoints.

@@ -76,6 +76,12 @@ The sections below keep the detailed acceptance contract and dated evidence. Dat
 
 - [ ] Verify that sustained live traffic leaves active Muse turns and user decisions available across both former limits. Validate the signed candidate before publication and verify its public downloads and update feeds. See [implementation progress](implementation-progress.md#v071-diagnostic-traffic-patch).
 
+### v0.8.0 Muse Ember
+
+- [ ] Verify the updated stable Muse CLI, matching SDK and vendor schema fingerprint through local and hosted CI.
+- [ ] Verify Ember selection at session start and in a running workspace through the Muse catalog. Confirm the provider request uses the selected model.
+- [ ] Validate the rebuilt signed candidate packages and the Ember route with a live subscription.
+
 ### Browser verification
 
 - [ ] Complete the [native Muse browser verification checklist](browser-verification.md), including an actual local preview, Attention approval, rerun, and revision-bound result on a host that grants Computer Use.

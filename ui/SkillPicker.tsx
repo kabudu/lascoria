@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import type { SkillCatalogEntry } from '@muse-code/sdk/dist/src/msp.js';
 import { request } from './api';
 
 /** Lascoria's own shortcuts. A Muse skill with one of these names cannot be typed directly. */
@@ -12,6 +11,14 @@ export const LOCAL_COMMANDS = ['usage'];
 // skill/list already includes them, so a catalog older than this is shown and quietly re-read
 // once when the picker next opens.
 export const CATALOG_FRESH_MS = 30_000;
+type SkillCatalogEntry = {
+  selector: string;
+  displayName: string;
+  description: string;
+  source: string;
+  argumentHint?: string;
+};
+
 const catalogs = new Map<string, { key: string; skills: SkillCatalogEntry[]; at: number }>();
 
 export function SkillPicker({

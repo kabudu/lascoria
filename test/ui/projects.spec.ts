@@ -191,6 +191,9 @@ test('Projects: reorder, save, concurrent edits, native start and narrow layout'
     expect(await dialog.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
     const axe = await new AxeBuilder({ page }).include('dialog').analyze();
     expect(axe.violations).toEqual([]);
+    await expect(
+      dialog.getByLabel('Project model').getByRole('option', { name: 'Muse Ember 1.1' }),
+    ).toHaveAttribute('value', 'muse-ember-1.1');
     await dialog.getByLabel('Project task', { exact: true }).fill('Confirm both roots');
     // Isolation is offered, off by default, and explains its requirements when chosen.
     const isolate = dialog.getByRole('checkbox', { name: /own isolated worktree/ });

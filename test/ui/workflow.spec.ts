@@ -30,7 +30,7 @@ test('real Muse implementation, tests and review through React and the native Ru
     '-qm',
     'Initial',
   ]);
-  const model = await provider(root, { stageB: true, modelSettings: true });
+  const model = await provider(root, { stageB: true, modelSettings: true, ember: true });
   const env = {
     ...process.env,
     MUSE_BIN: process.env.MUSE_BIN ?? 'muse',
@@ -145,8 +145,12 @@ test('real Muse implementation, tests and review through React and the native Ru
         .click();
       await page.getByLabel('Existing repository path').fill(workspace);
       await page.getByRole('checkbox', { name: 'Create an isolated task worktree' }).uncheck();
-      if (marker === 'STAGE_B_IMPLEMENT')
-        await page.getByLabel('Model', { exact: true }).selectOption('muse-wonder-1.0');
+      const modelId = {
+        STAGE_B_IMPLEMENT: 'muse-wonder-1.0',
+        STAGE_B_TEST: 'muse-ember-1.1',
+        STAGE_B_DELEGATE: '',
+      }[marker]!;
+      if (modelId) await page.getByLabel('Model', { exact: true }).selectOption(modelId);
       await page.getByLabel('Initial task').fill(marker);
       await page.getByRole('button', { name: 'Start session', exact: true }).click();
       await expect.poll(async () => (await status()).sessions.length).toBe(sessions.length + 1);
@@ -158,13 +162,13 @@ test('real Muse implementation, tests and review through React and the native Ru
               (c: any) => c.operation === 'start' && c.sessionId === createdSession,
             )?.result?.session?.modelId,
         )
-        .toBe(marker === 'STAGE_B_IMPLEMENT' ? 'muse-wonder-1.0' : 'stage-a-fixture');
+        .toBe(modelId || 'stage-a-fixture');
       const startReceipt = (await status()).commands.find(
         (c: any) => c.operation === 'start' && c.sessionId === createdSession,
       );
       expect(startReceipt.result.session.providerId).toBe('meta');
       expect((await status()).sessions.at(-1).state.modelRoute.modelId).toBe(
-        marker === 'STAGE_B_IMPLEMENT' ? 'muse-wonder-1.0' : 'stage-a-fixture',
+        modelId || 'stage-a-fixture',
       );
 
       if (marker === 'STAGE_B_IMPLEMENT') {
@@ -497,6 +501,11 @@ test('real Muse implementation, tests and review through React and the native Ru
       (i: any) => i.tool === 'bash' && i.status === 'completed',
     );
     expect(testItem.visibleOutput).toContain('PASS sum(2,3)=5');
+    expect(
+      model.requests.some(
+        (body) => body.includes('STAGE_B_TEST') && JSON.parse(body).model === 'muse-ember-1.1',
+      ),
+    ).toBe(true);
     await page.locator('.session-card').first().click();
     await request(directory, 'setEffort', { sessionId: sessions[0], reasoningEffort: 'low' });
     emptyCatalog = true;
@@ -548,6 +557,14 @@ test('real Muse implementation, tests and review through React and the native Ru
     await expect
       .poll(async () => (await status()).sessions[0].state.reasoningEffort)
       .toBe('medium');
+    await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
+
+    await page.getByRole('button', { name: 'Session model & effort', exact: true }).click();
+    await page.getByLabel('Session model', { exact: true }).selectOption('muse-ember-1.1');
+    await page.getByRole('button', { name: 'Apply model', exact: true }).click();
+    await expect
+      .poll(async () => (await status()).sessions[0].state.modelRoute.modelId)
+      .toBe('muse-ember-1.1');
     await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
 
     holdTranscript = true;
