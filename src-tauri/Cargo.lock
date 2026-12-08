@@ -3966,6 +3966,7 @@ dependencies = [
 name = "spatial-constellation-desktop"
 version = "0.8.0"
 dependencies = [
+ "cc",
  "dunce",
  "http-body-util",
  "hyper",

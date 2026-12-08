@@ -1,3 +1,4 @@
+import { ComputerUseSettings, ComputerWindowCard, useComputerUse } from './ComputerUse';
 import {
   BrowserScreenshots,
   LinkedPreviewCheck,
@@ -66,6 +67,7 @@ import type { FormEvent } from 'react';
 import { connect, request } from './api';
 import { DROP_EVENT, droppedFiles, type NativeDrop } from './drops';
 import {
+  desktopButtonApproval,
   tasks,
   nodeActivity,
   attention,
@@ -460,6 +462,7 @@ export function App() {
       | 'general'
       | 'editor'
       | 'browser'
+      | 'computer'
       | 'update'
       | 'updates'
       | 'efficiency'
@@ -467,6 +470,10 @@ export function App() {
       | null
     >(null),
     [tab, setTab] = useState('transcript');
+  const computer = useComputerUse(
+    prefs.panels?.inspector?.collapsed !== true && !modal,
+    modal === 'computer',
+  );
   useEffect(() => {
     if (modal === 'start') {
       setStartProfile(latestPrefs.current.defaultPermissionProfile ?? ':ask-me');
@@ -2078,6 +2085,18 @@ export function App() {
           </div>
         )}
         <div className="top-actions">
+          {computer.status?.name && (
+            <button
+              className="computer-share-indicator"
+              aria-label="Window shared. Stop sharing"
+              title={`Stop sharing ${computer.status.name}`}
+              disabled={computer.working}
+              onClick={() => void computer.stop()}
+            >
+              <span aria-hidden="true" />
+              Stop sharing
+            </button>
+          )}
           {newMessageCount > 0 && (
             <button
               className="message-discovery"
@@ -2419,6 +2438,12 @@ export function App() {
                       <div className="attention-decision">
                         <strong>{sessionName(decisionSession)}</strong>
                         <DecisionPanels
+                          sharedWindow={
+                            computer.status?.name &&
+                            computer.status.sessionId === decisionSession.id
+                              ? computer.status.name
+                              : undefined
+                          }
                           key={decisionKey}
                           session={decisionSession}
                           only={inlineDecision.id}
@@ -3261,6 +3286,12 @@ export function App() {
                                 <span className="node-activity-label" title={activity.label}>
                                   {activity.label}
                                   {cue && !blocker && ` · ${cue}`}
+                                  {computer.status?.name &&
+                                    computer.status.sessionId === session.id &&
+                                    node.turnId &&
+                                    node.turnId === session.state.activeTurnId &&
+                                    node.provenance !== 'native' &&
+                                    ' · Window shared'}
                                 </span>
                               </span>
                               {activity.busy && (
@@ -3406,6 +3437,30 @@ export function App() {
                       </button>
                     )}
                   </div>
+                  {session.lifecycle !== 'archived' && task?.provenance !== 'native' && (
+                    <ComputerWindowCard
+                      computer={computer}
+                      sessionId={session.id}
+                      generation={session.generation}
+                      ready={available}
+                      observeOnly={
+                        session.state.permissions?.permissionState?.profileId === ':read-only'
+                      }
+                      toolsReady={session.state.relayToolsAvailable === true}
+                      workspace={session.workspace}
+                      trustWorkspace={
+                        !session.projectContext && status.features?.includes('relayWorkspaceTrust')
+                          ? () =>
+                              mutate('relay/workspaceTrust', {
+                                sessionId: session.id,
+                                workspace: session.workspace,
+                                trusted: true,
+                              })
+                          : undefined
+                      }
+                      canTrust={!session.state.activeTurnId && session.state.turns.length > 0}
+                    />
+                  )}
                   {task?.browserCheck && (
                     <BrowserTaskCard
                       key={`${task.id}:${session.generation}:${browserEvidenceRevision}`}
@@ -3602,6 +3657,11 @@ export function App() {
                           </section>
                         )}
                         <DecisionPanels
+                          sharedWindow={
+                            computer.status?.name && computer.status.sessionId === session.id
+                              ? computer.status.name
+                              : undefined
+                          }
                           except={
                             inlineDecision?.sessionId === session.id ? inlineDecision.id : undefined
                           }
@@ -4754,6 +4814,7 @@ export function App() {
                 }}
               />
             )}
+            {modal === 'computer' && <ComputerUseSettings computer={computer} />}
             {modal === 'editor' && <EditorSettings prefs={prefs} update={updatePrefs} />}
             {modal === 'decisions' && (
               <DecisionSettings
@@ -5267,12 +5328,14 @@ function RevisionBadge({
 }
 function DecisionPanels({
   session,
+  sharedWindow,
   disabled,
   mutate,
   only,
   except,
 }: {
   session: SessionRow;
+  sharedWindow?: string;
   disabled: boolean;
   only?: string;
   except?: string;
@@ -5288,7 +5351,18 @@ function DecisionPanels({
     <>
       {approvals.map((entry) => {
         const a = entry.requested;
-        const computerUse = !!a.cuaCardFacts || a.subject?.kind === 'computerUseTakeover';
+        const desktopButton = desktopButtonApproval(entry);
+        const computerUse =
+          desktopButton || !!a.cuaCardFacts || a.subject?.kind === 'computerUseTakeover';
+        let button: string | undefined;
+        if (desktopButton && typeof a.rawArgs === 'string' && a.rawArgs.length <= 1024) {
+          try {
+            const label: unknown = JSON.parse(a.rawArgs)?.button;
+            if (typeof label === 'string' && label.length <= 160) button = label;
+          } catch {
+            // An unrecognised wire shape keeps the generic action label.
+          }
+        }
         const command =
           a.subject?.kind === 'shell' && typeof a.subject.command === 'string'
             ? a.subject.command
@@ -5298,7 +5372,12 @@ function DecisionPanels({
             <h3 id={`decision-approval-${a.approvalId}`} tabIndex={-1}>
               {computerUse ? 'Computer Use approval' : 'Permission decision'}
             </h3>
-            {computerUse ? (
+            {desktopButton ? (
+              <p>
+                Press {button ? <strong>{button}</strong> : 'a button'} in{' '}
+                {sharedWindow ? <strong>{sharedWindow}</strong> : 'the shared window'}.
+              </p>
+            ) : computerUse ? (
               <ComputerUseFacts approval={a} />
             ) : only && command !== undefined ? (
               <>
@@ -5519,8 +5598,10 @@ function EvidenceForm({
         <select name="source" required>
           {sources.map((i) => (
             <option key={i.itemId} value={i.itemId}>
-              {i.tool ?? i.kind} · r{i.revision} · {short(i.itemId)} · session{' '}
-              {short(i.sourceSessionId ?? '')}
+              {i.tool === 'mcp__lascoria_local__press_shared_window_button'
+                ? 'Shared window button press'
+                : (i.tool ?? i.kind)}{' '}
+              · r{i.revision} · {short(i.itemId)} · session {short(i.sourceSessionId ?? '')}
             </option>
           ))}
         </select>

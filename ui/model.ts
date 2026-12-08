@@ -1,5 +1,14 @@
 import type { NotificationListener } from '@muse-code/sdk';
 import type { SessionRow, Task, Prefs, Status } from './types';
+export function desktopButtonApproval(
+  value: Status['sessions'][number]['state']['approvals'][number],
+) {
+  return (
+    (value.requested.subject?.toolName ?? value.requested.toolName) ===
+    'mcp__lascoria_local__press_shared_window_button'
+  );
+}
+
 export function tasks(session: SessionRow, prefs: Pick<Prefs, 'labels'>): Task[] {
   const turns = (session.state.turns ?? []).map((turn) => {
     const prompt = session.state.items?.find(
@@ -121,7 +130,9 @@ export function attention(status: Status, prefs: Prefs) {
         target: target(a.requested.turnId),
         kind: 'approval',
         label:
-          a.requested.cuaCardFacts || a.requested.subject?.kind === 'computerUseTakeover'
+          desktopButtonApproval(a) ||
+          a.requested.cuaCardFacts ||
+          a.requested.subject?.kind === 'computerUseTakeover'
             ? 'Computer Use approval required'
             : 'Permission decision required',
       })),

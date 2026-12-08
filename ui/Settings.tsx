@@ -30,6 +30,7 @@ export const SETTINGS_GROUPS = [
   {
     name: 'Integrations',
     sections: [
+      ['computer', 'Computer Use', 'share desktop window screenshot observe accessibility'],
       ['browser', 'Browser', 'preview verification tab browser control permission chrome edge'],
       [
         'decisions',

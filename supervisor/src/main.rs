@@ -2,6 +2,7 @@ mod attachments;
 mod auth;
 mod base_update;
 mod browser;
+mod computer_use;
 mod coordination;
 mod credentials;
 mod data;
@@ -1495,6 +1496,11 @@ async fn connection(
                 std::process::id(),
                 lascoria_runtime::platform::parent_pid,
             )?;
+        }
+        if let Some(operation) = request["operation"].as_str().filter(|op| op.starts_with("computer/")) {
+            let required = if matches!(operation, "computer/observe" | "computer/press") { peer::Peer::RelayHelper } else { peer::Peer::Desktop };
+            ensure!(peer_class == required, "A bound Lascoria desktop or Muse tool is required");
+            return computer_use::handle(&db, operation, &request["params"]).await;
         }
         if request["operation"] == "browser/linkedAgent" {
             ensure!(!enforced || peer_class == peer::Peer::RelayHelper, "Session helper required");

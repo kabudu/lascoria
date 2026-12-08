@@ -898,7 +898,10 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
           'This approval scope or decision is not supported. Review it directly in Muse',
         );
       if (
-        (approval.cuaCardFacts || approval.subject?.kind === 'computerUseTakeover') &&
+        (approval.cuaCardFacts ||
+          approval.subject?.kind === 'computerUseTakeover' ||
+          (approval.subject?.toolName ?? approval.toolName) ===
+            'mcp__lascoria_local__press_shared_window_button') &&
         (choice.scope !== 'once' ||
           ['approvedForSession', 'approvedPolicyAmendment', 'deniedPolicyAmendment'].includes(
             choice.decision,

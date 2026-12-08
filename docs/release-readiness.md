@@ -2,6 +2,10 @@
 
 Updated 8 November 2026, after v0.3.0. This is the consolidated product/release backlog; evidence lives in the [running checklist](implementation-progress.md) and the stage documents. The repository has been public since 21 October, hosted three-OS CI runs on every pull request and master push, and versioned binaries have been public since v0.1.2. Publishing a release does not close a gate: an unchecked item stays open until its own acceptance evidence exists, and a checked subtask does not close its parent.
 
+## Desktop Computer Use
+
+Acceptance is open. See the [Computer Use checklist](computer-use.md) for the native implementation and remaining platform and live Muse gates.
+
 ## Status summary (6 November)
 
 Three states are used for public work, and unreleased work is listed separately. **Shipped** means available in the public release and every acceptance item has evidence. **Implemented, incompletely validated** means the code is in the public release but the gate still has the exact remaining scope listed. **Planned** means a proposal in the [roadmap](../ROADMAP.md), not available and not scheduled.

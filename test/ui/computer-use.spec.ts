@@ -1,0 +1,99 @@
+import { expect, test } from '@playwright/test';
+
+test('Computer Use stays quiet when off and can stop a share from the header', async ({ page }) => {
+  const session = {
+    id: 'window-qa',
+    displayName: 'Window sharing QA',
+    workspace: '/fixture',
+    lifecycle: 'connected',
+    generation: 2,
+    interruptions: [],
+    state: {
+      current: true,
+      relayToolsAvailable: true,
+      turns: [{ turnId: 'work', terminal: 'completed' }],
+      items: [],
+      totalItems: 0,
+      approvals: [],
+      userInputs: [],
+    },
+  };
+  let enabled = false;
+  let name: string | null = null;
+  let shares = 0;
+  await page.exposeFunction('computerUseBridge', (command: string, args: any) => {
+    switch (command) {
+      case 'connect_supervisor':
+        return { pid: 1, features: [], sessions: [session], commands: [], version: 'fixture' };
+      case 'computer_use_status':
+        return {
+          enabled,
+          supported: true,
+          accessibilityAllowed: true,
+          interacts: false,
+          sessionId: name && session.id,
+          name,
+        };
+      case 'computer_use_set_enabled':
+        enabled = args.enabled;
+        if (!enabled) name = null;
+        return {};
+      case 'computer_use_share':
+        expect(enabled).toBe(true);
+        expect(args).toEqual({ sessionId: session.id, generation: 2, interacts: false });
+        shares++;
+        name = 'Fixture editor';
+        return {};
+      case 'computer_use_stop':
+        name = null;
+        return {};
+    }
+    switch (args?.operation) {
+      case 'status':
+        return { pid: 1, features: [], sessions: [session], commands: [], version: 'fixture' };
+      case 'review/list':
+        return { artifacts: [], evidence: [] };
+      case 'presentation/get':
+        return {
+          revision: 0,
+          value: {
+            sessionId: session.id,
+            panels: { inspector: { x: 390, y: 140, collapsed: false } },
+          },
+        };
+      case 'presentation/save':
+        return { revision: 1, value: args.params.value };
+      default:
+        return {};
+    }
+  });
+  await page.addInitScript(() => {
+    (window as any).__TAURI_INTERNALS__ = {
+      invoke: (command: string, args: any) => (window as any).computerUseBridge(command, args),
+    };
+  });
+  await page.setViewportSize({ width: 820, height: 700 });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Window sharing QA' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Share a window' })).toHaveCount(0);
+  await page.getByLabel('Workspace menu').click();
+  await page.getByRole('button', { name: 'Settings…' }).click();
+  await page.getByRole('button', { name: 'Computer Use', exact: true }).click();
+  const setting = page.getByRole('switch', { name: 'Allow Computer Use' });
+  await expect(setting).not.toBeChecked();
+  await setting.click();
+  await expect(setting).toBeChecked();
+  await page.getByRole('button', { name: 'Close dialog' }).click();
+
+  await page.getByRole('button', { name: 'Share a window' }).click();
+  await page.getByRole('button', { name: 'Observe', exact: true }).click();
+  await expect(page.getByText('Fixture editor')).toBeVisible();
+  await expect(page.getByText('Observe only')).toBeVisible();
+  const stop = page.getByRole('button', { name: 'Window shared. Stop sharing' });
+  await expect(stop).toBeVisible();
+  await page.getByRole('button', { name: 'Collapse Task inspector panel' }).click();
+  await stop.click();
+  await expect(stop).toHaveCount(0);
+  expect(shares).toBe(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});

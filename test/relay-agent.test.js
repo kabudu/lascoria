@@ -171,7 +171,15 @@ test(
     helpers.push(hc);
     assert.deepEqual(
       (await ha.call('tools/list')).result.tools.map((t) => t.name),
-      ['check_shared_preview', 'local_peers', 'read_messages', 'send_message'],
+      [
+        'check_shared_preview',
+        'local_peers',
+        'read_messages',
+        'send_message',
+        ...(process.platform === 'darwin'
+          ? ['observe_shared_window', 'press_shared_window_button']
+          : []),
+      ],
     );
     assert.equal(JSON.parse((await ha.tool('local_peers')).content[0].text).peers.length, 0);
     await api('relay/connect', { sessionId: a, peerId: b, expectedRevision: 0 });

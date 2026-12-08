@@ -4,6 +4,8 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+- On supported macOS versions, enable Computer Use in Settings and share one desktop window with a Muse session. Choose observation or window-scoped button interaction.
+
 - Choose Muse’s Unrestricted profile for an existing or new session, or save it as the default. The app asks you to confirm each Unrestricted launch and the separate choice to save it as your default.
 
 ## 0.8.0 - 2026-12-07

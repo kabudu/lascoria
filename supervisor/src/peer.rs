@@ -26,7 +26,7 @@ pub enum Peer {
 
 /// The session helper's whole authority: relay messages and Muse's advisory decision tool,
 /// which the supervisor refuses unless the user enabled it for that session's workspace.
-const RELAY_HELPER_OPERATIONS: [&str; 7] = [
+const RELAY_HELPER_OPERATIONS: [&str; 9] = [
     "relay/agentPeers",
     "relay/toolsListed",
     "relay/agentRead",
@@ -34,6 +34,8 @@ const RELAY_HELPER_OPERATIONS: [&str; 7] = [
     "decision/tool",
     "decision/toolAvailable",
     "browser/linkedAgent",
+    "computer/observe",
+    "computer/press",
 ];
 const CACHE_LIMIT: usize = 16;
 

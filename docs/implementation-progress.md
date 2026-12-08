@@ -28,6 +28,10 @@ External credentials, platform access or human-trial gates will be recorded prec
 
 ## Running checklist
 
+### Desktop Computer Use
+
+The [Computer Use checklist](computer-use.md) tracks the isolated macOS window-sharing work, approval and replay boundaries, and the outstanding native and live Muse acceptance.
+
 ### Muse Unrestricted
 
 Session permissions can select Muse's built-in Unrestricted profile after an explicit confirmation. Muse's catalogue controls availability, and the existing permission receipt and fresh-state read-back show the effective profile. New standalone and Project sessions offer Unrestricted. A saved default can preselect it, and saving that default and starting each Unrestricted session have independent explicit confirmations.
