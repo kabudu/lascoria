@@ -67,7 +67,7 @@ import type { FormEvent } from 'react';
 import { connect, request } from './api';
 import { DROP_EVENT, droppedFiles, type NativeDrop } from './drops';
 import {
-  desktopButtonApproval,
+  desktopToolApproval,
   tasks,
   nodeActivity,
   attention,
@@ -5353,9 +5353,11 @@ function DecisionPanels({
     <>
       {approvals.map((entry) => {
         const a = entry.requested;
-        const desktopButton = desktopButtonApproval(entry);
+        const desktopTool = desktopToolApproval(entry);
+        const desktopButton = desktopTool === 'press';
+        const readOnly = session.state.permissions?.permissionState?.profileId === ':read-only';
         const computerUse =
-          desktopButton || !!a.cuaCardFacts || a.subject?.kind === 'computerUseTakeover';
+          desktopTool || !!a.cuaCardFacts || a.subject?.kind === 'computerUseTakeover';
         let button: string | undefined;
         if (desktopButton && typeof a.rawArgs === 'string' && a.rawArgs.length <= 1024) {
           try {
@@ -5378,6 +5380,12 @@ function DecisionPanels({
               <p>
                 Press {button ? <strong>{button}</strong> : 'a button'} in{' '}
                 {sharedWindow ? <strong>{sharedWindow}</strong> : 'the shared window'}.
+              </p>
+            ) : desktopTool === 'observe' ? (
+              <p>
+                Send a screenshot of{' '}
+                {sharedWindow ? <strong>{sharedWindow}</strong> : 'the shared window'} to the model
+                provider.
               </p>
             ) : computerUse ? (
               <ComputerUseFacts approval={a} />
@@ -5446,7 +5454,7 @@ function DecisionPanels({
                 </button>
               </section>
             )}
-            {session.state.permissions?.permissionState?.profileId === ':read-only' && (
+            {readOnly && desktopTool !== 'observe' && (
               <p>
                 Read-only sessions cannot approve command or write requests. Use Session permissions
                 in the header to change the profile first, or reject this request.
@@ -5469,7 +5477,8 @@ function DecisionPanels({
                     key={choice.choiceId}
                     disabled={
                       disabled ||
-                      (session.state.permissions?.permissionState?.profileId === ':read-only' &&
+                      (readOnly &&
+                        desktopTool !== 'observe' &&
                         ['approved', 'approvedForSession', 'approvedPolicyAmendment'].includes(
                           choice.decision,
                         )) ||

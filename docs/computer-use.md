@@ -13,6 +13,12 @@ Enable **Allow Computer Use** in Settings → Computer Use. In the task inspecto
 - [ ] Implement and validate Windows and Linux window capture and action adapters.
 - [ ] Validate Project-session availability with the supported Muse trust and per-session tools path.
 
+## Validation
+
+Native macOS QA checked the Settings layout in a narrow window, the enable switch, the inspector's workspace trust disclosure, the transition back to the same session after Muse restarted, the two share modes and the picker timeout. The system picker grant needs a separate interactive trial.
+
+A controlled endpoint with the pinned Muse SDK carried two synthetic JPEG observations through the authenticated session helper around one simulated button press. Ask me produced an explicit button-press approval. A separate controlled Read-only trial delivered a screenshot without granting an interaction. These trials validate transport and policy with a simulated desktop.
+
 ## Capture and interaction
 
 The desktop holds a macOS 15.2 or newer operating-system capture grant. The Rust supervisor brokers one pending request for one shared window. A request must originate from the owning active, current Muse session. Capture frames stay in memory in Lascoria. Muse and the selected model provider may retain a requested image as part of the conversation.

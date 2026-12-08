@@ -897,11 +897,13 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
         throw new ValidationError(
           'This approval scope or decision is not supported. Review it directly in Muse',
         );
+      const toolName = approval.subject?.toolName ?? approval.toolName;
+      const windowObservation = toolName === 'mcp__lascoria_local__observe_shared_window';
       if (
         (approval.cuaCardFacts ||
           approval.subject?.kind === 'computerUseTakeover' ||
-          (approval.subject?.toolName ?? approval.toolName) ===
-            'mcp__lascoria_local__press_shared_window_button') &&
+          windowObservation ||
+          toolName === 'mcp__lascoria_local__press_shared_window_button') &&
         (choice.scope !== 'once' ||
           ['approvedForSession', 'approvedPolicyAmendment', 'deniedPolicyAmendment'].includes(
             choice.decision,
@@ -916,7 +918,7 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
           effective.key !== permissions.state.key
         )
           throw new ValidationError('Refresh session permissions before approving this action');
-        if (effective.permissionState?.profileId === ':read-only')
+        if (effective.permissionState?.profileId === ':read-only' && !windowObservation)
           throw new ValidationError(
             'Read-only sessions cannot approve command or write requests. Change the profile to Ask me first',
           );

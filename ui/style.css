@@ -4952,6 +4952,8 @@ dialog.mission-dialog {
 
 .computer-window-options .setting-help {
   margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.45;
 }
 
 .computer-window-actions {

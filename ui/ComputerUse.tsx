@@ -29,9 +29,13 @@ export function useComputerUse(includePreview: boolean, settingsOpen: boolean) {
 
   useEffect(() => {
     void read(includePreview);
-    if (!status?.sessionId && !settingsOpen) return;
-    const timer = window.setInterval(() => void read(includePreview), 1500);
-    return () => clearInterval(timer);
+    const refresh = () => void read(includePreview);
+    window.addEventListener('focus', refresh);
+    const timer = status?.sessionId || settingsOpen ? window.setInterval(refresh, 1500) : undefined;
+    return () => {
+      window.removeEventListener('focus', refresh);
+      if (timer !== undefined) clearInterval(timer);
+    };
   }, [includePreview, status?.sessionId, settingsOpen]);
 
   async function run(command: string, args?: Record<string, unknown>) {
@@ -185,7 +189,7 @@ export function ComputerWindowCard({
       )}
       {!status.name && choosing && toolsReady && (
         <div id="window-share-options" className="computer-window-options">
-          <p className="setting-help">Choose what Muse can do in the window you share.</p>
+          <p className="setting-help">Choose what Muse can do in this window.</p>
           <div className="computer-window-actions">
             <button
               disabled={working || !ready}
@@ -204,7 +208,7 @@ export function ComputerWindowCard({
           </div>
           {!observeOnly && !status.accessibilityAllowed && (
             <p className="setting-help">
-              To interact, allow Lascoria in macOS System Settings under Privacy &amp; Security →
+              To interact, allow Lascoria in System Settings → Privacy &amp; Security →
               Accessibility.
             </p>
           )}
