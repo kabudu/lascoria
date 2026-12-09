@@ -64,17 +64,98 @@ test(
     await until(status, (s) => s.pid === daemon.pid);
     await assert.rejects(
       request(directory, 'start', { workspace, permissionProfile: ':unrestricted' }),
-      /Choose/,
+      /Confirm Unrestricted/,
     );
+    const startDefault = { defaultPermissionProfile: ':unrestricted' };
+    const presentation = { expectedRevision: 0, value: startDefault };
+    await assert.rejects(
+      request(directory, 'presentation/save', presentation, 'default-unconfirmed'),
+      /Confirm Unrestricted/,
+    );
+    assert.equal((await request(directory, 'presentation/get')).revision, 0);
+    const confirmed = { ...presentation, unrestrictedDefaultConfirmed: true };
+    const savedDefault = await request(
+      directory,
+      'presentation/save',
+      confirmed,
+      'default-confirmed',
+    );
+    assert.equal(savedDefault.value.defaultPermissionProfile, ':unrestricted');
+    assert.deepEqual(
+      await request(directory, 'presentation/save', confirmed, 'default-confirmed'),
+      savedDefault,
+    );
+    await assert.rejects(
+      request(directory, 'presentation/save', presentation, 'default-confirmed'),
+      /retry payload changed/,
+    );
+    const updated = await request(directory, 'presentation/save', {
+      expectedRevision: savedDefault.revision,
+      value: { ...startDefault, view: 'map' },
+    });
+    assert.equal(updated.value.defaultPermissionProfile, ':unrestricted');
     const first = await request(directory, 'start', { workspace }, 'permission-start');
     assert.equal(first.status, 'applied');
     const sessionId = first.sessionId;
     const other = await request(directory, 'start', { workspace }, 'permission-peer');
     const read = () => request(directory, 'permissions', { sessionId });
-    let p = await read();
+    const readPeer = () => request(directory, 'permissions', { sessionId: other.sessionId });
+    const currentPermissions = (readPermissions) =>
+      until(readPermissions, ({ effective }) => effective.current === true);
+    let p = await currentPermissions(read);
     assert.equal(p.effective.current, true);
     assert.equal(p.effective.permissionState.profileId, ':ask-me');
-    assert.equal(p.profiles.find((r) => r.profileId === ':unrestricted').selectable, false);
+    const unrestricted = p.profiles.find((r) => r.profileId === ':unrestricted');
+    assert.ok(unrestricted, 'Muse advertises the Unrestricted profile');
+    assert.equal(unrestricted.selectable, unrestricted.available);
+    const unrestrictedChange = {
+      sessionId,
+      profileId: ':unrestricted',
+      expectedKey: p.effective.key,
+    };
+    const unconfirmed = await request(
+      directory,
+      'setPermissionProfile',
+      unrestrictedChange,
+      'unrestricted-without-confirmation',
+    );
+    assert.equal(unconfirmed.status, 'rejected');
+    assert.match(unconfirmed.error.message, /Confirm/);
+    if (unrestricted.available) {
+      const elevated = await request(
+        directory,
+        'setPermissionProfile',
+        { ...unrestrictedChange, confirmed: true },
+        'unrestricted-confirmation',
+      );
+      assert.equal(elevated.status, 'applied', JSON.stringify(elevated.error ?? {}));
+      const observed = await read();
+      assert.equal(observed.effective.permissionState.profileId, ':unrestricted');
+      assert.equal(observed.effective.permissionState.axes.filesystem, 'unrestricted');
+      const otherState = await currentPermissions(readPeer);
+      assert.equal(otherState.effective.permissionState.profileId, ':ask-me');
+      const reconnected = await request(
+        directory,
+        'resume',
+        { sessionId },
+        'unrestricted-reconnect',
+      );
+      assert.equal(reconnected.status, 'applied', JSON.stringify(reconnected.error ?? {}));
+      const recovered = await currentPermissions(read);
+      assert.equal(recovered.effective.permissionState.profileId, ':unrestricted');
+      assert.notEqual(recovered.effective.key, observed.effective.key);
+      const restored = await request(
+        directory,
+        'setPermissionProfile',
+        { sessionId, profileId: ':ask-me', expectedKey: recovered.effective.key, confirmed: true },
+        'unrestricted-restore',
+      );
+      assert.equal(restored.status, 'applied', JSON.stringify(restored.error ?? {}));
+      p = await read();
+      assert.equal(p.effective.permissionState.profileId, ':ask-me');
+    } else {
+      t.diagnostic('Muse withheld Unrestricted on this host. The catalogue kept it disabled.');
+    }
     assert.equal(
       model.requests.length,
       0,
@@ -110,8 +191,7 @@ test(
     );
     assert.equal(old.status, 'rejected');
     assert.equal(
-      (await request(directory, 'permissions', { sessionId: other.sessionId })).effective
-        .permissionState.profileId,
+      (await currentPermissions(readPeer)).effective.permissionState.profileId,
       ':ask-me',
     );
     assert.equal(model.requests.length, 0);
@@ -121,7 +201,7 @@ test(
       status,
       (s) => s.pid === daemon.pid && s.sessions.find((r) => r.id === sessionId)?.state.current,
     );
-    p = await read();
+    p = await currentPermissions(read);
     assert.equal(p.effective.permissionState.profileId, ':read-only');
     assert.notEqual(
       p.effective.key,
@@ -332,5 +412,18 @@ test(
       (s) =>
         s.sessions.find((r) => r.id === sessionId).state.permissionProbe?.currentBoundary === false,
     );
+    if (unrestricted.available) {
+      const launched = await request(directory, 'start', {
+        workspace,
+        permissionProfile: ':unrestricted',
+        permissionProfileConfirmed: true,
+      });
+      assert.equal(launched.status, 'applied', JSON.stringify(launched.error ?? {}));
+      const { effective } = await currentPermissions(() =>
+        request(directory, 'permissions', { sessionId: launched.sessionId }),
+      );
+      assert.equal(effective.permissionState.profileId, ':unrestricted');
+      assert.equal(effective.permissionState.axes.filesystem, 'unrestricted');
+    }
   },
 );

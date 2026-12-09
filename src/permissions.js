@@ -1,11 +1,11 @@
 // Presentation/control adapter only. Muse owns policy admission and OS enforcement.
 import { createHash, randomUUID } from 'node:crypto';
 export class PermissionValidationError extends Error {}
-export const SAFE_PROFILES = [':ask-me', ':auto-review', ':read-only'];
+const SESSION_PROFILES = [':ask-me', ':auto-review', ':read-only', ':unrestricted'];
 export const APPROVAL_MODES = ['onRequest', 'promptUnmatched', 'denyUnmatched', 'allowAll'];
 export function initialProfile(value = ':ask-me') {
-  if (!SAFE_PROFILES.includes(value))
-    throw new PermissionValidationError('Choose Ask me, Auto-review or Read-only');
+  if (!SESSION_PROFILES.includes(value))
+    throw new PermissionValidationError('Choose Ask me, Auto-review, Read-only or Unrestricted');
   return value;
 }
 export function permissionTracker(read, handshake) {
@@ -90,11 +90,10 @@ export function profileChoices(catalog) {
     throw new PermissionValidationError('Muse permission catalogue exceeds its bounds');
   return catalog.profiles.map((row) => ({
     ...row,
-    selectable: row.available === true && SAFE_PROFILES.includes(row.profileId),
-    ...(!SAFE_PROFILES.includes(row.profileId)
+    selectable: row.available === true && SESSION_PROFILES.includes(row.profileId),
+    ...(!SESSION_PROFILES.includes(row.profileId)
       ? {
-          limitation:
-            'Custom and unrestricted access are not selectable in Lascoria. Review custom policy using Muse’s native controls after safely closing the affected host.',
+          limitation: 'Manage custom permission profiles in Muse.',
         }
       : {}),
   }));

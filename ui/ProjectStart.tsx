@@ -55,6 +55,8 @@ export function ProjectStart({
   const [model, setModel] = useState('');
   const [isolated, setIsolated] = useState(false);
   const [permissionProfile, setPermissionProfile] = useState(defaultPermissionProfile);
+  const [permissionConfirmed, setPermissionConfirmed] = useState(false);
+  const unrestricted = permissionControls && permissionProfile === ':unrestricted';
   const [attempt, setAttempt] = useState<{ operation: string; params: Json; id: string } | null>(
     null,
   );
@@ -81,7 +83,7 @@ export function ProjectStart({
     setError('');
   }
   async function run(operation: string, params: Json) {
-    if (busy || picking) return;
+    if (busy || picking || (operation === 'start' && unrestricted && !permissionConfirmed)) return;
     const next = attempt ?? { operation, params, id: crypto.randomUUID() };
     setAttempt(next);
     setBusy(true);
@@ -423,8 +425,16 @@ export function ProjectStart({
       {permissionControls && (
         <PermissionProfileField
           value={permissionProfile}
-          onChange={setPermissionProfile}
+          onChange={(profile) => {
+            setPermissionProfile(profile);
+            setPermissionConfirmed(false);
+          }}
           disabled={locked}
+          confirmation={{
+            checked: permissionConfirmed,
+            onChange: setPermissionConfirmed,
+            label: 'Confirm Unrestricted for this Project session',
+          }}
         />
       )}
       <label>
@@ -472,7 +482,9 @@ export function ProjectStart({
       ) : (
         <button
           className="primary"
-          disabled={disabled || locked || !saved || !task.trim()}
+          disabled={
+            disabled || locked || !saved || !task.trim() || (unrestricted && !permissionConfirmed)
+          }
           onClick={() =>
             void run('start', {
               projectId: saved!.id,
@@ -480,6 +492,7 @@ export function ProjectStart({
               name: saved!.name,
               ...(model ? { modelId: model } : {}),
               ...(permissionControls ? { permissionProfile } : {}),
+              ...(unrestricted ? { permissionProfileConfirmed: permissionConfirmed } : {}),
               ...(economical ? { effortPreset: 'economical' } : {}),
               ...(worktrees && isolated ? { isolated: true } : {}),
             })

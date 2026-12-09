@@ -347,6 +347,11 @@ export function App() {
   const [settingsTarget, setSettingsTarget] = useState('');
   const [permissionsTarget, setPermissionsTarget] = useState('');
   const [startProfile, setStartProfile] = useState(prefs.defaultPermissionProfile ?? ':ask-me');
+  const [startProfileConfirmed, setStartProfileConfirmed] = useState(false);
+  const needsStartConfirmation =
+    status.features?.includes('sessionPermissions') &&
+    startProfile === ':unrestricted' &&
+    !startProfileConfirmed;
   const [settingsCatalog, setSettingsCatalog] = useState<Json>(null);
   const [settingsMessage, setSettingsMessage] = useState('');
   const settingsRequest = useRef('');
@@ -463,8 +468,10 @@ export function App() {
     >(null),
     [tab, setTab] = useState('transcript');
   useEffect(() => {
-    if (modal === 'start')
+    if (modal === 'start') {
       setStartProfile(latestPrefs.current.defaultPermissionProfile ?? ':ask-me');
+      setStartProfileConfirmed(false);
+    }
   }, [modal]);
   const [updateCheckRequest, setUpdateCheckRequest] = useState(0);
   function openUpdates() {
@@ -527,6 +534,7 @@ export function App() {
   const latestPrefs = useRef(prefs);
 
   const pendingPrefs = useRef<{ id: string; params: Json } | null>(null);
+  const unrestrictedDefaultConfirmed = useRef(false);
   const saving = useRef<Promise<void> | null>(null);
   const mutationPending = useRef(false);
   const lastCommand = useRef<{ id: string; operation: string; params: Json } | null>(null);
@@ -1031,11 +1039,20 @@ export function App() {
         try {
           pendingPrefs.current ??= {
             id: crypto.randomUUID(),
-            params: { expectedRevision: revision.current, value: latestPrefs.current },
+            params: {
+              expectedRevision: revision.current,
+              value: latestPrefs.current,
+              ...(unrestrictedDefaultConfirmed.current &&
+              latestPrefs.current.defaultPermissionProfile === ':unrestricted'
+                ? { unrestrictedDefaultConfirmed: true }
+                : {}),
+            },
           };
           const pending = pendingPrefs.current;
           const saved = await request('presentation/save', pending.params, pending.id);
           pendingPrefs.current = null;
+          if (pending.params.unrestrictedDefaultConfirmed)
+            unrestrictedDefaultConfirmed.current = false;
           if (pending.params.value !== latestPrefs.current) dirty.current = true;
           revision.current = saved.revision;
         } catch (error) {
@@ -4804,7 +4821,9 @@ export function App() {
             busy={busy}
             apply={mutate}
             defaultProfile={prefs.defaultPermissionProfile ?? ':ask-me'}
-            saveDefault={async (defaultPermissionProfile) => {
+            saveDefault={async (defaultPermissionProfile, confirmed) => {
+              unrestrictedDefaultConfirmed.current =
+                defaultPermissionProfile === ':unrestricted' && confirmed;
               updatePrefs({ defaultPermissionProfile });
               await flushPrefs();
             }}
@@ -4942,7 +4961,7 @@ export function App() {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (folderPicking) return;
+                if (folderPicking || needsStartConfirmation) return;
                 const form = new FormData(e.currentTarget);
                 const modelId = String(form.get('model') ?? '');
                 const result = await mutate('start', {
@@ -4952,7 +4971,12 @@ export function App() {
                     : {}),
                   isolated: form.get('isolated') === 'on',
                   ...(status.features?.includes('sessionPermissions')
-                    ? { permissionProfile: startProfile }
+                    ? {
+                        permissionProfile: startProfile,
+                        ...(startProfile === ':unrestricted'
+                          ? { permissionProfileConfirmed: startProfileConfirmed }
+                          : {}),
+                      }
                     : {}),
                   ...(modelId ? { modelId } : {}),
                   ...(prefs.efficiency?.preset === 'economical' &&
@@ -5015,8 +5039,16 @@ export function App() {
               {status.features?.includes('sessionPermissions') && (
                 <PermissionProfileField
                   value={startProfile}
-                  onChange={setStartProfile}
+                  onChange={(profile) => {
+                    setStartProfile(profile);
+                    setStartProfileConfirmed(false);
+                  }}
                   disabled={busy}
+                  confirmation={{
+                    checked: startProfileConfirmed,
+                    onChange: setStartProfileConfirmed,
+                    label: 'Confirm Unrestricted for this session',
+                  }}
                 />
               )}
               <label>
@@ -5038,6 +5070,7 @@ export function App() {
                 disabled={
                   busy ||
                   folderPicking ||
+                  needsStartConfirmation ||
                   !runtimeReady ||
                   (account?.managed && !account.authenticated)
                 }

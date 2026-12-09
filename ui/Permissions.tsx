@@ -2,17 +2,19 @@ import { useEffect, useRef, useState, useId } from 'react';
 import { request } from './api';
 import { modeLabels, profileLabels, permissionSummary } from './permissionPresentation';
 import type { Json, SessionRow } from './types';
-const safeProfiles = [':ask-me', ':auto-review', ':read-only'];
+const profiles = [':ask-me', ':auto-review', ':read-only', ':unrestricted'];
 export function PermissionProfileField({
   value,
   onChange,
   disabled = false,
   name,
+  confirmation,
 }: {
   value: string;
   onChange?: (value: string) => void;
   disabled?: boolean;
   name?: string;
+  confirmation: { checked: boolean; onChange: (checked: boolean) => void; label: string };
 }) {
   const id = useId();
   return (
@@ -26,16 +28,29 @@ export function PermissionProfileField({
         disabled={disabled}
         onChange={(e) => onChange?.(e.target.value)}
       >
-        {safeProfiles.map((id) => (
+        {profiles.map((id) => (
           <option key={id} value={id}>
             {profileLabels[id]}
           </option>
         ))}
       </select>
       <small id={`${id}-help`}>
-        Ask me reviews eligible actions. Auto-review delegates eligible decisions to Muse. Read-only
-        prevents changes.
+        {value === ':unrestricted'
+          ? 'Muse runs without its filesystem sandbox or approval prompts. It can access the network and files outside the workspace.'
+          : 'Ask me reviews eligible actions. Auto-review delegates eligible decisions to Muse. Read-only prevents changes.'}
       </small>
+      {value === ':unrestricted' && (
+        <label className="row">
+          <input
+            type="checkbox"
+            checked={confirmation.checked}
+            disabled={disabled}
+            aria-describedby={`${id}-help`}
+            onChange={(event) => confirmation.onChange(event.target.checked)}
+          />
+          {confirmation.label}
+        </label>
+      )}
     </div>
   );
 }
@@ -51,7 +66,7 @@ export function Permissions({
   busy: boolean;
   apply: (operation: string, params: Json) => Promise<Json>;
   defaultProfile: string;
-  saveDefault: (value: string) => Promise<void>;
+  saveDefault: (value: string, confirmed: boolean) => Promise<void>;
   probe: (expectedKey: string) => Promise<void>;
 }) {
   const [catalog, setCatalog] = useState<Json>();
@@ -63,6 +78,7 @@ export function Permissions({
   const [profile, setProfile] = useState('');
   const [mode, setMode] = useState('');
   const [future, setFuture] = useState(defaultProfile);
+  const [futureConfirmed, setFutureConfirmed] = useState(false);
   const [proposal, setProposal] = useState<Json>();
   const mounted = useRef(true);
   const readNumber = useRef(0);
@@ -240,6 +256,12 @@ export function Permissions({
               permission hooks may also decide requests.
             </p>
           )}
+          {proposal.profileId === ':unrestricted' && (
+            <p className="error">
+              Muse runs without its filesystem sandbox or approval prompts in this session. It can
+              access the network and files outside this workspace with your account’s permissions.
+            </p>
+          )}
           {proposal.mode === 'allowAll' && (
             <p className="error">
               Approval requests will be skipped. The sandbox remains required, but it is not a
@@ -264,7 +286,9 @@ export function Permissions({
             <button className="primary" disabled={!ready || changed} onClick={() => void confirm()}>
               {proposal.operation === 'permissionPreflight'
                 ? 'Run capability check'
-                : 'Confirm permission change'}
+                : proposal.profileId === ':unrestricted'
+                  ? 'Use Unrestricted'
+                  : 'Confirm permission change'}
             </button>
           </div>
         </section>
@@ -376,6 +400,7 @@ export function Permissions({
               disabled={
                 !ready ||
                 effective?.permissionState?.profileId === ':read-only' ||
+                effective?.permissionState?.axes?.filesystem === 'unrestricted' ||
                 Boolean(session?.state.activeTurnId) ||
                 Boolean(session?.state.approvals?.length) ||
                 Boolean(session?.state.userInputs?.length)
@@ -440,17 +465,35 @@ export function Permissions({
       )}
       <details className="setting-card">
         <summary>Default for new sessions</summary>
-        <PermissionProfileField value={future} onChange={setFuture} disabled={busy} />
+        <PermissionProfileField
+          value={future}
+          onChange={(profile) => {
+            setFuture(profile);
+            setFutureConfirmed(false);
+          }}
+          disabled={busy || savingDefault}
+          confirmation={{
+            checked: futureConfirmed,
+            onChange: setFutureConfirmed,
+            label: 'Confirm Unrestricted as the default for new sessions',
+          }}
+        />
         <button
-          disabled={busy || savingDefault || (future === defaultProfile && !defaultSaveFailed)}
+          disabled={
+            busy ||
+            savingDefault ||
+            (future === ':unrestricted' && !futureConfirmed) ||
+            (future === defaultProfile && !defaultSaveFailed)
+          }
           onClick={() => {
             setSavingDefault(true);
             setError('');
-            void saveDefault(future)
+            void saveDefault(future, futureConfirmed)
               .then(
                 () => {
                   if (mounted.current) {
                     setDefaultSaveFailed(false);
+                    setFutureConfirmed(false);
                     setMessage(
                       'New session default saved. Existing sessions keep their own permissions.',
                     );

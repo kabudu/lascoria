@@ -201,7 +201,11 @@ test('Projects: reorder, save, concurrent edits, native start and narrow layout'
     await isolate.check();
     await expect(dialog).toContainText('must be a Git repository root');
     await isolate.uncheck();
-    await dialog.getByRole('button', { name: 'Start project session', exact: true }).click();
+    await dialog.getByLabel('Permission profile', { exact: true }).selectOption(':unrestricted');
+    const startProject = dialog.getByRole('button', { name: 'Start project session', exact: true });
+    await expect(startProject).toBeDisabled();
+    await dialog.getByLabel('Confirm Unrestricted for this Project session').check();
+    await startProject.click();
     await expect(dialog.getByRole('alert')).toContainText('lost start reply');
     await dialog.getByRole('button', { name: 'Retry exact request', exact: true }).click();
     await expect(dialog.getByRole('alert')).toContainText('lost turn reply');
@@ -212,6 +216,9 @@ test('Projects: reorder, save, concurrent edits, native start and narrow layout'
         async () => (await request(directory, 'status')).sessions[0]?.state.turns?.at(-1)?.terminal,
       )
       .toBe('completed');
+    await expect(
+      page.getByRole('button', { name: 'Session permissions', exact: true }),
+    ).toContainText('Unrestricted');
     await page.locator('.project-context summary').click();
     await expect(page.locator('.project-context')).toContainText(`${longAlias} (default)`);
     await expect(page.locator('.project-context')).toContainText('revision 3');

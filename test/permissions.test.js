@@ -58,21 +58,22 @@ test('permission reads fail closed, invalidate stale/ABA confirmations and coale
   );
   assert.equal((await missing.refresh('fixture')).current, false);
 });
-test('permission catalogue admission cannot expose unrestricted or custom grants or override native exclusion', () => {
+test('Unrestricted is a built-in profile and current-session choices respect Muse availability', () => {
   assert.equal(initialProfile(), ':ask-me');
-  for (const id of [':unrestricted', 'custom', null, {}, ''])
-    assert.throws(() => initialProfile(id));
+  assert.equal(initialProfile(':unrestricted'), ':unrestricted');
+  for (const id of ['custom', null, {}, '']) assert.throws(() => initialProfile(id));
   const rows = profileChoices({
     profiles: [
       { profileId: ':read-only', available: true },
       { profileId: ':ask-me', available: false },
       { profileId: ':unrestricted', available: true },
+      { profileId: ':unrestricted', available: false },
       { profileId: 'custom', available: true },
     ],
   });
   assert.deepEqual(
     rows.map((r) => r.selectable),
-    [true, false, false, false],
+    [true, false, true, false, false],
   );
   assert.throws(() => profileChoices({ profiles: Array(101).fill({}) }), /bounds/);
 });

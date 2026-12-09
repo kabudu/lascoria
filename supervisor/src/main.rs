@@ -995,9 +995,13 @@ impl Actor {
                 ensure!(
                     matches!(
                         profile.as_str(),
-                        Some(":ask-me" | ":auto-review" | ":read-only")
+                        Some(":ask-me" | ":auto-review" | ":read-only" | ":unrestricted")
                     ),
-                    "Choose Ask me, Auto-review or Read-only"
+                    "Choose Ask me, Auto-review, Read-only or Unrestricted"
+                );
+                ensure!(
+                    profile != ":unrestricted" || params["permissionProfileConfirmed"] == true,
+                    "Confirm Unrestricted before starting this session"
                 );
             }
             if let Some(model) = params.get("modelId") {

@@ -222,7 +222,9 @@ pub async fn handle(
         if prior["requestId"] == request_id {
             ensure!(
                 prior["value"] == params["value"]
-                    && prior["expectedRevision"] == params["expectedRevision"],
+                    && prior["expectedRevision"] == params["expectedRevision"]
+                    && (prior["unrestrictedDefaultConfirmed"] == true)
+                        == (params["unrestrictedDefaultConfirmed"] == true),
                 "Presentation retry payload changed"
             );
             return Ok(prior);
@@ -231,7 +233,15 @@ pub async fn handle(
             params["expectedRevision"] == prior["revision"],
             "Presentation changed; refresh before saving"
         );
-        let row = json!({"schemaVersion":1,"revision":prior["revision"].as_u64().unwrap()+1,"value":params["value"],"requestId":request_id,"expectedRevision":params["expectedRevision"]});
+        let profile = &params["value"]["defaultPermissionProfile"];
+        let confirmed = params["unrestrictedDefaultConfirmed"] == true;
+        ensure!(
+            profile != ":unrestricted"
+                || prior["value"]["defaultPermissionProfile"] == *profile
+                || confirmed,
+            "Confirm Unrestricted before saving it as the new-session default"
+        );
+        let row = json!({"schemaVersion":1,"revision":prior["revision"].as_u64().unwrap()+1,"value":params["value"],"requestId":request_id,"expectedRevision":params["expectedRevision"],"unrestrictedDefaultConfirmed":confirmed});
         db.put("presentation", "ui", &row)?;
         return Ok(row);
     }
