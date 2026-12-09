@@ -128,7 +128,15 @@ jobs:
           cache: npm
       - name: Install Linux native libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libgstreamer-plugins-base1.0-dev
+        shell: bash
+        run: |
+          sudo apt-get update
+          # Ubuntu 22.04 ships a conflicting LLVM libunwind. See actions/runner-images#9546.
+          mapfile -t llvm_unwind < <(dpkg-query -W -f='${db:Status-Abbrev}\t${binary:Package}\n' |
+            awk '$1 == "ii" && $2 ~ /^libunwind-[0-9]+(-dev)?(:[[:alnum:]]+)?$/ {print $2 "-"}')
+          sudo apt-get install -y "${llvm_unwind[@]}" libunwind-dev \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf \
+            libxdo-dev libgstreamer-plugins-base1.0-dev
       - name: Install Rust toolchain
         run: rustup toolchain install 1.97 --profile minimal
       - run: npm ci
