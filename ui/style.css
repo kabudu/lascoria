@@ -3477,6 +3477,10 @@ dialog.settings-dialog[open] {
 .workspace-chrome > .workspace-title > :first-child {
   position: relative;
   z-index: 5;
+  /* The camera moves every card, including those that pass behind the session title. */
+  background: var(--bg);
+  border-radius: 4px;
+  box-shadow: 0 0 0 6px var(--bg);
 }
 .workspace-chrome > .workspace-title > button {
   position: relative;
