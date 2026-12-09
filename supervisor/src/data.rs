@@ -817,6 +817,7 @@ pub fn remove_archived(
                 [id],
             )?;
         }
+        transaction.execute("DELETE FROM browser_screenshots WHERE session=?1", [id])?;
         for key in [format!("draft:{id}"), format!("session-name:{id}")] {
             transaction.execute("DELETE FROM presentation WHERE id=?1", [key])?;
         }

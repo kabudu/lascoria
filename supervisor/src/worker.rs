@@ -85,7 +85,7 @@ impl Broker {
                 FramedRead::new(stdout, LinesCodec::new_with_max_length(4 * 1024 * 1024));
             let mut reason = json!({"kind":"brokerEof"});
             while let Some(frame) = frames.next().await {
-                let frame: Value =
+                let mut frame: Value =
                     match frame.ok().and_then(|line| serde_json::from_str(&line).ok()) {
                         Some(value) => value,
                         None => {
@@ -119,7 +119,7 @@ impl Broker {
                                 &database,
                                 &session,
                                 generation,
-                                frame["state"].clone(),
+                                frame["state"].take(),
                                 &Value::Null,
                                 &frame["facts"],
                             )
@@ -253,6 +253,10 @@ pub struct Worker {
     session: String,
     generation: u64,
 }
+pub struct HostOptions {
+    pub trust_workspace: bool,
+    pub computer_use: bool,
+}
 impl Worker {
     pub async fn spawn(
         node: &str,
@@ -261,20 +265,13 @@ impl Worker {
         session: String,
         generation: u64,
         pool: &tokio::sync::Mutex<Option<Arc<Broker>>>,
-        trust_workspace: bool,
+        options: HostOptions,
     ) -> Result<Self> {
         if std::env::var_os("SCH_WORKER").is_some()
             || std::env::var_os("SCH_DEDICATED_WORKERS").is_some()
         {
-            let worker = Dedicated::spawn(
-                node,
-                script,
-                db,
-                session.clone(),
-                generation,
-                trust_workspace,
-            )
-            .await?;
+            let worker =
+                Dedicated::spawn(node, script, db, session.clone(), generation, options).await?;
             return Ok(Self {
                 ready: worker.ready.clone(),
                 backend: Backend::Dedicated(Box::new(worker)),
@@ -314,7 +311,7 @@ impl Worker {
                 &session,
                 generation,
                 "open",
-                json!({"id":uuid::Uuid::new_v4().to_string(),"trustWorkspace":trust_workspace}),
+                json!({"id":uuid::Uuid::new_v4().to_string(),"trustWorkspace":options.trust_workspace,"computerUse":options.computer_use}),
             )
             .await;
         match result {
@@ -364,6 +361,7 @@ impl Worker {
                 session,
                 generation,
             } => {
+                let mut reason = json!({"kind":"contextClosed"});
                 if broker.alive() {
                     let closed = broker
                         .call(
@@ -378,14 +376,18 @@ impl Worker {
                         .as_ref()
                         .is_ok_and(|frame| frame.get("error").is_none())
                     {
-                        broker.stop().await;
+                        reason["closeUnconfirmed"] = json!(true);
+                    } else if let Ok(frame) = closed
+                        && let Some(error) = frame["result"].get("checkpointError")
+                    {
+                        reason["projectionFailure"] = error.clone();
                     }
                 }
                 crate::unsaved::interruption(
                     &broker.db.lock().unwrap(),
                     session,
                     *generation,
-                    json!({"kind":"contextClosed"}),
+                    reason,
                 );
                 broker.slots.lock().unwrap().remove(key);
             }

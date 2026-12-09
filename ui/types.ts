@@ -1,5 +1,7 @@
+import type { ViewEvent } from '@muse-code/sdk';
+
 export type Json = any;
-export type Item = import('@muse-code/sdk/dist/src/msp.js').Item & {
+export type Item = Extract<ViewEvent, { method: 'item/completed' }>['params']['item'] & {
   sourceSessionId?: string;
   [key: string]: Json;
 };
@@ -48,10 +50,13 @@ export interface SessionRow {
     turns: Json[];
     approvals: Json[];
     userInputs: Json[];
+    browserControl?: { kind: 'acquired' | 'lost'; epoch: number; bySessionId?: string };
     gaps?: Json[];
     [key: string]: Json;
   };
   handshake?: Json;
+  browserComputerUseEnabled?: boolean;
+  browserChecks?: BrowserCheck[];
 }
 export type StatusReply = Status | { unchanged: true; version: string; pid: number };
 export interface Status {
@@ -73,6 +78,21 @@ export interface Status {
   sessions: SessionRow[];
   commands: Json[];
 }
+export interface BrowserCheck {
+  turnId: string;
+  linkedTabId?: string | null;
+  sourceTurnId: string;
+  criteria?: string;
+  steps?: string[];
+  folderId?: string;
+  artifactId: string;
+  url: string;
+  observation?: {
+    outcome: 'matched' | 'notMatched' | 'unavailable';
+    button: string;
+    expected: string;
+  };
+}
 export interface Task {
   id: string;
   sessionId: string;
@@ -84,6 +104,7 @@ export interface Task {
   parentId?: string;
   childSessionId?: string;
   nativeChild?: Json;
+  browserCheck?: BrowserCheck;
   error?: { kind: string; message: string; retryable?: boolean };
 }
 /** Groups default to on once notifications are enabled. */

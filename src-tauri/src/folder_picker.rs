@@ -72,11 +72,7 @@ pub async fn pick_backup_destination(
     picker: tauri::State<'_, FolderPicker>,
     suggested: String,
 ) -> Result<Option<String>, String> {
-    let permit = picker
-        .0
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| "A file chooser is already open")?;
+    let permit = picker.acquire()?;
     let name = if suggested.len() <= 200
         && !suggested.is_empty()
         && suggested
@@ -202,19 +198,32 @@ pub async fn pick_backup_file(
     window: tauri::WebviewWindow,
     picker: tauri::State<'_, FolderPicker>,
 ) -> Result<Option<String>, String> {
-    let permit = picker
-        .0
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| "A file chooser is already open")?;
+    pick_file(
+        &window,
+        &picker,
+        "Import Lascoria backup",
+        "Lascoria backup",
+        &["sqlite"],
+    )
+    .await
+}
+
+pub async fn pick_file(
+    window: &tauri::WebviewWindow,
+    picker: &FolderPicker,
+    title: &str,
+    filter: &str,
+    extensions: &[&str],
+) -> Result<Option<String>, String> {
+    let permit = picker.acquire()?;
     let (send, receive) = oneshot::channel();
     window
         .app_handle()
         .dialog()
         .file()
-        .set_parent(&window)
-        .set_title("Import Lascoria backup")
-        .add_filter("Lascoria backup", &["sqlite"])
+        .set_parent(window)
+        .set_title(title)
+        .add_filter(filter, extensions)
         .pick_file(move |selection| {
             let _permit = permit;
             let result = selection

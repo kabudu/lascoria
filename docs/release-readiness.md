@@ -76,6 +76,19 @@ The sections below keep the detailed acceptance contract and dated evidence. Dat
 
 - [ ] Verify that sustained live traffic leaves active Muse turns and user decisions available across both former limits. Validate the signed candidate before publication and verify its public downloads and update feeds. See [implementation progress](implementation-progress.md#v071-diagnostic-traffic-patch).
 
+### v0.8.0 Muse Ember
+
+- [ ] Verify the updated stable Muse CLI, matching SDK and vendor schema fingerprint through local and hosted CI.
+- [ ] Verify Ember selection at session start and in a running workspace through the Muse catalog. Confirm the provider request uses the selected model.
+- [ ] Validate the rebuilt signed candidate packages and the Ember route with a live subscription.
+
+### Browser verification
+
+- [ ] Complete the [native Muse browser verification checklist](browser-verification.md), including an actual local preview, Attention approval, rerun, and revision-bound result on a host that grants Computer Use.
+- [ ] Complete native acceptance for saved browser steps, screenshot evidence and a two-session browser handoff.
+- [ ] Complete [dedicated preview acceptance](browser-verification.md#preview-acceptance) on Windows and Linux. The Windows desktop fix requests foreground activation from Lascoria and keeps the preview open when Attention routes its tool approval. Confirm both on the rebuilt package.
+- [ ] Complete [shared preview verification](browser-verification.md#check-a-shared-preview-with-muse) through the packaged desktop and a live Muse subscription.
+
 ## Release blockers
 
 ### R1 - Detect and install Muse during onboarding
@@ -214,6 +227,8 @@ Verified first-party contracts (15 October 2026; recheck before implementation):
 - [ ] Validate all three adapters with contract fixtures, adversarial/stale inputs and independent quality checks; then explicit BYOK live trials and native UX with active Muse turns, subagents, questions and approvals. Measure non-interference and payload disclosure as well as latency/tokens. Have the user assess the proposed interaction design before enabling automatic decisions.
 
 ### R11 - Whole-application resource efficiency review
+
+The [SDK heap and status latency checklist](resource-efficiency.md#muse-sdk-heap-and-status-latency-6-december) tracks the current follow-up.
 
 Added 15 October at the user's request. Efficiency is a release requirement. Measure the experience users actually pay for on their machines, including every descendant process; report Lascoria overhead and Muse/tool costs separately without omitting the latter from the total.
 

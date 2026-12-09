@@ -26,6 +26,7 @@ test('Stage C synthetic projection benchmark: 10 sessions, 50 nodes, paged 10000
     status.sessions[0].state.items[0].revision++;
   }, 10);
   let largestPage = 0;
+  let reviewReads = 0;
   await page.exposeFunction('benchmarkBridge', async (command: string, args: any) => {
     if (command === 'connect_supervisor') return status;
     switch (args.operation) {
@@ -38,6 +39,7 @@ test('Stage C synthetic projection benchmark: 10 sessions, 50 nodes, paged 10000
         value = args.params.value;
         return { revision, value };
       case 'review/list':
+        reviewReads++;
         return { artifacts: [], evidence: [] };
       case 'transcript': {
         const offset = args.params.offset ?? 0;
@@ -130,11 +132,13 @@ test('Stage C synthetic projection benchmark: 10 sessions, 50 nodes, paged 10000
     expect(await sceneGeometry()).toEqual(originalScene);
 
     // Native user actions, measured by production instrumentation through React commits.
+    const initialReviewReads = reviewReads;
     for (let n = 0; n < 40; n++)
       await page
         .locator('.task-node')
         .nth(n % 50)
         .press('Enter');
+    expect(reviewReads).toBe(initialReviewReads);
     const composer = page.getByRole('textbox', { name: 'New task for this session', exact: true });
     await composer.fill('/');
     const shortcuts = page.getByRole('region', { name: 'Muse shortcuts' });

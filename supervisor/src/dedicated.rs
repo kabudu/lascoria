@@ -36,7 +36,7 @@ impl Dedicated {
         db: SharedDb,
         session: String,
         generation: u64,
-        trust_workspace: bool,
+        options: crate::worker::HostOptions,
     ) -> Result<Self> {
         let mut command = lascoria_runtime::command(node);
         crate::auth::configure(&mut command, &db).await?;
@@ -52,7 +52,11 @@ impl Dedicated {
             .arg(script)
             .env(
                 "SCH_TRUST_WORKSPACE",
-                if trust_workspace { "1" } else { "0" },
+                if options.trust_workspace { "1" } else { "0" },
+            )
+            .env(
+                "SCH_COMPUTER_USE",
+                if options.computer_use { "1" } else { "0" },
             )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -88,14 +92,14 @@ impl Dedicated {
                 FramedRead::new(stdout, LinesCodec::new_with_max_length(4 * 1024 * 1024));
             let mut reason = json!({"kind":"workerEof"});
             while let Some(line) = lines.next().await {
-                let frame: Value = match line.ok().and_then(|line| serde_json::from_str(&line).ok())
-                {
-                    Some(value) => value,
-                    None => {
-                        reason = json!({"kind":"invalidWorkerFrame"});
-                        break;
-                    }
-                };
+                let mut frame: Value =
+                    match line.ok().and_then(|line| serde_json::from_str(&line).ok()) {
+                        Some(value) => value,
+                        None => {
+                            reason = json!({"kind":"invalidWorkerFrame"});
+                            break;
+                        }
+                    };
                 match frame["kind"].as_str() {
                     Some("ready" | "fatal") => {
                         if let Some(tx) = ready_tx.take() {
@@ -114,7 +118,7 @@ impl Dedicated {
                             &db.lock().unwrap(),
                             &session,
                             generation,
-                            frame["state"].clone(),
+                            frame["state"].take(),
                             &frame["event"],
                             &frame["facts"],
                         ) {

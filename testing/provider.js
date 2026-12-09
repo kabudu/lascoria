@@ -86,6 +86,21 @@ export async function provider(root, options = {}) {
                   },
                 ]
               : []),
+            ...(options.ember
+              ? [
+                  {
+                    id: 'muse-ember-1.1',
+                    object: 'model',
+                    metadata: {
+                      'muse-code': {
+                        release_date: '2025-12-01',
+                        is_hidden: false,
+                        limit: { context: 1000000, output: 1024 },
+                      },
+                    },
+                  },
+                ]
+              : []),
           ],
         }),
       );
@@ -152,6 +167,21 @@ export async function provider(root, options = {}) {
           status: 'completed',
         };
       }
+    }
+    if (
+      options.linkedBrowser &&
+      body.includes('Call the Lascoria MCP tool check_shared_preview') &&
+      !stageBSent.has('linked-browser')
+    ) {
+      stageBSent.add('linked-browser');
+      probeCall = {
+        type: 'function_call',
+        name: 'mcp__lascoria_local__check_shared_preview',
+        arguments: '{}',
+        id: 'fc_linked_browser',
+        call_id: 'call_linked_browser',
+        status: 'completed',
+      };
     }
     const id = 'resp_' + requests.length;
     const frame = (status) => ({
@@ -308,7 +338,7 @@ export async function provider(root, options = {}) {
         if (!response.destroyed) {
           emit({
             type: 'response.completed',
-            sequence_number: relayCall ? 5 : 3,
+            sequence_number: relayCall || probeCall ? 5 : 3,
             response: {
               ...frame('completed'),
               usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },

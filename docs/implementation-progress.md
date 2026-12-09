@@ -28,6 +28,16 @@ External credentials, platform access or human-trial gates will be recorded prec
 
 ## Running checklist
 
+### v0.8.0 Muse Ember 1.1
+
+The new-session and Project pickers share the `muse-ember-1.1` option. Existing sessions use Muse's current catalog and advertised reasoning-effort defaults.
+
+- [x] Resolve Meta's stable channel to Muse Code `1.4.28-R10562.1`. The artifact bootstrap verified the binary checksum and its reported build. The vendor manifest and official SDK `1.4.28` agree on fingerprint `sha256:ae5eb5f0dea7d3019da71f157f9e703120d4d43648fdd367bef9d15218e21ed5`.
+- [x] Recheck the packaged SDK text-retention patch against unchanged upstream item-store bytes. The dependency audit found no known npm vulnerabilities and only previously reviewed Rust advisory warnings.
+- [ ] Record exact-head CI and signed artifact verification on the [release candidate](https://github.com/kabudu/lascoria/pull/48).
+- [ ] Complete a short live Ember turn in an isolated subscription QA session.
+
+
 Project Mission for v0.6.0 is tracked in the [Project Mission checklist](project-mission.md), including its controlled end-to-end scenario and outstanding release acceptance.
 
 Rows keep their dated evidence. Every implemented row is in the public builds; the [status summary](release-readiness.md#status-summary-4-november) gives the current shipped / incompletely validated / planned state for each gate.

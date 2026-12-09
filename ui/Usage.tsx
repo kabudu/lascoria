@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { request } from './api';
 import { allowanceFacts, readableDuration, USAGE_STALE_MS, usageWindow } from './model';
 
-import type { SubscriptionUsage } from '@muse-code/sdk/dist/src/msp.js';
+import type { NotificationListener } from '@muse-code/sdk';
+
+type SubscriptionUsage = Parameters<NotificationListener<'usage/changed'>>[0];
 
 export interface UsageReading {
   usage: SubscriptionUsage | null;

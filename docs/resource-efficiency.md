@@ -1,5 +1,14 @@
 # Resource efficiency (R11)
 
+## Muse SDK heap and status latency (6 December)
+
+- [x] Reproduce duplicate text retention in SDK 1.4.25. In a synthetic test with 256 completed 64 KiB items, post-GC heap growth was about 32 MiB, including 16 MiB of text retained in delta accumulators.
+- [x] Drop a streamed text accumulator in the packaged SDK when a newer terminal revision supplies identical text. Preserve the original item, other streamed fields, unmatched text and stale-revision handling. Packaging verifies the upstream module hash and records the patched hash in runtime provenance. The packaged-fold regression checks active streaming, stale and duplicate terminal events, and the final item after replay. Repeating the synthetic heap probe with the packaged copy measured about 16 MiB of retained final text and zero duplicate text accumulators.
+- [x] Make the portable Echo benchmark report full and version-aware status reads separately, with p50/p95/p99 and response sizes. After the idle sample, measure full status reads during three waves of concurrent turns. A manual hosted run executes three trials per platform, with a five-minute idle observation in the first trial.
+- [x] Run the packaged benchmark smoke on macOS arm64. Full and version-aware settled reads measured 3.59 ms and 0.91 ms p95 respectively, with no errors across 600 requests. All 30 concurrent turns completed, and the 48 full status samples taken during those waves measured 378 ms p95. The one-second idle sample is a smoke check. The current and previous settled observations differed substantially in host load, so the comparison cannot establish a latency improvement.
+- [ ] Record the three-platform results and diagnose sustained full-status latency under concurrent load. The settled full-status target remains 100 ms p95. Native UI latency and long active streams need separate trials.
+- [ ] Verify sustained live heap growth with long Muse sessions and upstream the SDK fix. Final transcript items and active or unsuperseded deltas still have a memory cost.
+
 Status: first current-build baselines, macOS only, 17–18 October 2026. Windows and Linux baselines, hidden/minimised/closed-window, active-streaming, sleep/wake and live-provider workloads are still open, so the R11 gate in [release readiness](release-readiness.md) stays open.
 
 ## Method
@@ -139,3 +148,21 @@ These changes bound the amount of JSON Rust deserializes or copies on these path
 - [x] Measure isolated live subscription account overhead with zero sessions on d86fe15. Over 61 samples, the signed-in account worker and Muse host averaged 51.7 MB RSS and 0.21% of one core. The entire headless control tree averaged 62.8 MB RSS and 0.29% of one core. The signed-out control tree averaged 14.9 MB RSS and 0.06% of one core. This paired sample covers authentication polling without model requests. It excludes the GUI, physical footprint, and concurrent tasks.
 - [x] Complete five-minute signed-out packaged runtime baselines for Windows and Linux on 0b0904d. Both hosted runs passed all gates with ten echo sessions and zero errors. Windows averaged 42.8 MB control working set, 1.20 GB including Muse, and 3.44% of one core for the full tree. Linux averaged 87.3 MB control RSS, 3.00 GB including Muse, and 5.92% of one core for the full tree. Status p95 was 6.63 ms on Windows and 7.49 ms on Linux. [Hosted evidence](https://github.com/kabudu/lascoria/actions/runs/45267543756)
 - [ ] Complete Windows and Linux native GUI and hardware baselines. Repeat the macOS native observation and measure signed-in GUI use with active and waiting workloads.
+
+## v0.7.1 performance review follow-up
+
+The five-minute macOS baseline with ten idle Muse sessions measured 220 MB physical footprint for Lascoria and 860 MB for the complete process tree. Lascoria used 0.12% of one CPU core, with the full tree at 12.73%. Status reads had a 2.47 ms p95. The run used the installed release, an isolated state directory, and the Muse echo provider.
+
+- [x] Bound live transcript payloads by encoded size, split history into byte-bounded pages, and isolate oversized updates to the affected slot. The SDK fold retains the underlying data and output references.
+- [x] Maintain the latest 100 items incrementally, rebuilding after replay, gap repair or a visible revision that changes ordering. Cache turn summaries between turn events.
+- [x] Avoid reloading session-wide review data on task selection. Index the artifact lookup by session.
+- [x] Serialize Mission polling and discard reads invalidated by an action.
+- [x] Remove full session-document reads from startup lane registration and idle recovery discovery. The timings showed occasional contention, but did not establish the source of the slowest individual startup.
+
+### Independent review follow-up
+
+- The shared broker drains one write at a time and coalesces unsent state by session while retaining command acknowledgements. Closing a session can report an unavailable checkpoint without killing peers, and a close racing startup cannot return a ready session.
+- The desktop refreshes Mission when task or decision state changes. Write and delivery decisions still check current repository evidence. Full fingerprint reads use one blocking job per tree.
+- Live state updates are paced at 100 ms. The supervisor updates the session projection and matching receipts in one transaction. Account polling is less frequent once authenticated, and startup registers the new session directly.
+- Large transcript entries retain their identity and output links in the live tail. Provisional text shows the most recent segment. Transcript offsets follow the actual paginated collection.
+- The pinned SDK owns item and delta retention across the live session. This increment bounds presentation and transport queues. Long-lived SDK retention and an end-to-end latency target across platforms remain open.

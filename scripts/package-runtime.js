@@ -80,10 +80,12 @@ for (const name of [
   'broker.js',
   'auth-worker.js',
   'session-worker.js',
+  'projection-window.js',
   'permissions.js',
   'permission-probe.js',
   'runtime.js',
   'muse-version.js',
+  'browser-preview-worker.js',
 ])
   await copy(join(root, 'src', name), join(output, 'workers', name));
 await writeFile(join(output, 'package.json'), JSON.stringify({ private: true, type: 'module' }));
@@ -92,6 +94,32 @@ await cp(join(root, 'node_modules/@muse-code/sdk'), join(output, 'node_modules/@
   recursive: true,
   force: true,
 });
+// SDK 1.4.28 keeps a second copy of completed streamed text. Apply the
+// compatibility patch only to the packaged SDK and verify the upstream bytes.
+const itemStore = 'node_modules/@muse-code/sdk/dist/src/fold/item-store.js';
+const upstreamItemStore = await readFile(join(root, itemStore), 'utf8');
+if (
+  createHash('sha256').update(upstreamItemStore).digest('hex') !==
+  'f7ead88ca48f0e83da668962fb5eb0a805145d47cb9fad0e80694820134a5e78'
+)
+  throw Error('Review the Muse SDK completed-text patch for this SDK build');
+const terminalTextPatch = `        this.#items.set(item.itemId, item);
+        // A terminal revision supersedes its text deltas when it supplies
+        // exactly the same text. Keep other fields and unmatched deltas.
+        if (["completed", "failed", "cancelled", "rejected", "timedOut"].includes(item.status)) {
+            const fields = this.#deltas.get(item.itemId);
+            if (fields?.has("text") && fields.get("text") === item.text) {
+                fields.delete("text");
+                if (fields.size === 0) this.#deltas.delete(item.itemId);
+            }
+        }
+        return {
+            kind: "replaced",`;
+const patchedItemStore = upstreamItemStore.replace(
+  '        this.#items.set(item.itemId, item);\n        return {\n            kind: "replaced",',
+  terminalTextPatch,
+);
+await writeFile(join(output, itemStore), patchedItemStore);
 const nodeLicense = join(dirname(process.execPath), '../LICENSE');
 await copyFile(nodeLicense, join(output, 'NODE-LICENSE'))
   .catch(() => copyFile(join(dirname(process.execPath), 'LICENSE'), join(output, 'NODE-LICENSE')))
@@ -105,6 +133,7 @@ const sdk = JSON.parse(
 const manifest = {
   node: process.version,
   sdk: sdk.version,
+  sdkItemStoreSha256: createHash('sha256').update(patchedItemStore).digest('hex'),
   platform: process.platform,
   arch: universal ? 'universal' : process.arch,
   mode: debug ? 'debug' : 'release',

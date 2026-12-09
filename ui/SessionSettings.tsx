@@ -1,6 +1,17 @@
 import { useState } from 'react';
 import type { Json } from './types';
 
+export function InitialModelOptions() {
+  return (
+    <>
+      <option value="">Muse catalog default</option>
+      <option value="muse-wonder-1.0">Muse Wonder 1.0</option>
+      <option value="muse-spark-1.3">Muse Spark 1.3</option>
+      <option value="muse-ember-1.1">Muse Ember 1.1</option>
+    </>
+  );
+}
+
 type Props = {
   catalog: Json;
   model?: string;

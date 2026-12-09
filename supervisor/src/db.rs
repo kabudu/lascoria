@@ -11,7 +11,7 @@ pub fn now_ms() -> u128 {
 }
 
 /// Highest journal schema this supervisor reads. Newer databases and backups are refused, never downgraded.
-pub const SCHEMA_VERSION: u32 = 4;
+pub const SCHEMA_VERSION: u32 = 5;
 /// Full command records retained for review. Older terminal records can be compacted to tombstones.
 pub const JOURNAL_LIMIT: usize = 2000;
 /// Tombstones keep request identity forever; this hard bound keeps the journal finite.
@@ -47,9 +47,19 @@ impl Db {
           CREATE TABLE IF NOT EXISTS presentation(id TEXT PRIMARY KEY, value TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS artifacts(id TEXT PRIMARY KEY, value TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS evidence(id TEXT PRIMARY KEY, value TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS decisions(id TEXT PRIMARY KEY, value TEXT NOT NULL);",
+          CREATE TABLE IF NOT EXISTS decisions(id TEXT PRIMARY KEY, value TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS browser_screenshots(
+            id TEXT PRIMARY KEY, session TEXT NOT NULL, turn TEXT NOT NULL, artifact TEXT NOT NULL,
+            media TEXT NOT NULL, created INTEGER NOT NULL, image BLOB NOT NULL);
+          CREATE INDEX IF NOT EXISTS commands_muse_identity
+            ON commands(json_extract(value,'$.sessionId'), json_extract(value,'$.commandId'));
+          CREATE INDEX IF NOT EXISTS artifacts_session ON artifacts(json_extract(value,'$.sessionId'));
+          CREATE INDEX IF NOT EXISTS sessions_recoverable ON sessions(id)
+            WHERE json_extract(value,'$.lifecycle')='interrupted'
+              AND json_extract(value,'$.durability')='durable'
+              AND coalesce(json_extract(value,'$.attempts'),0)<2;",
         )?;
-        db.execute_batch("PRAGMA user_version=4;")?;
+        db.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         Ok(Self(db, uuid::Uuid::new_v4().to_string()))
     }
     /// Inspect only auth-failure IDs and command timestamps, never materialize retained transcripts.
@@ -131,6 +141,17 @@ impl Db {
         raw.map(|raw| serde_json::from_str(&raw).map_err(Into::into))
             .transpose()
     }
+    pub fn recoverable_session_ids(&self) -> Result<Vec<String>> {
+        let mut statement = self.0.prepare_cached(
+            "SELECT id FROM sessions WHERE json_extract(value,'$.lifecycle')='interrupted'
+              AND json_extract(value,'$.durability')='durable'
+              AND coalesce(json_extract(value,'$.attempts'),0)<2 ORDER BY id",
+        )?;
+        Ok(statement
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn all(&self, table: &str) -> Result<Vec<Value>> {
         if ![
             "sessions",
@@ -346,18 +367,21 @@ impl Db {
         event: &Value,
         facts: &Value,
     ) -> Result<()> {
-        let Some(mut row) = self.get("sessions", id)? else {
-            return Ok(());
-        };
-        if row["generation"] != generation || row["lifecycle"] == "archived" {
-            return Ok(());
-        }
-        row["state"] = state;
-        if row["state"].is_object() {
-            row["state"]["relayToolsAvailable"] =
+        let transaction = self.0.unchecked_transaction()?;
+        let mut state = state;
+        if state.is_object() {
+            state["relayToolsAvailable"] =
                 json!(crate::relay_identity::tools_listed(id, generation));
         }
-        self.put("sessions", id, &row)?;
+        let changed = self.0.execute(
+            "UPDATE sessions SET value=json_set(value,'$.state',json(?1))
+             WHERE id=?2 AND json_extract(value,'$.generation')=?3
+               AND json_extract(value,'$.lifecycle') IS NOT 'archived'",
+            params![state.to_string(), id, i64::try_from(generation)?],
+        )?;
+        if changed == 0 {
+            return Ok(());
+        }
         let commands_applied: HashSet<&str> = std::iter::once(event)
             .chain(facts.as_array().into_iter().flatten())
             .filter(|fact| {
@@ -386,6 +410,7 @@ impl Db {
                 self.put("commands", command["id"].as_str().unwrap(), &command)?;
             }
         }
+        transaction.commit()?;
         Ok(())
     }
 }
