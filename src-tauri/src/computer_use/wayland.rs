@@ -15,7 +15,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use uuid::Uuid;
 
 const UNAVAILABLE: &str = "This desktop could not share a window.";
@@ -26,6 +26,7 @@ struct Lease {
     id: Uuid,
     cancel: Option<oneshot::Sender<()>>,
     frames: mpsc::Sender<Frame>,
+    closed: watch::Receiver<bool>,
 }
 static LEASE: Mutex<Option<Lease>> = Mutex::new(None);
 
@@ -67,17 +68,36 @@ pub(super) async fn pick(id: Uuid) -> Result<Option<String>, String> {
     let (cancel, cancelled) = oneshot::channel();
     let (ready, started) = oneshot::channel();
     let (frames, requests) = mpsc::channel(1);
-    {
-        let mut slot = LEASE.lock().map_err(|_| UNAVAILABLE)?;
-        if slot.is_some() {
-            return Err("Stop sharing the current window first.".into());
+    let (closed, closing) = watch::channel(false);
+    tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            let mut previous = {
+                let mut slot = LEASE.lock().map_err(|_| UNAVAILABLE)?;
+                match slot.as_ref() {
+                    Some(lease) if lease.cancel.is_some() => {
+                        return Err("Stop sharing the current window first.");
+                    }
+                    Some(lease) => lease.closed.clone(),
+                    None => {
+                        *slot = Some(Lease {
+                            id,
+                            cancel: Some(cancel),
+                            frames,
+                            closed: closing,
+                        });
+                        return Ok(());
+                    }
+                }
+            };
+            // The compositor still owns the old stream until its teardown completes.
+            previous
+                .wait_for(|closed| *closed)
+                .await
+                .map_err(|_| UNAVAILABLE)?;
         }
-        *slot = Some(Lease {
-            id,
-            cancel: Some(cancel),
-            frames,
-        });
-    }
+    })
+    .await
+    .map_err(|_| "The previous share is still closing. Try again shortly.")??;
     tauri::async_runtime::spawn(async move {
         serve(id, cancelled, ready, requests).await;
         if let Ok(mut slot) = LEASE.lock()
@@ -85,6 +105,7 @@ pub(super) async fn pick(id: Uuid) -> Result<Option<String>, String> {
         {
             *slot = None;
         }
+        let _ = closed.send(true);
     });
     match tokio::time::timeout(Duration::from_secs(90), started).await {
         Ok(Ok(result)) => result

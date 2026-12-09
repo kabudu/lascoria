@@ -1,6 +1,8 @@
 # Computer Use
 
-Enable **Allow Computer Use** in Settings → Computer Use. In the task inspector, choose **Share a window** and pick **Observe** or **Interact**. On macOS, Apple’s picker asks which window to share. If interaction requires macOS permission, choose **Allow interaction…** to open the system prompt. On Windows and Linux X11, select the window by its title in the inspector and then choose the mode. On Linux Wayland, choose **Observe** and select one window in the system picker. When Muse asks for a screenshot, the image goes to the selected model provider. Share windows that are safe to show your provider. **Stop sharing** ends access without stopping the Muse session.
+Enable **Allow Computer Use** in Settings → Computer Use. If Muse needs workspace trust, review the affected workspace in the task inspector before restarting that session. Once the session is ready, **Share a window** opens the macOS or Wayland system picker directly for observation. Where interaction is available, **Share for interaction…** opens the picker with that access selected. On Windows and Linux X11, choose a window from Lascoria’s list and select **Share for observation** or **Share for interaction**.
+
+macOS asks separately for Accessibility access the first time you choose **Allow interaction…**. Muse still follows your session’s approval rules, including any required approval for a button press. When Muse requests a screenshot, it is sent to your selected model provider. Use **Stop sharing** to end the share and keep the Muse session running.
 
 ## Implementation checklist
 
@@ -16,6 +18,7 @@ Enable **Allow Computer Use** in Settings → Computer Use. In the task inspecto
 - [x] Implement Linux X11 capture and AT-SPI action. Verify observation, focus, a uniquely named GTK button, the changed screenshot and revocation in the Linux QA VM.
 - [x] Verify the full Linux native inspector and pinned Muse loop with actual window captures and a controlled provider.
 - [x] Add Wayland observation through the system picker and validate capture and revocation on GNOME.
+- [x] Open the system picker directly once setup is complete. Release unused Windows and X11 window-list handles on dismissal or expiry, and allow a new Wayland share to wait briefly for teardown.
 - [ ] Add Wayland interaction when a supported compositor API can bind input to the exact shared window.
 - [x] Validate scoped Project workspace consent with the pinned Muse session host on macOS and Linux. A stale revision or an extra folder cannot broaden the trust grant.
 

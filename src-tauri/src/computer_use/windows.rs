@@ -59,6 +59,7 @@ const NATIVE_ERROR: &str = "Windows could not access the selected window.";
 struct Windows {
     choices: Vec<(Uuid, Arc<Window>)>,
     expires: Option<Instant>,
+    expiry_task: Option<tokio::task::AbortHandle>,
     share: Option<(Uuid, Arc<Window>, bool)>,
 }
 static WINDOWS: LazyLock<Mutex<Windows>> = LazyLock::new(Mutex::default);
@@ -466,6 +467,10 @@ pub(super) async fn targets() -> Result<Vec<WindowTarget>, String> {
         .cloned()
         .map(|window| (Uuid::new_v4(), window))
         .collect();
+    if let Some(task) = state.expiry_task.take() {
+        task.abort();
+    }
+    state.expiry_task = state.choices.first().map(|(id, _)| expire_targets(*id));
     Ok(state
         .choices
         .iter()
@@ -476,6 +481,33 @@ pub(super) async fn targets() -> Result<Vec<WindowTarget>, String> {
         .collect())
 }
 
+// Target IDs are unique per enumeration. A late cancellation cannot clear
+// the choices from a newer picker or affect an active share.
+pub(super) fn discard_targets(id: Uuid) {
+    let choices = {
+        let Ok(mut state) = WINDOWS.lock() else {
+            return;
+        };
+        if !state.choices.iter().any(|(target, _)| *target == id) {
+            return;
+        }
+        state.expires = None;
+        if let Some(task) = state.expiry_task.take() {
+            task.abort();
+        }
+        std::mem::take(&mut state.choices)
+    };
+    drop(choices);
+}
+
+fn expire_targets(id: Uuid) -> tokio::task::AbortHandle {
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(45)).await;
+        discard_targets(id);
+    })
+    .abort_handle()
+}
+
 pub(super) async fn pick(
     lease: Uuid,
     interacts: bool,
@@ -483,6 +515,9 @@ pub(super) async fn pick(
 ) -> Result<Option<String>, String> {
     let window = {
         let mut state = WINDOWS.lock().map_err(|_| NATIVE_ERROR)?;
+        if let Some(task) = state.expiry_task.take() {
+            task.abort();
+        }
         if state
             .expires
             .take()

@@ -145,6 +145,10 @@ pub(crate) fn computer_use_request_accessibility(app: tauri::AppHandle) -> Resul
 pub(crate) async fn computer_use_targets(
     state: tauri::State<'_, ComputerUse>,
 ) -> Result<Vec<WindowTarget>, String> {
+    #[cfg(any(target_os = "linux", windows))]
+    static LIST: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    #[cfg(any(target_os = "linux", windows))]
+    let _listing = LIST.lock().await;
     if !preference().is_file()
         || !native::supported()
         || state
@@ -156,9 +160,21 @@ pub(crate) async fn computer_use_targets(
         return Err("Window selection is unavailable.".into());
     }
     #[cfg(any(target_os = "linux", windows))]
-    return native::targets().await;
+    {
+        native::targets().await
+    }
     #[cfg(not(any(target_os = "linux", windows)))]
-    Err("Use the system window picker.".into())
+    {
+        Err("Use the system window picker.".into())
+    }
+}
+
+#[tauri::command]
+pub(crate) fn computer_use_discard_targets(id: Uuid) {
+    #[cfg(any(target_os = "linux", windows))]
+    native::discard_targets(id);
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let _ = id;
 }
 
 #[tauri::command]

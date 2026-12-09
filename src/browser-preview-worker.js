@@ -304,12 +304,18 @@ async function run({ port, token, page }, lifetime) {
               worldName: 'lascoria-preview',
             });
             const parameters = [check.page, check.button, check.expected, check.expiresAtMillis];
-            const { result } = await send('Runtime.evaluate', {
-              contextId: executionContextId,
-              expression: `(${verifyButton.toString()})(...${JSON.stringify(parameters)})`,
-              awaitPromise: true,
-              returnByValue: true,
-            });
+            // The click handler and DOM polling run inside this one evaluation.
+            // Leave room for the worker to deliver its receipt within the five-second lease.
+            const { result } = await send(
+              'Runtime.evaluate',
+              {
+                contextId: executionContextId,
+                expression: `(${verifyButton.toString()})(...${JSON.stringify(parameters)})`,
+                awaitPromise: true,
+                returnByValue: true,
+              },
+              3500,
+            );
             if (['matched', 'notMatched'].includes(result?.value)) outcome = result.value;
           }
         } catch {

@@ -68,7 +68,6 @@ export function useComputerUse(
     error,
     enable: (enabled: boolean) => run('computer_use_set_enabled', { enabled }),
     requestAccessibility: () => run('computer_use_request_accessibility'),
-    targets: () => invoke<WindowTarget[]>('computer_use_targets'),
     share: (sessionId: string, generation: number, interacts: boolean, target?: string) =>
       run('computer_use_share', { sessionId, generation, interacts, ...(target && { target }) }),
     focus: () => run('computer_use_focus'),
@@ -136,34 +135,75 @@ export function ComputerWindowCard({
   const [windowId, setWindowId] = useState('');
   const [loadingWindows, setLoadingWindows] = useState(false);
   const [windowListError, setWindowListError] = useState('');
-  if (!computer.status?.enabled || !computer.status.supported) return null;
-  const { status, working, error } = computer;
-  if (status.sessionId && status.sessionId !== sessionId) return null;
-
-  async function loadWindows() {
+  const [listRevision, setListRevision] = useState(0);
+  const status = computer.status;
+  const listOpen =
+    choosing &&
+    toolsReady &&
+    !!status?.windowList &&
+    status.enabled &&
+    status.supported &&
+    !status.sessionId;
+  useEffect(() => {
+    if (!listOpen) return;
+    let closed = false;
+    let firstTarget: string | undefined;
+    const discard = () => {
+      if (firstTarget)
+        void invoke('computer_use_discard_targets', { id: firstTarget }).catch(() => {});
+    };
     setWindowId('');
     setWindows(undefined);
     setWindowListError('');
     setLoadingWindows(true);
-    try {
-      setWindows(await computer.targets());
-    } catch (error) {
-      setWindowListError(String(error));
-    } finally {
-      setLoadingWindows(false);
-    }
-  }
+    void invoke<WindowTarget[]>('computer_use_targets').then(
+      (choices) => {
+        firstTarget = choices[0]?.id;
+        if (closed) discard();
+        else {
+          setWindows(choices);
+          setLoadingWindows(false);
+        }
+      },
+      (error) => {
+        if (!closed) {
+          setWindowListError(String(error));
+          setLoadingWindows(false);
+        }
+      },
+    );
+    return () => {
+      closed = true;
+      discard();
+    };
+  }, [listOpen, listRevision]);
+
+  if (!status?.enabled || !status.supported) return null;
+  const { working, error } = computer;
+  if (status.sessionId && status.sessionId !== sessionId) return null;
 
   async function share(interacts: boolean) {
-    const selected = windowId || undefined;
-    if (status.windowList) {
-      setWindows(undefined);
-      setWindowId('');
-    }
-    if (await computer.share(sessionId, generation, interacts, selected)) setChoosing(false);
+    const target = status?.windowList ? windowId : undefined;
+    if (await computer.share(sessionId, generation, interacts, target)) setChoosing(false);
   }
 
-  const cannotShare = working || !ready || (status.windowList && !windowId);
+  const canInteract = !observeOnly && status.interactionSupported !== false;
+  const disclose = !toolsReady || status.windowList;
+  const cannotShare = working || !ready || (status.windowList && (!windowId || loadingWindows));
+  const interactionButton = canInteract && (
+    <button
+      disabled={cannotShare}
+      onClick={() =>
+        void (status.accessibilityAllowed ? share(true) : computer.requestAccessibility())
+      }
+    >
+      {status.accessibilityAllowed
+        ? status.windowList
+          ? 'Share for interaction'
+          : 'Share for interaction…'
+        : 'Allow interaction…'}
+    </button>
+  );
   return (
     <section className="computer-window-card" aria-label="Computer Use">
       <div className="computer-window-heading">
@@ -189,17 +229,25 @@ export function ComputerWindowCard({
             </button>
           </div>
         ) : (
-          <button
-            onClick={() => {
-              setChoosing(!choosing);
-              if (!choosing && toolsReady && status.windowList) void loadWindows();
-            }}
-            disabled={!ready || working}
-            aria-expanded={choosing}
-            aria-controls="window-share-options"
-          >
-            {working ? 'Choosing window…' : toolsReady ? 'Share a window' : 'Set up…'}
-          </button>
+          <div className="computer-window-actions">
+            <button
+              onClick={() => (disclose ? setChoosing(!choosing) : void share(false))}
+              disabled={!ready || working}
+              aria-expanded={disclose ? choosing : undefined}
+              aria-controls={disclose ? 'window-share-options' : undefined}
+            >
+              {working
+                ? 'Choosing window…'
+                : !toolsReady
+                  ? choosing
+                    ? 'Close setup'
+                    : 'Set up…'
+                  : choosing && disclose
+                    ? 'Close picker'
+                    : 'Share a window'}
+            </button>
+            {!disclose && interactionButton}
+          </div>
         )}
       </div>
       {!status.name && choosing && !toolsReady && (
@@ -246,67 +294,50 @@ export function ComputerWindowCard({
           )}
         </div>
       )}
-      {!status.name && choosing && toolsReady && (
+      {!status.name && listOpen && (
         <div id="window-share-options" className="computer-window-options">
-          {status.windowList && (
-            <>
-              <div className="computer-window-picker">
-                <div className="computer-window-picker-label">
-                  <label htmlFor="computer-window-target">Window to share</label>
-                  <button onClick={() => void loadWindows()} disabled={working || loadingWindows}>
-                    Refresh list
-                  </button>
-                </div>
-                <select
-                  id="computer-window-target"
-                  value={windowId}
-                  onChange={(event) => setWindowId(event.currentTarget.value)}
-                  disabled={!windows?.length || working}
-                >
-                  <option value="">
-                    {loadingWindows ? 'Finding windows…' : 'Choose a window'}
-                  </option>
-                  {windows?.map(({ id, title }) => (
-                    <option key={id} value={id}>
-                      {title}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {windows?.length === 0 && (
-                <p className="setting-help">Open a visible app window with a unique title.</p>
-              )}
-              {windowListError && <p role="alert">{windowListError}</p>}
-            </>
+          <div className="computer-window-picker">
+            <div className="computer-window-picker-label">
+              <label htmlFor="computer-window-target">Window to share</label>
+              <button
+                onClick={() => setListRevision((revision) => revision + 1)}
+                disabled={working || loadingWindows}
+              >
+                Refresh list
+              </button>
+            </div>
+            <select
+              id="computer-window-target"
+              value={windowId}
+              onChange={(event) => setWindowId(event.currentTarget.value)}
+              disabled={!windows?.length || working || loadingWindows}
+            >
+              <option value="">{loadingWindows ? 'Finding windows…' : 'Choose a window'}</option>
+              {windows?.map(({ id, title }) => (
+                <option key={id} value={id}>
+                  {title}
+                </option>
+              ))}
+            </select>
+          </div>
+          {windows?.length === 0 && (
+            <p className="setting-help">Open a visible app window with a unique title.</p>
           )}
-          <p className="setting-help">
-            {status.interactionSupported === false
-              ? 'Choose one window in the system picker. Muse can view it.'
-              : 'Choose what Muse can do in this window.'}
-          </p>
+          {windowListError && <p role="alert">{windowListError}</p>}
           <div className="computer-window-actions">
             <button disabled={cannotShare} onClick={() => void share(false)}>
-              Observe
+              Share for observation
             </button>
-            {!observeOnly && status.interactionSupported !== false && (
-              <button
-                disabled={cannotShare}
-                onClick={() =>
-                  void (status.accessibilityAllowed ? share(true) : computer.requestAccessibility())
-                }
-              >
-                {status.accessibilityAllowed ? 'Interact' : 'Allow interaction…'}
-              </button>
-            )}
+            {interactionButton}
           </div>
-          {!observeOnly &&
-            status.interactionSupported !== false &&
-            !status.accessibilityAllowed && (
-              <p className="setting-help">
-                To interact, allow Lascoria to control apps in macOS Privacy &amp; Security.
-              </p>
-            )}
         </div>
+      )}
+      {!status.name && !disclose && (
+        <p className="setting-help">
+          {canInteract && !status.accessibilityAllowed
+            ? 'To interact, allow Lascoria to control apps in macOS Privacy & Security.'
+            : 'Share a window lets Muse view it. Screenshots requested by Muse go to your model provider.'}
+        </p>
       )}
       {status.preview && (
         <img

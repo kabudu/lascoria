@@ -1340,7 +1340,7 @@ main {
   border-radius: 9px;
 }
 .task-surface {
-  top: 60px;
+  top: var(--topbar-height, 60px);
 }
 .surface-toolbar {
   top: 12px;
@@ -2624,6 +2624,7 @@ dialog [aria-label='Session name conflict'] {
 
 /* Native macOS pop-up buttons ignore padding until their platform appearance is removed. */
 select {
+  -webkit-appearance: none;
   appearance: none;
   min-height: 40px;
   padding-right: 34px;
@@ -3458,7 +3459,7 @@ dialog.settings-dialog[open] {
    The shell cannot scroll, so absolute positioning retains viewport geometry. */
 .workspace-chrome {
   position: absolute;
-  inset: 78px 26px auto;
+  inset: calc(var(--topbar-height, 60px) + 18px) 26px auto;
   z-index: auto;
   pointer-events: none;
   display: grid;
@@ -3495,7 +3496,7 @@ dialog.settings-dialog[open] {
 }
 @media (max-width: 1100px) {
   .workspace-chrome {
-    inset: 76px 16px auto;
+    inset: calc(var(--topbar-height, 60px) + 16px) 16px auto;
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -4986,4 +4987,62 @@ dialog.mission-dialog {
   align-items: center;
   flex-wrap: wrap;
   gap: 0.5rem;
+}
+
+/* Give wrapped app controls real vertical space before positioning the canvas. */
+@media (max-width: 1100px) {
+  .topbar {
+    height: auto;
+    min-height: 60px;
+    padding-block: 8px;
+  }
+  .top-actions {
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .banner {
+    top: calc(var(--topbar-height, 60px) + 16px);
+  }
+}
+@media (max-width: 700px) {
+  .floating-panel:not(.inspector-window) {
+    width: min(264px, 35vw);
+  }
+  .inspector-window {
+    width: min(420px, 58vw);
+  }
+  .floating-panel[aria-label='Sessions panel'] .panel-heading {
+    padding-inline: 6px;
+  }
+  .floating-panel[aria-label='Sessions panel'] .panel-heading button {
+    padding-inline: 5px;
+  }
+  .floating-panel[aria-label='Sessions panel'] .panel-handle {
+    white-space: nowrap;
+  }
+  .floating-panel[aria-label='Sessions panel'] .panel-handle > span:first-child {
+    display: none;
+  }
+}
+
+dialog.start-session-dialog[open],
+.start-session-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.start-session-fields {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px;
+}
+.start-session-actions {
+  flex-shrink: 0;
+  padding-top: 12px;
+}
+.node-window-status {
+  flex: none;
+  margin-inline-start: auto;
+  padding-inline-start: 5px;
+  color: var(--accent);
 }

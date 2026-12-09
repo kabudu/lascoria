@@ -26,6 +26,8 @@ for (const picker of ['system picker', 'window list', 'Wayland portal'] as const
     let name: string | null = null;
     let shares = 0;
     let permissionRequests = 0;
+    let listings = 0;
+    const discarded: string[] = [];
     const snapshot = {
       pid: 1,
       features: ['desktopWindowSharing'],
@@ -54,7 +56,11 @@ for (const picker of ['system picker', 'window list', 'Wayland portal'] as const
           return {};
         case 'computer_use_targets':
           expect(windowList && enabled).toBe(true);
-          return [{ id: 'editor-ticket', title: 'Fixture editor' }];
+          listings++;
+          return [{ id: `editor-ticket-${listings}`, title: 'Fixture editor' }];
+        case 'computer_use_discard_targets':
+          discarded.push(args.id);
+          return {};
         case 'computer_use_request_accessibility':
           expect(picker).toBe('system picker');
           expect(enabled).toBe(true);
@@ -66,7 +72,7 @@ for (const picker of ['system picker', 'window list', 'Wayland portal'] as const
             sessionId: session.id,
             generation: 2,
             interacts: false,
-            ...(windowList && { target: 'editor-ticket' }),
+            ...(windowList && { target: 'editor-ticket-2' }),
           });
           shares++;
           name = 'Fixture editor';
@@ -112,36 +118,62 @@ for (const picker of ['system picker', 'window list', 'Wayland portal'] as const
     await expect(setting).toBeChecked();
     await page.getByRole('button', { name: 'Close dialog' }).click();
 
-    await page.getByRole('button', { name: 'Share a window' }).click();
-    const observe = page.getByRole('button', { name: 'Observe', exact: true });
+    const share = page.getByRole('button', { name: 'Share a window', exact: true });
     if (!interactionSupported) {
-      await expect(page.getByRole('button', { name: 'Interact', exact: true })).toHaveCount(0);
-      await expect(
-        page.getByText('Choose one window in the system picker. Muse can view it.'),
-      ).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Share for interaction…' })).toHaveCount(0);
     } else if (picker === 'system picker') {
       await page.getByRole('button', { name: 'Allow interaction…' }).click();
-      await expect(page.getByRole('button', { name: 'Interact', exact: true })).toBeEnabled();
+      await expect(page.getByRole('button', { name: 'Share for interaction…' })).toBeEnabled();
       expect(permissionRequests).toBe(1);
       expect(shares).toBe(0);
     }
+    await share.click();
     if (windowList) {
+      const observe = page.getByRole('button', { name: 'Share for observation' });
       await expect(observe).toBeDisabled();
-      await page.getByLabel('Window to share').selectOption('editor-ticket');
+      const target = page.getByLabel('Window to share');
+      await expect(target.locator('option', { hasText: 'Fixture editor' })).toHaveCount(1);
+      await page.getByRole('button', { name: 'Close picker' }).click();
+      await expect.poll(() => discarded).toEqual(['editor-ticket-1']);
+      await share.click();
+      await target.selectOption('editor-ticket-2');
+      await observe.click();
     }
-    await observe.click();
     await expect(page.getByText('Fixture editor')).toBeVisible();
     await expect(page.getByText('Observe only')).toBeVisible();
     const stop = page.getByRole('button', { name: 'Window shared. Stop sharing' });
     await expect(stop).toBeVisible();
+    await page.setViewportSize({ width: 520, height: 800 });
+    if (picker === 'window list') {
+      await page.evaluate(() => {
+        document.documentElement.dataset.theme = 'dark';
+      });
+    }
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const header = document.querySelector('.topbar')!.getBoundingClientRect();
+          const chrome = document.querySelector('.workspace-chrome')!.getBoundingClientRect();
+          const actions = document.querySelector('.top-actions')!.getBoundingClientRect();
+          const inspector = document.querySelector('.inspector-window')!.getBoundingClientRect();
+          const attention = document
+            .querySelector('[aria-label="Attention panel"]')!
+            .getBoundingClientRect();
+          return (
+            header.bottom <= chrome.top &&
+            actions.bottom <= header.bottom &&
+            actions.right <= innerWidth &&
+            attention.right <= inspector.left
+          );
+        }),
+      )
+      .toBe(true);
     await page.getByRole('button', { name: 'Collapse Task inspector panel' }).click();
     await stop.click();
     await expect(stop).toHaveCount(0);
     await page.getByRole('button', { name: 'Expand Task inspector panel' }).click();
-    await expect(page.getByRole('button', { name: 'Share a window' })).toHaveAttribute(
-      'aria-expanded',
-      'false',
-    );
+    await expect(share).toBeEnabled();
+    if (windowList) await expect(share).toHaveAttribute('aria-expanded', 'false');
     expect(shares).toBe(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,

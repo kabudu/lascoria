@@ -46,6 +46,7 @@ const NATIVE_ERROR: &str = "Linux could not access the selected window.";
 struct StateSlot {
     choices: Vec<(Uuid, Arc<Window>)>,
     expires: Option<Instant>,
+    expiry_task: Option<tokio::task::AbortHandle>,
     active: Option<Share>,
 }
 
@@ -639,7 +640,38 @@ pub(super) async fn targets() -> Result<Vec<WindowTarget>, String> {
     let mut state = WINDOWS.lock().map_err(|_| NATIVE_ERROR)?;
     state.expires = Some(Instant::now() + Duration::from_secs(45));
     state.choices = choices;
+    if let Some(task) = state.expiry_task.take() {
+        task.abort();
+    }
+    state.expiry_task = state.choices.first().map(|(id, _)| expire_targets(*id));
     Ok(result)
+}
+
+// Target IDs are unique per enumeration. A late cancellation cannot clear
+// the choices from a newer picker or affect an active share.
+pub(super) fn discard_targets(id: Uuid) {
+    let choices = {
+        let Ok(mut state) = WINDOWS.lock() else {
+            return;
+        };
+        if !state.choices.iter().any(|(target, _)| *target == id) {
+            return;
+        }
+        state.expires = None;
+        if let Some(task) = state.expiry_task.take() {
+            task.abort();
+        }
+        std::mem::take(&mut state.choices)
+    };
+    drop(choices);
+}
+
+fn expire_targets(id: Uuid) -> tokio::task::AbortHandle {
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(45)).await;
+        discard_targets(id);
+    })
+    .abort_handle()
 }
 
 pub(super) async fn pick(
@@ -655,6 +687,9 @@ pub(super) async fn pick(
     }
     let window = {
         let mut state = WINDOWS.lock().map_err(|_| NATIVE_ERROR)?;
+        if let Some(task) = state.expiry_task.take() {
+            task.abort();
+        }
         if state
             .expires
             .take()
@@ -793,13 +828,32 @@ mod tests {
             std::env::var_os("LASCORIA_WINDOW_FIXTURE_RESULT").expect("isolated fixture result"),
         );
         assert!(!result.exists());
-        async fn pick_fixture(interacts: bool) -> Uuid {
-            let target = targets()
+        async fn fixture_target() -> WindowTarget {
+            targets()
                 .await
                 .unwrap()
                 .into_iter()
                 .find(|target| target.title == "Lascoria Computer Use Fixture")
-                .expect("fixture is open and visible");
+                .expect("fixture is open and visible")
+        }
+
+        let dismissed = fixture_target().await.id;
+        let refreshed = fixture_target().await.id;
+        discard_targets(dismissed);
+        assert!(
+            WINDOWS
+                .lock()
+                .unwrap()
+                .choices
+                .iter()
+                .any(|(id, _)| *id == refreshed)
+        );
+        discard_targets(refreshed);
+        assert!(WINDOWS.lock().unwrap().choices.is_empty());
+        assert!(pick(Uuid::new_v4(), false, Some(refreshed)).await.is_err());
+
+        async fn pick_fixture(interacts: bool) -> Uuid {
+            let target = fixture_target().await;
             let lease = Uuid::new_v4();
             assert_eq!(
                 pick(lease, interacts, Some(target.id)).await.unwrap(),

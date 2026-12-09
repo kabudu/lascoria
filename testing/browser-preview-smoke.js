@@ -12,7 +12,10 @@ const focusId = randomUUID();
 const pageHtml = `<!doctype html><title>Lascoria preview fixture</title>
 <main><h1>Local preview</h1><button type="button" id="check">Run check</button></main>
 <script>document.querySelector('#check').onclick = function () {
-  this.textContent = 'Passed';
+  // Include synchronous page work followed by a delayed render.
+  const render = performance.now() + 850;
+  while (performance.now() < render) {}
+  setTimeout(() => { this.textContent = 'Passed'; }, 1150);
   void fetch('/clicked', { method: 'POST' });
 };</script>`;
 let clickCount = 0;

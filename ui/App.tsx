@@ -1760,6 +1760,21 @@ export function App() {
   const showDiscovery = showActiveDiscovery || outside.length > 0 || temporary;
   const discoveryRef = useRef<HTMLElement>(null);
   const chromeRef = useRef<HTMLDivElement>(null);
+  const topbarRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const header = topbarRef.current;
+    const shell = header?.parentElement;
+    if (!header || !shell) return;
+    const measure = () =>
+      shell.style.setProperty(
+        '--topbar-height',
+        `${Math.ceil(header.getBoundingClientRect().height)}px`,
+      );
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, []);
   const [panelTopInset, setPanelTopInset] = useState(76);
   const [inspectorTopInset, setInspectorTopInset] = useState(76);
   const [panelViewportHeight, setPanelViewportHeight] = useState(window.innerHeight);
@@ -1780,6 +1795,7 @@ export function App() {
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(chrome);
+    if (topbarRef.current) observer.observe(topbarRef.current);
     window.addEventListener('resize', measure);
     return () => {
       observer.disconnect();
@@ -2049,7 +2065,7 @@ export function App() {
   );
   return (
     <div className="shell">
-      <header className="topbar">
+      <header className="topbar" ref={topbarRef}>
         <a className="wordmark" href="#workspace" aria-label="Lascoria workspace">
           <img className="brand-mark" src="/brand/lascoria-mark.svg" alt="" />
           <span className="brand-name">lascoria</span>
@@ -3288,13 +3304,20 @@ export function App() {
                                 <span className="node-activity-label" title={activity.label}>
                                   {activity.label}
                                   {cue && !blocker && ` · ${cue}`}
-                                  {computer.status?.name &&
-                                    computer.status.sessionId === session.id &&
-                                    node.turnId &&
-                                    node.turnId === session.state.activeTurnId &&
-                                    node.provenance !== 'native' &&
-                                    ' · Window shared'}
                                 </span>
+                                {computer.status?.name &&
+                                  computer.status.sessionId === session.id &&
+                                  node.turnId &&
+                                  node.turnId === session.state.activeTurnId &&
+                                  node.provenance !== 'native' && (
+                                    <span
+                                      className="node-window-status"
+                                      title="Window shared"
+                                      aria-label="Window shared"
+                                    >
+                                      Shared
+                                    </span>
+                                  )}
                               </span>
                               {activity.busy && (
                                 <span className="node-activity-rail" aria-hidden="true">
@@ -3330,7 +3353,13 @@ export function App() {
                     (session.state.approvals?.length ?? 0) || undefined
                 }
                 layout={prefs.panels?.inspector}
-                initial={{ x: window.innerWidth - 440, y: 150 }}
+                initial={{
+                  x:
+                    window.innerWidth <= 700
+                      ? window.innerWidth - Math.min(420, window.innerWidth * 0.6) - 8
+                      : window.innerWidth - 440,
+                  y: 150,
+                }}
                 onChange={(value) => panelChange('inspector', value)}
               >
                 <section className="inspector" aria-label="Selected task inspector">
@@ -4573,7 +4602,9 @@ export function App() {
               ? 'update-dialog'
               : modal === 'mission'
                 ? 'mission-dialog'
-                : undefined
+                : modal === 'start' && startKind === 'session'
+                  ? 'start-session-dialog'
+                  : undefined
         }
       >
         <div className="dialog-heading">
@@ -5042,6 +5073,7 @@ export function App() {
         {modal === 'start' &&
           (startKind === 'session' || !status.features?.includes('projects')) && (
             <form
+              className="start-session-form"
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (folderPicking || needsStartConfirmation) return;
@@ -5075,91 +5107,96 @@ export function App() {
                 }
               }}
             >
-              {status.features?.includes('sessionNames') && (
-                <label>
-                  Session name (optional)
-                  <input name="sessionName" maxLength={100} placeholder="Use the folder name" />
-                </label>
-              )}
-              <FolderPath
-                label="Existing repository path"
-                browseLabel="Browse for repository"
-                name="workspace"
-                value={startFolder}
-                onChange={setStartFolder}
-                disabled={busy}
-                onPicking={setFolderPicking}
-              />
-              <label className="row">
-                <input
-                  type="checkbox"
-                  name="isolated"
-                  defaultChecked={status.features?.includes('taskWorkspaces')}
-                  disabled={!status.features?.includes('taskWorkspaces')}
-                />{' '}
-                Create an isolated task worktree from committed HEAD
-              </label>
-              <p className="muted">
-                {status.features?.includes('taskWorkspaces')
-                  ? 'The isolated task starts from committed files. Existing uncommitted changes stay in the original checkout.'
-                  : 'This supervisor does not support isolated tasks. Restart it to enable them; this session will use the existing checkout directly.'}
-              </p>
-              <label htmlFor="session-model">Model</label>
-              <select
-                id="session-model"
-                name="model"
-                defaultValue=""
-                disabled={!status.features?.includes('modelSelection')}
-              >
-                <InitialModelOptions />
-              </select>
-              {!status.features?.includes('modelSelection') && (
-                <p className="muted">
-                  This supervisor predates model selection. Restart it to enable explicit model
-                  choices; existing sessions keep their routes.
-                </p>
-              )}
-              {status.features?.includes('sessionPermissions') && (
-                <PermissionProfileField
-                  value={startProfile}
-                  onChange={(profile) => {
-                    setStartProfile(profile);
-                    setStartProfileConfirmed(false);
-                  }}
+              <div className="start-session-fields">
+                {status.features?.includes('sessionNames') && (
+                  <label>
+                    Session name (optional)
+                    <input name="sessionName" maxLength={100} placeholder="Use the folder name" />
+                  </label>
+                )}
+                <FolderPath
+                  label="Existing repository path"
+                  browseLabel="Browse for repository"
+                  name="workspace"
+                  value={startFolder}
+                  onChange={setStartFolder}
                   disabled={busy}
-                  confirmation={{
-                    checked: startProfileConfirmed,
-                    onChange: setStartProfileConfirmed,
-                    label: 'Confirm Unrestricted for this session',
-                  }}
+                  onPicking={setFolderPicking}
                 />
-              )}
-              <label>
-                Initial task
-                <textarea
-                  name="initial"
-                  required
-                  maxLength={16000}
-                  placeholder="What should Muse work on?"
-                />
-              </label>
-              <p className="muted">
-                The default follows Muse's catalog. Explicit models require provider access;
-                failures remain visible. Model selection applies to this new session. Muse controls
-                tool permissions. Closing this window leaves the supervisor and sessions running.
-              </p>
-              <button
-                className="primary"
-                disabled={
-                  busy ||
-                  folderPicking ||
-                  needsStartConfirmation ||
-                  !runtimeReady ||
-                  (account?.managed && !account.authenticated)
-                }
-              >
-                Start session
-              </button>
+                <label className="row">
+                  <input
+                    type="checkbox"
+                    name="isolated"
+                    defaultChecked={status.features?.includes('taskWorkspaces')}
+                    disabled={!status.features?.includes('taskWorkspaces')}
+                  />{' '}
+                  Create an isolated task worktree from committed HEAD
+                </label>
+                <p className="muted">
+                  {status.features?.includes('taskWorkspaces')
+                    ? 'The isolated task starts from committed files. Existing uncommitted changes stay in the original checkout.'
+                    : 'This supervisor does not support isolated tasks. Restart it to enable them; this session will use the existing checkout directly.'}
+                </p>
+                <label htmlFor="session-model">Model</label>
+                <select
+                  id="session-model"
+                  name="model"
+                  defaultValue=""
+                  disabled={!status.features?.includes('modelSelection')}
+                >
+                  <InitialModelOptions />
+                </select>
+                {!status.features?.includes('modelSelection') && (
+                  <p className="muted">
+                    This supervisor predates model selection. Restart it to enable explicit model
+                    choices; existing sessions keep their routes.
+                  </p>
+                )}
+                {status.features?.includes('sessionPermissions') && (
+                  <PermissionProfileField
+                    value={startProfile}
+                    onChange={(profile) => {
+                      setStartProfile(profile);
+                      setStartProfileConfirmed(false);
+                    }}
+                    disabled={busy}
+                    confirmation={{
+                      checked: startProfileConfirmed,
+                      onChange: setStartProfileConfirmed,
+                      label: 'Confirm Unrestricted for this session',
+                    }}
+                  />
+                )}
+                <label>
+                  Initial task
+                  <textarea
+                    name="initial"
+                    required
+                    maxLength={16000}
+                    placeholder="What should Muse work on?"
+                  />
+                </label>
+                <p className="muted">
+                  The default follows Muse's catalog. Explicit models require provider access;
+                  failures remain visible. Model selection applies to this new session. Muse
+                  controls tool permissions. Closing this window leaves the supervisor and sessions
+                  running.
+                </p>
+              </div>
+              <div className="start-session-actions">
+                <button
+                  className="primary"
+                  disabled={
+                    busy ||
+                    folderPicking ||
+                    needsStartConfirmation ||
+                    !runtimeReady ||
+                    (account?.managed && !account.authenticated)
+                  }
+                >
+                  Start session
+                </button>
+              </div>
             </form>
           )}
         {modal === 'stop' && (

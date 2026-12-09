@@ -660,6 +660,7 @@ fn main() {
             computer_use::computer_use_request_accessibility,
             computer_use::computer_use_share,
             computer_use::computer_use_targets,
+            computer_use::computer_use_discard_targets,
             computer_use::computer_use_stop,
             computer_use::computer_use_focus,
             browser_companion::browser_preview_enabled,
