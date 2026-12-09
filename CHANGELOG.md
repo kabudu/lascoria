@@ -4,11 +4,10 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
-- Enable Computer Use in Settings and share one desktop window with a Muse session on supported macOS, Windows and Linux X11 desktops. Choose observation or window-scoped button interaction in standalone or Project sessions.
-
-- Choose Muse’s Unrestricted profile for an existing or new session, or save it as the default. The app asks you to confirm each Unrestricted launch and the separate choice to save it as your default.
-
 ## 0.8.0 - 2026-12-07
+
+- Share one desktop window with Muse. macOS, Windows and Linux X11 support observation and named button presses. Wayland supports observation through the system picker.
+- Choose Muse’s Unrestricted profile for a session or save it as the default. Lascoria asks for explicit confirmation for each Unrestricted launch and for saving it as the default.
 
 - Choose Muse Ember in new standalone or Project sessions, or switch to it from the session model picker when Muse offers it. Update the supported Muse Code and SDK pair to 1.4.28.
 - Open and focus a dedicated local browser preview from the task inspector. Let Muse check a button with one-time approval and see the result alongside the captured revision.

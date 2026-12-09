@@ -42,9 +42,12 @@ fn capture_available() -> bool {
     static AVAILABLE: OnceLock<bool> = OnceLock::new();
     *AVAILABLE.get_or_init(|| {
         gst::init().is_ok()
-            && ["pipewiresrc", "videorate", "appsink"]
+            && ["videorate", "appsink"]
                 .iter()
                 .all(|name| gst::ElementFactory::find(name).is_some())
+            && gst::ElementFactory::make("pipewiresrc")
+                .build()
+                .is_ok_and(|source| source.has_property("keepalive-time"))
     })
 }
 
@@ -105,7 +108,7 @@ async fn serve(
             .await
             .unwrap_or(false)
         {
-            return Err("Window sharing requires the GStreamer PipeWire plugin.");
+            return Err("Window sharing requires a current GStreamer PipeWire plugin.");
         }
         let bus = ashpd::zbus::Connection::session()
             .await

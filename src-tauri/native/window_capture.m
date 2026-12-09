@@ -136,6 +136,40 @@ void lascoria_window_stop(const char *leaseValue) {
     });
 }
 
+static NSData *boundedJpeg(CGImageRef image) {
+    size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
+    size_t longest = MAX(width, height);
+    if (longest == 0) return nil;
+    size_t limits[] = {longest, 720, 480, 320};
+    for (NSUInteger index = 0; index < sizeof(limits) / sizeof(limits[0]); index++) {
+        size_t limit = limits[index];
+        if (index > 0 && limit >= longest) continue;
+        CGImageRef sized = CGImageRetain(image);
+        if (limit < longest) {
+            CGImageRelease(sized);
+            size_t w = MAX(1, width * limit / longest), h = MAX(1, height * limit / longest);
+            CGColorSpaceRef color = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            if (!color) return nil;
+            CGContextRef context = CGBitmapContextCreate(NULL, w, h, 8, 0, color, kCGImageAlphaPremultipliedLast);
+            CGColorSpaceRelease(color);
+            if (!context) return nil;
+            CGContextSetInterpolationQuality(context, kCGInterpolationMedium);
+            CGContextDrawImage(context, CGRectMake(0, 0, w, h), image);
+            sized = CGBitmapContextCreateImage(context);
+            CGContextRelease(context);
+            if (!sized) return nil;
+        }
+        NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithCGImage:sized];
+        CGImageRelease(sized);
+        for (NSNumber *quality in @[@0.65, @0.4, @0.2]) {
+            NSData *data = [bitmap representationUsingType:NSBitmapImageFileTypeJPEG
+                properties:@{NSImageCompressionFactor: quality}];
+            if (data.length && data.length <= 45000) return data;
+        }
+    }
+    return nil;
+}
+
 void lascoria_window_frame(uint64_t request, const char *leaseValue, WindowReply completion) {
     NSString *lease = [NSString stringWithUTF8String:leaseValue];
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -160,16 +194,8 @@ void lascoria_window_frame(uint64_t request, const char *leaseValue, WindowReply
             state.capturing = YES;
             [SCScreenshotManager captureImageWithFilter:filter configuration:configuration
                 completionHandler:^(CGImageRef image, NSError *error) {
-                    NSData *data = nil;
                     BOOL captured = image != NULL && !error;
-                    if (captured) {
-                        NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithCGImage:image];
-                        for (NSNumber *quality in @[@0.65, @0.4, @0.2]) {
-                            data = [bitmap representationUsingType:NSBitmapImageFileTypeJPEG
-                                properties:@{NSImageCompressionFactor: quality}];
-                            if (data.length && data.length <= 45000) break;
-                        }
-                    }
+                    NSData *data = captured ? boundedJpeg(image) : nil;
                     dispatch_async(dispatch_get_main_queue(), ^{
                         state.capturing = NO;
                         NSString *encoded = nil;
@@ -194,8 +220,16 @@ void lascoria_window_active(uint64_t request, const char *leaseValue, WindowRepl
         if (@available(macOS 15.2, *)) {
             LascoriaWindowCapture *state = capture();
             if (state.filter && [state.lease isEqualToString:lease]) {
-                reply(completion, request, state.accessibilityWindow ? @"interact" : @"observe");
-                return;
+                NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+                    kCGWindowListOptionIncludingWindow, state.windowID));
+                NSDictionary *window = windows.firstObject;
+                if (windows.count == 1 &&
+                    [window[(__bridge NSString *)kCGWindowOwnerPID] intValue] == state.owner &&
+                    (!state.interacts || AXIsProcessTrusted())) {
+                    reply(completion, request, state.accessibilityWindow ? @"interact" : @"observe");
+                    return;
+                }
+                [state clear];
             }
         }
         reply(completion, request, nil);
@@ -209,6 +243,26 @@ bool lascoria_window_accessibility_allowed(void) {
 void lascoria_window_request_accessibility(void) {
     NSDictionary *options = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES};
     (void)AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+}
+
+API_AVAILABLE(macos(15.2))
+static BOOL focusWindow(AXUIElementRef window, pid_t owner) {
+    NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:owner];
+    if (!app) return NO;
+    if (!app.active) {
+        [NSApp yieldActivationToApplication:app];
+        if (![app activateFromApplication:NSRunningApplication.currentApplication options:0]) {
+            // Assistive input may invoke the user-facing button while Lascoria
+            // is not active. Activate only the already verified window's owner.
+            AXUIElementRef application = AXUIElementCreateApplication(owner);
+            if (!application) return NO;
+            AXUIElementSetMessagingTimeout(application, 0.12f);
+            AXError status = AXUIElementSetAttributeValue(application, kAXFrontmostAttribute, kCFBooleanTrue);
+            CFRelease(application);
+            if (status != kAXErrorSuccess) return NO;
+        }
+    }
+    return AXUIElementPerformAction(window, kAXRaiseAction) == kAXErrorSuccess;
 }
 
 void lascoria_window_control(uint64_t request, const char *leaseValue,
@@ -227,10 +281,7 @@ void lascoria_window_control(uint64_t request, const char *leaseValue,
                     if (same && label) {
                         success = label.length && pressWindowButton(window, label);
                     } else if (same) {
-                        NSRunningApplication *app = [NSRunningApplication
-                            runningApplicationWithProcessIdentifier:state.owner];
-                        success = [app activateWithOptions:0] &&
-                            AXUIElementPerformAction(window, kAXRaiseAction) == kAXErrorSuccess;
+                        success = focusWindow(window, state.owner);
                     }
                     CFRelease(window);
                     if (success) {

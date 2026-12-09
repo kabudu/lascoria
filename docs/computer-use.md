@@ -9,7 +9,8 @@ Enable **Allow Computer Use** in Settings → Computer Use. In the task inspecto
 - [x] Implement a single named button press using macOS Accessibility. Require an unchanged observation and consume its ID before dispatch to prevent replay.
 - [x] Route Muse desktop action requests through existing Attention and label the specific button. Read-only rejects presses; Ask me, Auto-review and Unrestricted use Muse's tool approval path.
 - [x] Keep model-observed outcomes available as native transcript entries. The existing Evidence form can link a user attestation to the inspected revision and source item.
-- [ ] Verify the full picker grant, capture, exact-window focus and button action in an isolated native macOS trial. Confirm the effective profile behavior with Muse and run a live model observation and action.
+- [x] Verify the macOS picker grant, native capture, named button press and revocation with a live Muse provider in an isolated Ask me session.
+- [ ] Verify exact-window focus in the native macOS app.
 - [x] Implement Windows Graphics Capture and UI Automation for a single selected window. Cross-build the Windows QA package and validate the inspector’s window selection.
 - [x] Verify Windows capture, focus, button approval and revocation in the native app on the laptop.
 - [x] Implement Linux X11 capture and AT-SPI action. Verify observation, focus, a uniquely named GTK button, the changed screenshot and revocation in the Linux QA VM.
@@ -20,7 +21,7 @@ Enable **Allow Computer Use** in Settings → Computer Use. In the task inspecto
 
 ## Validation
 
-Native macOS QA checked the Settings layout in a narrow window, the enable switch, the inspector's workspace trust disclosure, the transition back to the same session after Muse restarted, the two share modes and the picker timeout. On macOS 27, the signed QA build recognised the system Accessibility grant after relaunch. The native picker needs a separate interactive trial on the revised window match.
+Native macOS QA checked the Settings layout in a narrow window, the enable switch, the inspector's workspace trust disclosure, the transition back to the same session after Muse restarted, the two share modes and the picker timeout. On macOS 27, the signed QA build recognised the system Accessibility grant after relaunch. The revised exact-window match accepted the selected AppKit fixture. Signed-in Muse Wonder requested two native screenshots and one named button press through three separate Allow once decisions. The fixture changed to “Check passed” after exactly one press, Muse reported the same text, and Stop sharing removed the preview. The separate Focus window action needs a native rerun.
 
 A controlled endpoint with the pinned Muse SDK carried two synthetic JPEG observations through the authenticated session helper around one simulated button press. Ask me produced an explicit button-press approval. A separate controlled Read-only trial delivered a screenshot without granting an interaction. These trials validate transport and policy with a simulated desktop.
 
