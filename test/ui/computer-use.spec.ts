@@ -1,10 +1,11 @@
 import { expect, test } from '@playwright/test';
 
-for (const picker of ['system picker', 'window list'] as const) {
+for (const picker of ['system picker', 'window list', 'Wayland portal'] as const) {
   test(`Computer Use stays quiet when off and can stop a share from the header (${picker})`, async ({
     page,
   }) => {
     const windowList = picker === 'window list';
+    const interactionSupported = picker !== 'Wayland portal';
     const session = {
       id: 'window-qa',
       displayName: 'Window sharing QA',
@@ -24,6 +25,7 @@ for (const picker of ['system picker', 'window list'] as const) {
     let enabled = false;
     let name: string | null = null;
     let shares = 0;
+    let permissionRequests = 0;
     const snapshot = {
       pid: 1,
       features: ['desktopWindowSharing'],
@@ -40,7 +42,8 @@ for (const picker of ['system picker', 'window list'] as const) {
             enabled,
             supported: true,
             windowList,
-            accessibilityAllowed: true,
+            interactionSupported,
+            accessibilityAllowed: picker !== 'system picker' || permissionRequests > 0,
             interacts: false,
             sessionId: name && session.id,
             name,
@@ -52,6 +55,11 @@ for (const picker of ['system picker', 'window list'] as const) {
         case 'computer_use_targets':
           expect(windowList && enabled).toBe(true);
           return [{ id: 'editor-ticket', title: 'Fixture editor' }];
+        case 'computer_use_request_accessibility':
+          expect(picker).toBe('system picker');
+          expect(enabled).toBe(true);
+          permissionRequests++;
+          return {};
         case 'computer_use_share':
           expect(enabled).toBe(true);
           expect(args).toEqual({
@@ -106,6 +114,17 @@ for (const picker of ['system picker', 'window list'] as const) {
 
     await page.getByRole('button', { name: 'Share a window' }).click();
     const observe = page.getByRole('button', { name: 'Observe', exact: true });
+    if (!interactionSupported) {
+      await expect(page.getByRole('button', { name: 'Interact', exact: true })).toHaveCount(0);
+      await expect(
+        page.getByText('Choose one window in the system picker. Muse can view it.'),
+      ).toBeVisible();
+    } else if (picker === 'system picker') {
+      await page.getByRole('button', { name: 'Allow interaction…' }).click();
+      await expect(page.getByRole('button', { name: 'Interact', exact: true })).toBeEnabled();
+      expect(permissionRequests).toBe(1);
+      expect(shares).toBe(0);
+    }
     if (windowList) {
       await expect(observe).toBeDisabled();
       await page.getByLabel('Window to share').selectOption('editor-ticket');

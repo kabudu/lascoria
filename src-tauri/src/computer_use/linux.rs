@@ -551,10 +551,11 @@ async fn accessible_frame(
 }
 
 pub(super) fn supported() -> bool {
-    std::env::var_os("WAYLAND_DISPLAY").is_none()
-        && std::env::var("XDG_SESSION_TYPE").as_deref() != Ok("wayland")
-        && std::env::var("DISPLAY")
-            .is_ok_and(|display| display.starts_with(':') || display.starts_with("unix:"))
+    if super::wayland::is_wayland() {
+        return super::wayland::supported();
+    }
+    std::env::var("DISPLAY")
+        .is_ok_and(|display| display.starts_with(':') || display.starts_with("unix:"))
 }
 
 pub(super) fn accessibility_allowed() -> bool {
@@ -562,6 +563,9 @@ pub(super) fn accessibility_allowed() -> bool {
 }
 
 pub(super) async fn targets() -> Result<Vec<WindowTarget>, String> {
+    if super::wayland::is_wayland() {
+        return Err("Use the system window picker.".into());
+    }
     let windows = x_request(|| {
         let display = Arc::new(Display::open()?);
         let x = &display.x;
@@ -643,6 +647,12 @@ pub(super) async fn pick(
     interacts: bool,
     target: Option<Uuid>,
 ) -> Result<Option<String>, String> {
+    if super::wayland::is_wayland() {
+        if interacts || target.is_some() {
+            return Err("Use the system window picker to observe a window.".into());
+        }
+        return super::wayland::pick(lease).await;
+    }
     let window = {
         let mut state = WINDOWS.lock().map_err(|_| NATIVE_ERROR)?;
         if state
@@ -712,6 +722,9 @@ fn shared(lease: Uuid) -> Option<(Arc<Window>, Option<Arc<AccessibleWindow>>)> {
 }
 
 pub(super) async fn frame(lease: Uuid) -> Result<Option<String>, String> {
+    if super::wayland::is_wayland() {
+        return super::wayland::frame(lease).await;
+    }
     let Some((window, _)) = shared(lease) else {
         return Ok(None);
     };
@@ -719,6 +732,9 @@ pub(super) async fn frame(lease: Uuid) -> Result<Option<String>, String> {
 }
 
 pub(super) async fn scope(lease: Uuid) -> Result<Option<String>, String> {
+    if super::wayland::is_wayland() {
+        return Ok(super::wayland::active(lease).then(|| "observe".to_owned()));
+    }
     let Some((window, access)) = shared(lease) else {
         return Ok(None);
     };
@@ -747,6 +763,10 @@ pub(super) async fn control(lease: Uuid, label: Option<&str>) -> Result<bool, St
 }
 
 pub(super) fn stop(lease: Uuid) {
+    if super::wayland::is_wayland() {
+        super::wayland::stop(lease);
+        return;
+    }
     let mut removed = None;
     if let Ok(mut state) = WINDOWS.lock()
         && state.active.as_ref().is_some_and(|share| share.id == lease)

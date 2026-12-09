@@ -36,8 +36,13 @@ update-acceptance = []
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "=0.14.3", features = ["screencast"] }
 atspi = { version = "=0.30.0", default-features = false, features = ["connection", "proxies", "zbus"] }
 base64 = "0.22"
+futures-util = { version = "0.3", default-features = false }
+gstreamer = "=0.25.4"
+gstreamer-app = "=0.25.2"
+gstreamer-video = "=0.25.4"
 jpeg-encoder = "0.7"
 x11rb = { version = "=0.14.0", features = ["composite", "res"] }
 

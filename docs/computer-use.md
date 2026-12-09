@@ -1,6 +1,6 @@
 # Computer Use
 
-Enable **Allow Computer Use** in Settings → Computer Use. In the task inspector, choose **Share a window** and pick **Observe** or **Interact**. On macOS, Apple’s picker asks which window to share. On Windows and Linux X11, select the window by its title in the inspector and then choose the mode. When Muse asks for a screenshot, the image goes to the selected model provider. Share windows that are safe to show your provider. **Stop sharing** ends access without stopping the Muse session.
+Enable **Allow Computer Use** in Settings → Computer Use. In the task inspector, choose **Share a window** and pick **Observe** or **Interact**. On macOS, Apple’s picker asks which window to share. If interaction requires macOS permission, choose **Allow interaction…** to open the system prompt. On Windows and Linux X11, select the window by its title in the inspector and then choose the mode. On Linux Wayland, choose **Observe** and select one window in the system picker. When Muse asks for a screenshot, the image goes to the selected model provider. Share windows that are safe to show your provider. **Stop sharing** ends access without stopping the Muse session.
 
 ## Implementation checklist
 
@@ -14,7 +14,8 @@ Enable **Allow Computer Use** in Settings → Computer Use. In the task inspecto
 - [x] Verify Windows capture, focus, button approval and revocation in the native app on the laptop.
 - [x] Implement Linux X11 capture and AT-SPI action. Verify observation, focus, a uniquely named GTK button, the changed screenshot and revocation in the Linux QA VM.
 - [x] Verify the full Linux native inspector and pinned Muse loop with actual window captures and a controlled provider.
-- [ ] Add Wayland window sharing once the compositor can bind capture and interaction to the same window.
+- [x] Add Wayland observation through the system picker and validate capture and revocation on GNOME.
+- [ ] Add Wayland interaction when a supported compositor API can bind input to the exact shared window.
 - [x] Validate scoped Project workspace consent with the pinned Muse session host on macOS and Linux. A stale revision or an extra folder cannot broaden the trust grant.
 
 ## Validation
@@ -31,9 +32,11 @@ On the Debian ARM64 QA VM, Lascoria rendered in WebKitGTK under Xvfb and Openbox
 
 The Rust supervisor brokers one pending request for one shared window. A request must originate from the owning active, current Muse session. Capture frames stay in memory in Lascoria. Muse and the selected model provider may retain a requested image as part of the conversation.
 
-On macOS 15.2 or later, the desktop holds an operating-system capture grant. Interaction requires macOS Accessibility permission. The adapter binds the ScreenCaptureKit window to an accessibility window only when both independently identify one standard window for the same process and their bounds agree. Apps with ambiguous accessibility windows can still be shared for observation.
+On macOS 15.2 or later, the desktop holds an operating-system capture grant. Interaction requires macOS Accessibility permission. The adapter binds the ScreenCaptureKit window to an accessibility window only when the process exposes one standard Accessibility window and its bounds uniquely match the selected Window Server window. Apps with ambiguous accessibility windows can still be shared for observation.
 
 On Windows, Windows Graphics Capture binds one capture item to the selected top-level window. UI Automation resolves the same native handle and owning process. On Linux X11, XComposite captures the selected window’s redirected content. The X server identifies its owner and AT-SPI must identify one matching window in that process. The Windows and X11 choosers omit ambiguous titles. All platforms refuse ambiguous buttons and recheck the window before the action. A fresh screenshot is needed to verify the result.
+
+On Wayland, the compositor grants one window stream through the ScreenCast portal. Lascoria uses the restricted PipeWire connection and keeps the share only until it ends. This requires a desktop portal that supports window sharing and a GStreamer PipeWire plugin, commonly packaged as `gstreamer1.0-pipewire`. Wayland offers Observe only. Interaction and focus require a way to identify the same window in the compositor’s input API.
 
 Window sharing requires the Lascoria tools to be available in the Muse session. When Muse needs workspace trust, Lascoria shows the scope and waits for your choice before restarting the idle session. For a Project, the grant is for the primary workspace. Extra Project folders keep their existing trust settings.
 

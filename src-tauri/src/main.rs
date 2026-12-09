@@ -657,6 +657,7 @@ fn main() {
             open_browser_preview,
             computer_use::computer_use_status,
             computer_use::computer_use_set_enabled,
+            computer_use::computer_use_request_accessibility,
             computer_use::computer_use_share,
             computer_use::computer_use_targets,
             computer_use::computer_use_stop,

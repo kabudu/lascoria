@@ -3,7 +3,7 @@
 
 // The returned ref is owned by the caller. Public macOS APIs do not attach a
 // Quartz window ID to an AX element. Only bind when both independently identify
-// a single standard window for the same process and their bounds agree.
+// the same standard window for a process and its bounds match uniquely.
 static AXUIElementRef retainExactWindow(CGWindowID identifier, pid_t owner);
 static BOOL pressWindowButton(AXUIElementRef window, NSString *label);
 
@@ -17,17 +17,25 @@ static AXUIElementRef retainExactWindow(CGWindowID identifier, pid_t owner) {
     if (!AXIsProcessTrusted() || owner <= 1) return NULL;
     NSArray *quartz = CFBridgingRelease(CGWindowListCopyWindowInfo(
         kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    NSMutableArray<NSValue *> *candidates = [NSMutableArray new];
     CGRect target = CGRectNull;
     for (NSDictionary *window in quartz) {
         if ([window[(__bridge NSString *)kCGWindowOwnerPID] intValue] != owner ||
             [window[(__bridge NSString *)kCGWindowLayer] intValue] != 0) continue;
-        if ([window[(__bridge NSString *)kCGWindowNumber] unsignedIntValue] != identifier ||
-            !CGRectIsNull(target)) return NULL;
         NSDictionary *bounds = window[(__bridge NSString *)kCGWindowBounds];
-        if (!bounds || !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds, &target))
+        CGRect rect;
+        if (!bounds || !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds, &rect))
             return NULL;
+        [candidates addObject:[NSValue valueWithRect:NSRectFromCGRect(rect)]];
+        if ([window[(__bridge NSString *)kCGWindowNumber] unsignedIntValue] == identifier) target = rect;
     }
-    if (CGRectIsNull(target)) return NULL;
+    if (CGRectIsNull(target) || CGRectIsEmpty(target)) return NULL;
+    // The window server also lists app-owned auxiliary surfaces, including menus.
+    // Reject only when another Quartz surface could be the same AX window.
+    NSUInteger matches = 0;
+    for (NSValue *candidate in candidates) {
+        if (CGRectEqualToRect(target, NSRectToCGRect(candidate.rectValue)) && ++matches > 1) return NULL;
+    }
 
     AXUIElementRef app = AXUIElementCreateApplication(owner);
     if (!app) return NULL;

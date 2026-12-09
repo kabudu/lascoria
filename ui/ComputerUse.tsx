@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 type WindowStatus = {
   supported: boolean;
   windowList?: boolean;
+  interactionSupported?: boolean;
   enabled: boolean;
   sessionId: string | null;
   name: string | null;
@@ -66,6 +67,7 @@ export function useComputerUse(
     working,
     error,
     enable: (enabled: boolean) => run('computer_use_set_enabled', { enabled }),
+    requestAccessibility: () => run('computer_use_request_accessibility'),
     targets: () => invoke<WindowTarget[]>('computer_use_targets'),
     share: (sessionId: string, generation: number, interacts: boolean, target?: string) =>
       run('computer_use_share', { sessionId, generation, interacts, ...(target && { target }) }),
@@ -90,7 +92,11 @@ export function ComputerUseSettings({ computer }: { computer: ReturnType<typeof 
       </label>
       <p className="setting-help" id="computer-use-help">
         {computer.status?.supported
-          ? 'Let Muse observe or interact with one desktop window you choose to share. When Muse requests a screenshot, it is sent to your selected model provider. Turning this off stops any current share.'
+          ? `${
+              computer.status.interactionSupported === false
+                ? 'Let Muse observe one desktop window you choose to share.'
+                : 'Let Muse observe or interact with one desktop window you choose to share.'
+            } When Muse requests a screenshot, it is sent to your selected model provider. Turning this off stops any current share.`
           : 'Window sharing is unavailable on this desktop.'}
       </p>
       {computer.error && <p role="alert">{computer.error}</p>}
@@ -273,26 +279,33 @@ export function ComputerWindowCard({
               {windowListError && <p role="alert">{windowListError}</p>}
             </>
           )}
-          <p className="setting-help">Choose what Muse can do in this window.</p>
+          <p className="setting-help">
+            {status.interactionSupported === false
+              ? 'Choose one window in the system picker. Muse can view it.'
+              : 'Choose what Muse can do in this window.'}
+          </p>
           <div className="computer-window-actions">
             <button disabled={cannotShare} onClick={() => void share(false)}>
               Observe
             </button>
-            {!observeOnly && (
+            {!observeOnly && status.interactionSupported !== false && (
               <button
-                disabled={cannotShare || !status.accessibilityAllowed}
-                onClick={() => void share(true)}
+                disabled={cannotShare}
+                onClick={() =>
+                  void (status.accessibilityAllowed ? share(true) : computer.requestAccessibility())
+                }
               >
-                Interact
+                {status.accessibilityAllowed ? 'Interact' : 'Allow interaction…'}
               </button>
             )}
           </div>
-          {!observeOnly && !status.accessibilityAllowed && (
-            <p className="setting-help">
-              To interact, allow Lascoria in System Settings → Privacy &amp; Security →
-              Accessibility.
-            </p>
-          )}
+          {!observeOnly &&
+            status.interactionSupported !== false &&
+            !status.accessibilityAllowed && (
+              <p className="setting-help">
+                To interact, allow Lascoria to control apps in macOS Privacy &amp; Security.
+              </p>
+            )}
         </div>
       )}
       {status.preview && (

@@ -21,6 +21,7 @@ struct Share {
 pub(crate) struct Status {
     supported: bool,
     window_list: bool,
+    interaction_supported: bool,
     enabled: bool,
     session_id: Option<String>,
     name: Option<String>,
@@ -39,6 +40,13 @@ fn preference() -> std::path::PathBuf {
     super::directory().join("computer-use-enabled")
 }
 
+fn uses_wayland_portal() -> bool {
+    #[cfg(target_os = "linux")]
+    return wayland::is_wayland();
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
 #[tauri::command]
 pub(crate) fn computer_use_status(
     state: tauri::State<'_, ComputerUse>,
@@ -51,7 +59,8 @@ pub(crate) fn computer_use_status(
     let share = slot.as_ref();
     Ok(Status {
         supported: native::supported(),
-        window_list: cfg!(any(target_os = "linux", windows)),
+        window_list: cfg!(any(target_os = "linux", windows)) && !uses_wayland_portal(),
+        interaction_supported: !uses_wayland_portal(),
         accessibility_allowed: native::accessibility_allowed(),
         interacts: share.is_some_and(|share| share.interacts),
         enabled: preference().is_file(),
@@ -117,6 +126,22 @@ pub(crate) async fn computer_use_stop(state: tauri::State<'_, ComputerUse>) -> R
 }
 
 #[tauri::command]
+pub(crate) fn computer_use_request_accessibility(app: tauri::AppHandle) -> Result<(), String> {
+    if !preference().is_file() || !native::supported() {
+        return Err("Enable Computer Use in Settings first.".into());
+    }
+    #[cfg(target_os = "macos")]
+    return app
+        .run_on_main_thread(native::request_accessibility)
+        .map_err(|_| "Could not open the macOS permission prompt.".into());
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        Err("This desktop does not offer a separate permission prompt.".into())
+    }
+}
+
+#[tauri::command]
 pub(crate) async fn computer_use_targets(
     state: tauri::State<'_, ComputerUse>,
 ) -> Result<Vec<WindowTarget>, String> {
@@ -145,10 +170,12 @@ pub(crate) async fn computer_use_share(
     target: Option<Uuid>,
 ) -> Result<(), String> {
     let id = Uuid::new_v4();
+    if interacts && uses_wayland_portal() {
+        return Err("This desktop supports observing a shared window.".into());
+    }
     if interacts && !native::accessibility_allowed() {
         return Err(
-            "Allow Lascoria in System Settings → Privacy & Security → Accessibility to interact."
-                .into(),
+            "Allow Lascoria to control apps in macOS Privacy & Security, then try again.".into(),
         );
     }
     let session_id = Uuid::parse_str(&session_id)
@@ -323,6 +350,7 @@ mod native {
         fn lascoria_window_supported() -> bool;
         fn lascoria_window_pick(request: u64, lease: *const c_char, interacts: bool, reply: Reply);
         fn lascoria_window_accessibility_allowed() -> bool;
+        fn lascoria_window_request_accessibility();
         fn lascoria_window_control(
             request: u64,
             lease: *const c_char,
@@ -378,6 +406,11 @@ mod native {
     pub(super) fn accessibility_allowed() -> bool {
         // SAFETY: The permission query takes no pointers and does not prompt.
         unsafe { lascoria_window_accessibility_allowed() }
+    }
+
+    pub(super) fn request_accessibility() {
+        // SAFETY: The request has no pointers or shared state and runs on the main thread.
+        unsafe { lascoria_window_request_accessibility() };
     }
 
     pub(super) async fn pick(
@@ -442,6 +475,10 @@ mod native;
 #[cfg(target_os = "linux")]
 #[path = "computer_use/linux.rs"]
 mod native;
+
+#[cfg(target_os = "linux")]
+#[path = "computer_use/wayland.rs"]
+mod wayland;
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 mod native {

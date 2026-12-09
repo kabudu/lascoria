@@ -206,6 +206,11 @@ bool lascoria_window_accessibility_allowed(void) {
     return AXIsProcessTrusted();
 }
 
+void lascoria_window_request_accessibility(void) {
+    NSDictionary *options = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES};
+    (void)AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+}
+
 void lascoria_window_control(uint64_t request, const char *leaseValue,
                              const char *labelValue, WindowReply completion) {
     NSString *lease = [NSString stringWithUTF8String:leaseValue];
