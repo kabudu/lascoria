@@ -20,12 +20,19 @@ struct Share {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Status {
     supported: bool,
+    window_list: bool,
     enabled: bool,
     session_id: Option<String>,
     name: Option<String>,
     preview: Option<String>,
     interacts: bool,
     accessibility_allowed: bool,
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct WindowTarget {
+    id: Uuid,
+    title: String,
 }
 
 fn preference() -> std::path::PathBuf {
@@ -44,6 +51,7 @@ pub(crate) fn computer_use_status(
     let share = slot.as_ref();
     Ok(Status {
         supported: native::supported(),
+        window_list: cfg!(any(target_os = "linux", windows)),
         accessibility_allowed: native::accessibility_allowed(),
         interacts: share.is_some_and(|share| share.interacts),
         enabled: preference().is_file(),
@@ -80,7 +88,7 @@ pub(crate) async fn computer_use_set_enabled(
     let path = preference();
     if enabled {
         if !native::supported() {
-            return Err("Window sharing requires macOS 15.2 or later.".into());
+            return Err("Window sharing is unavailable on this desktop.".into());
         }
         std::fs::create_dir_all(super::directory())
             .and_then(|_| std::fs::File::create(path))
@@ -109,11 +117,32 @@ pub(crate) async fn computer_use_stop(state: tauri::State<'_, ComputerUse>) -> R
 }
 
 #[tauri::command]
+pub(crate) async fn computer_use_targets(
+    state: tauri::State<'_, ComputerUse>,
+) -> Result<Vec<WindowTarget>, String> {
+    if !preference().is_file()
+        || !native::supported()
+        || state
+            .0
+            .lock()
+            .map_err(|_| "Window sharing unavailable")?
+            .is_some()
+    {
+        return Err("Window selection is unavailable.".into());
+    }
+    #[cfg(any(target_os = "linux", windows))]
+    return native::targets().await;
+    #[cfg(not(any(target_os = "linux", windows)))]
+    Err("Use the system window picker.".into())
+}
+
+#[tauri::command]
 pub(crate) async fn computer_use_share(
     state: tauri::State<'_, ComputerUse>,
     session_id: String,
     generation: u64,
     interacts: bool,
+    target: Option<Uuid>,
 ) -> Result<(), String> {
     let id = Uuid::new_v4();
     if interacts && !native::accessibility_allowed() {
@@ -143,7 +172,7 @@ pub(crate) async fn computer_use_share(
         });
     }
     let result = async {
-        let Some(name) = native::pick(id, interacts).await? else {
+        let Some(name) = native::pick(id, interacts, target).await? else {
             return Ok(false);
         };
         if interacts && native::scope(id).await?.as_deref() != Some("interact") {
@@ -351,7 +380,14 @@ mod native {
         unsafe { lascoria_window_accessibility_allowed() }
     }
 
-    pub(super) async fn pick(lease: Uuid, interacts: bool) -> Result<Option<String>, String> {
+    pub(super) async fn pick(
+        lease: Uuid,
+        interacts: bool,
+        target: Option<Uuid>,
+    ) -> Result<Option<String>, String> {
+        if target.is_some() {
+            return Err("Use the system window picker.".into());
+        }
         call(lease, Duration::from_secs(90), |id, lease, reply| {
             // SAFETY: Native code copies the lease before returning and replies by numeric ID.
             unsafe { lascoria_window_pick(id, lease, interacts, reply) }
@@ -399,7 +435,15 @@ mod native {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+#[path = "computer_use/windows.rs"]
+mod native;
+
+#[cfg(target_os = "linux")]
+#[path = "computer_use/linux.rs"]
+mod native;
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 mod native {
     use uuid::Uuid;
     pub(super) const fn supported() -> bool {
@@ -408,7 +452,7 @@ mod native {
     pub(super) fn accessibility_allowed() -> bool {
         false
     }
-    pub(super) async fn pick(_: Uuid, _: bool) -> Result<Option<String>, String> {
+    pub(super) async fn pick(_: Uuid, _: bool, _: Option<Uuid>) -> Result<Option<String>, String> {
         Err("Window sharing is unavailable on this operating system".into())
     }
     pub(super) async fn frame(_: Uuid) -> Result<Option<String>, String> {

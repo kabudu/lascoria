@@ -137,6 +137,31 @@ test(
     if (started.effortPreset.reasoningEffort)
       assert.equal(started.state.reasoningEffort, started.effortPreset.reasoningEffort);
 
+    const trust = {
+      sessionId,
+      workspace: started.workspace,
+      trusted: true,
+      projectId: input.id,
+      projectRevision: 1,
+      generation: started.generation,
+    };
+    await assert.rejects(
+      request(directory, 'relay/workspaceTrust', { ...trust, projectRevision: 2 }, 'trust-stale'),
+      /workspace changed/i,
+    );
+    await assert.rejects(
+      request(directory, 'relay/workspaceTrust', { ...trust, workspace: api }, 'trust-extra'),
+      /workspace changed/i,
+    );
+    const trusted = await request(directory, 'relay/workspaceTrust', trust, 'trust-primary');
+    assert.equal(trusted.status, 'applied');
+    const trustedSession = (
+      await until(status, (s) => s.sessions[0].state.relayToolsAvailable === true)
+    ).sessions[0];
+    assert.equal(trustedSession.state.relayWorkspaceTrusted, true);
+    assert.equal(trustedSession.generation, started.generation + 1);
+    assert.deepEqual(trustedSession.projectContext.folders, started.projectContext.folders);
+
     // Only the supervisor attaches model-visible notes and roots; a caller cannot.
     for (const field of ['projectNote', 'workspaceRoots'])
       await assert.rejects(
@@ -171,6 +196,11 @@ test(
     await finished(2);
     assert.equal((await status()).sessions[0].projectContextPending, undefined);
     assert.equal(occurrences(model.requests.at(-1)), 1, 'the brief is not repeated');
+    if (['darwin', 'linux', 'win32'].includes(process.platform)) {
+      const tools = JSON.stringify(JSON.parse(model.requests.at(-1)).tools);
+      assert.match(tools, /"name":"(?:mcp__lascoria_local__)?observe_shared_window"/);
+      assert.match(tools, /"name":"(?:mcp__lascoria_local__)?press_shared_window_button"/);
+    }
 
     const applyText = 'Use the Docs folder too';
     const applied = await request(

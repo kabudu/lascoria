@@ -1,6 +1,6 @@
 # Computer Use
 
-Enable **Allow Computer Use** in Settings → Computer Use. In the task inspector, choose **Share a window**, pick **Observe** or **Interact**, and select one window in the operating-system picker. When Muse asks for a screenshot, the image goes to the selected model provider. Share windows that are safe to show your provider. **Stop sharing** ends access without stopping the Muse session.
+Enable **Allow Computer Use** in Settings → Computer Use. In the task inspector, choose **Share a window** and pick **Observe** or **Interact**. On macOS, Apple’s picker asks which window to share. On Windows and Linux X11, select the window by its title in the inspector and then choose the mode. When Muse asks for a screenshot, the image goes to the selected model provider. Share windows that are safe to show your provider. **Stop sharing** ends access without stopping the Muse session.
 
 ## Implementation checklist
 
@@ -10,8 +10,12 @@ Enable **Allow Computer Use** in Settings → Computer Use. In the task inspecto
 - [x] Route Muse desktop action requests through existing Attention and label the specific button. Read-only rejects presses; Ask me, Auto-review and Unrestricted use Muse's tool approval path.
 - [x] Keep model-observed outcomes available as native transcript entries. The existing Evidence form can link a user attestation to the inspected revision and source item.
 - [ ] Verify the full picker grant, capture, exact-window focus and button action in an isolated native macOS trial. Confirm the effective profile behavior with Muse and run a live model observation and action.
-- [ ] Implement and validate Windows and Linux window capture and action adapters.
-- [ ] Validate Project-session availability with the supported Muse trust and per-session tools path.
+- [x] Implement Windows Graphics Capture and UI Automation for a single selected window. Cross-build the Windows QA package and validate the inspector’s window selection.
+- [ ] Run the Windows capture, focus, button and revocation trial on the laptop.
+- [x] Implement Linux X11 capture and AT-SPI action. Verify observation, focus, a uniquely named GTK button, the changed screenshot and revocation in the Linux QA VM.
+- [x] Verify the full Linux native inspector and pinned Muse loop with actual window captures and a controlled provider.
+- [ ] Add Wayland window sharing once the compositor can bind capture and interaction to the same window.
+- [x] Validate scoped Project workspace consent with the pinned Muse session host on macOS and Linux. A stale revision or an extra folder cannot broaden the trust grant.
 
 ## Validation
 
@@ -19,12 +23,16 @@ Native macOS QA checked the Settings layout in a narrow window, the enable switc
 
 A controlled endpoint with the pinned Muse SDK carried two synthetic JPEG observations through the authenticated session helper around one simulated button press. Ask me produced an explicit button-press approval. A separate controlled Read-only trial delivered a screenshot without granting an interaction. These trials validate transport and policy with a simulated desktop.
 
+On the Debian ARM64 QA VM, Lascoria rendered in WebKitGTK under Xvfb and Openbox. With Ask me selected, the pinned Muse host requested two screenshots and one GTK button press. The provider was a controlled loopback endpoint. The fixture confirmed exactly one press, and the next screenshot showed the changed state. The header stop control removed the thumbnail and ended the share. The separate native adapter fixture proved Observe cannot press, focus uses the original window, and revocation refuses further actions.
+
 ## Capture and interaction
 
-The desktop holds a macOS 15.2 or newer operating-system capture grant. The Rust supervisor brokers one pending request for one shared window. A request must originate from the owning active, current Muse session. Capture frames stay in memory in Lascoria. Muse and the selected model provider may retain a requested image as part of the conversation.
+The Rust supervisor brokers one pending request for one shared window. A request must originate from the owning active, current Muse session. Capture frames stay in memory in Lascoria. Muse and the selected model provider may retain a requested image as part of the conversation.
 
-Interaction requires macOS Accessibility permission. The macOS APIs used here expose a ScreenCaptureKit window ID and a separate accessibility window reference. The adapter binds them only when both independently identify one standard window for the same process and their bounds agree. It repeats that check before focusing the window or pressing a button. Apps with multiple candidate windows can still be shared for observation. The adapter sends a named accessibility action to the matching button. It can report whether the OS accepted that press, and a new observation is required to check the outcome.
+On macOS 15.2 or later, the desktop holds an operating-system capture grant. Interaction requires macOS Accessibility permission. The adapter binds the ScreenCaptureKit window to an accessibility window only when both independently identify one standard window for the same process and their bounds agree. Apps with ambiguous accessibility windows can still be shared for observation.
 
-Window sharing requires the Lascoria tools to be available in the Muse session. If Muse needs to trust a standalone workspace to load its tools, Lascoria shows the scope and waits for your choice before restarting that idle session.
+On Windows, Windows Graphics Capture binds one capture item to the selected top-level window. UI Automation resolves the same native handle and owning process. On Linux X11, XComposite captures the selected window’s redirected content. The X server identifies its owner and AT-SPI must identify one matching window in that process. The Windows and X11 choosers omit ambiguous titles. All platforms refuse ambiguous buttons and recheck the window before the action. A fresh screenshot is needed to verify the result.
+
+Window sharing requires the Lascoria tools to be available in the Muse session. When Muse needs workspace trust, Lascoria shows the scope and waits for your choice before restarting the idle session. For a Project, the grant is for the primary workspace. Extra Project folders keep their existing trust settings.
 
 A click and a successful test are separate facts. Review the result and use the Evidence tab to attach an attestation to the saved revision and the relevant Muse transcript entry.

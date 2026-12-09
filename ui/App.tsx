@@ -3441,6 +3441,13 @@ export function App() {
                   </div>
                   {session.lifecycle !== 'archived' && task?.provenance !== 'native' && (
                     <ComputerWindowCard
+                      key={JSON.stringify([
+                        session.id,
+                        session.generation,
+                        session.workspace,
+                        session.projectContext?.revision,
+                        !!session.projectContextPending,
+                      ])}
                       computer={computer}
                       sessionId={session.id}
                       generation={session.generation}
@@ -3450,18 +3457,27 @@ export function App() {
                       }
                       toolsReady={session.state.relayToolsAvailable === true}
                       workspace={session.workspace}
+                      project={!!session.projectContext}
+                      projectChangePending={!!session.projectContextPending}
                       trustWorkspace={
-                        !session.projectContext && status.features?.includes('relayWorkspaceTrust')
+                        status.features?.includes('relayWorkspaceTrust')
                           ? () =>
                               mutate('relay/workspaceTrust', {
                                 sessionId: session.id,
                                 workspace: session.workspace,
                                 trusted: true,
+                                ...(session.projectContext && {
+                                  projectId: session.projectContext.id,
+                                  projectRevision: session.projectContext.revision,
+                                  generation: session.generation,
+                                }),
                               })
                           : undefined
                       }
                       canTrust={
-                        !session.state.activeTurnId && (session.state.turns?.length ?? 0) > 0
+                        !session.state.activeTurnId &&
+                        !session.projectContextPending &&
+                        (session.state.turns?.length ?? 0) > 0
                       }
                     />
                   )}

@@ -176,7 +176,7 @@ test(
         'local_peers',
         'read_messages',
         'send_message',
-        ...(process.platform === 'darwin'
+        ...(['darwin', 'linux', 'win32'].includes(process.platform)
           ? ['observe_shared_window', 'press_shared_window_button']
           : []),
       ],

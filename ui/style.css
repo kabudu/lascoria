@@ -4924,7 +4924,7 @@ dialog.mission-dialog {
   gap: 0.6rem 0.85rem;
 }
 
-.computer-window-heading > div {
+.computer-window-title {
   min-inline-size: 0;
   display: grid;
   gap: 0.16rem;
@@ -4954,6 +4954,31 @@ dialog.mission-dialog {
   margin: 0;
   font-size: 0.82rem;
   line-height: 1.45;
+}
+
+.computer-window-picker {
+  display: grid;
+  gap: 0.25rem;
+  min-inline-size: 0;
+}
+
+.computer-window-picker-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.computer-window-picker-label label {
+  margin: 0;
+}
+
+.computer-window-picker-label button {
+  border-color: transparent;
+  background: transparent;
+  color: var(--accent);
+  font-size: 0.82rem;
+  padding: 0.2rem 0.35rem;
 }
 
 .computer-window-actions {

@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 
 type WindowStatus = {
   supported: boolean;
+  windowList?: boolean;
   enabled: boolean;
   sessionId: string | null;
   name: string | null;
@@ -10,6 +11,8 @@ type WindowStatus = {
   interacts: boolean;
   accessibilityAllowed: boolean;
 };
+
+type WindowTarget = { id: string; title: string };
 
 export function useComputerUse(
   featureAvailable: boolean,
@@ -48,8 +51,10 @@ export function useComputerUse(
     setError('');
     try {
       await invoke(command, args);
+      return true;
     } catch (e) {
       setError(String(e));
+      return false;
     } finally {
       await read(includePreview);
       setWorking(false);
@@ -61,8 +66,9 @@ export function useComputerUse(
     working,
     error,
     enable: (enabled: boolean) => run('computer_use_set_enabled', { enabled }),
-    share: (sessionId: string, generation: number, interacts: boolean) =>
-      run('computer_use_share', { sessionId, generation, interacts }),
+    targets: () => invoke<WindowTarget[]>('computer_use_targets'),
+    share: (sessionId: string, generation: number, interacts: boolean, target?: string) =>
+      run('computer_use_share', { sessionId, generation, interacts, ...(target && { target }) }),
     focus: () => run('computer_use_focus'),
     stop: () => run('computer_use_stop'),
   };
@@ -85,7 +91,7 @@ export function ComputerUseSettings({ computer }: { computer: ReturnType<typeof 
       <p className="setting-help" id="computer-use-help">
         {computer.status?.supported
           ? 'Let Muse observe or interact with one desktop window you choose to share. When Muse requests a screenshot, it is sent to your selected model provider. Turning this off stops any current share.'
-          : 'Desktop window sharing is available on macOS 15.2 or later.'}
+          : 'Window sharing is unavailable on this desktop.'}
       </p>
       {computer.error && <p role="alert">{computer.error}</p>}
     </section>
@@ -100,6 +106,8 @@ export function ComputerWindowCard({
   observeOnly,
   toolsReady,
   workspace,
+  project,
+  projectChangePending,
   trustWorkspace,
   canTrust,
 }: {
@@ -110,19 +118,50 @@ export function ComputerWindowCard({
   observeOnly: boolean;
   toolsReady: boolean;
   workspace: string;
+  project: boolean;
+  projectChangePending: boolean;
   trustWorkspace?: () => Promise<unknown>;
   canTrust: boolean;
 }) {
   const [choosing, setChoosing] = useState(false);
   const [trusting, setTrusting] = useState(false);
   const [trustError, setTrustError] = useState('');
+  const [windows, setWindows] = useState<WindowTarget[]>();
+  const [windowId, setWindowId] = useState('');
+  const [loadingWindows, setLoadingWindows] = useState(false);
+  const [windowListError, setWindowListError] = useState('');
   if (!computer.status?.enabled || !computer.status.supported) return null;
   const { status, working, error } = computer;
   if (status.sessionId && status.sessionId !== sessionId) return null;
+
+  async function loadWindows() {
+    setWindowId('');
+    setWindows(undefined);
+    setWindowListError('');
+    setLoadingWindows(true);
+    try {
+      setWindows(await computer.targets());
+    } catch (error) {
+      setWindowListError(String(error));
+    } finally {
+      setLoadingWindows(false);
+    }
+  }
+
+  async function share(interacts: boolean) {
+    const selected = windowId || undefined;
+    if (status.windowList) {
+      setWindows(undefined);
+      setWindowId('');
+    }
+    if (await computer.share(sessionId, generation, interacts, selected)) setChoosing(false);
+  }
+
+  const cannotShare = working || !ready || (status.windowList && !windowId);
   return (
     <section className="computer-window-card" aria-label="Computer Use">
       <div className="computer-window-heading">
-        <div>
+        <div className="computer-window-title">
           <strong>{status.name ?? 'Desktop window'}</strong>
           <span className="muted">
             {status.name
@@ -145,7 +184,10 @@ export function ComputerWindowCard({
           </div>
         ) : (
           <button
-            onClick={() => setChoosing(!choosing)}
+            onClick={() => {
+              setChoosing(!choosing);
+              if (!choosing && toolsReady && status.windowList) void loadWindows();
+            }}
             disabled={!ready || working}
             aria-expanded={choosing}
             aria-controls="window-share-options"
@@ -159,11 +201,17 @@ export function ComputerWindowCard({
           {trustWorkspace ? (
             <>
               <p className="setting-help">
-                Trust {workspace} to load Muse tools. This also lets Muse load the folder’s hooks,
-                skills and tool servers, which can run code or make network requests.
+                Trust {project ? 'this Project session’s primary workspace' : 'this workspace'}{' '}
+                <strong>{workspace}</strong> to load Muse tools. This can also run hooks, skills and
+                tool servers from the workspace or its enclosing repository.
+                {project && ' Extra Project folders keep their existing trust settings.'}
               </p>
               {!canTrust && (
-                <p className="setting-help">Finish a task before restarting this session.</p>
+                <p className="setting-help">
+                  {projectChangePending
+                    ? 'Apply or discard the pending Project folder changes first.'
+                    : 'Finish a task before restarting this session.'}
+                </p>
               )}
               <div className="computer-window-actions">
                 <button
@@ -194,18 +242,46 @@ export function ComputerWindowCard({
       )}
       {!status.name && choosing && toolsReady && (
         <div id="window-share-options" className="computer-window-options">
+          {status.windowList && (
+            <>
+              <div className="computer-window-picker">
+                <div className="computer-window-picker-label">
+                  <label htmlFor="computer-window-target">Window to share</label>
+                  <button onClick={() => void loadWindows()} disabled={working || loadingWindows}>
+                    Refresh list
+                  </button>
+                </div>
+                <select
+                  id="computer-window-target"
+                  value={windowId}
+                  onChange={(event) => setWindowId(event.currentTarget.value)}
+                  disabled={!windows?.length || working}
+                >
+                  <option value="">
+                    {loadingWindows ? 'Finding windows…' : 'Choose a window'}
+                  </option>
+                  {windows?.map(({ id, title }) => (
+                    <option key={id} value={id}>
+                      {title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {windows?.length === 0 && (
+                <p className="setting-help">Open a visible app window with a unique title.</p>
+              )}
+              {windowListError && <p role="alert">{windowListError}</p>}
+            </>
+          )}
           <p className="setting-help">Choose what Muse can do in this window.</p>
           <div className="computer-window-actions">
-            <button
-              disabled={working || !ready}
-              onClick={() => void computer.share(sessionId, generation, false)}
-            >
+            <button disabled={cannotShare} onClick={() => void share(false)}>
               Observe
             </button>
             {!observeOnly && (
               <button
-                disabled={working || !ready || !status.accessibilityAllowed}
-                onClick={() => void computer.share(sessionId, generation, true)}
+                disabled={cannotShare || !status.accessibilityAllowed}
+                onClick={() => void share(true)}
               >
                 Interact
               </button>

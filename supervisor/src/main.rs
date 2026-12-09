@@ -534,18 +534,26 @@ impl Actor {
                 let mut row = self.row(session)?;
                 workspace::idle(&self.db, &row)?;
                 ensure!(
-                    row["lifecycle"] == "connected" && row["projectContext"].is_null(),
-                    "Workspace trust is available for connected single-folder sessions"
+                    row["lifecycle"] == "connected" && row["projectContextPending"].is_null(),
+                    "Reconnect this session and settle any Project folder changes before reviewing workspace trust"
                 );
                 let workspace = row["workspace"].as_str().context("Workspace required")?;
                 let trust = params["trusted"]
                     .as_bool()
                     .context("Trust choice required")?;
+                let mut expected =
+                    json!({"sessionId":session,"workspace":workspace,"trusted":trust});
+                if let Some(project) = row.get("projectContext") {
+                    expected["projectId"] = project["id"].clone();
+                    expected["projectRevision"] = project["revision"].clone();
+                    expected["generation"] = row["generation"].clone();
+                }
                 ensure!(
-                    params == json!({"sessionId":session,"workspace":workspace,"trusted":trust}),
+                    params == expected,
                     "The workspace changed. Review the folder before continuing"
                 );
                 if trust {
+                    projects::check_session(&row).await?;
                     workspace::check_trusted_root(&row)?;
                     let reply = self.workers.get_mut(session).context("Muse host unavailable")?
                         .call(json!({"id":Uuid::new_v4().to_string(),"operation":"workspaceTrustScope",
