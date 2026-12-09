@@ -3355,8 +3355,8 @@ export function App() {
                 layout={prefs.panels?.inspector}
                 initial={{
                   x:
-                    window.innerWidth <= 700
-                      ? window.innerWidth - Math.min(420, window.innerWidth * 0.6) - 8
+                    window.innerWidth <= 720
+                      ? window.innerWidth - Math.min(420, window.innerWidth * 0.58) - 8
                       : window.innerWidth - 440,
                   y: 150,
                 }}

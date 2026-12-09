@@ -5004,7 +5004,7 @@ dialog.mission-dialog {
     top: calc(var(--topbar-height, 60px) + 16px);
   }
 }
-@media (max-width: 700px) {
+@media (max-width: 720px) {
   .floating-panel:not(.inspector-window) {
     width: min(264px, 35vw);
   }
