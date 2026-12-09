@@ -126,11 +126,13 @@ function browserPipe(process, onEvent) {
         return reject(new Error('The preview browser exceeded its request budget.'));
       }
       const id = ++nextId;
-      const timer = setTimeout(() => finish({ error: true }), timeout);
+      const timer = setTimeout(() => finish({ timedOut: true }), timeout);
       function finish(message) {
         clearTimeout(timer);
         pending.delete(id);
-        if (message.error) reject(new Error(`The preview browser could not complete ${method}.`));
+        if (message.timedOut) reject(new Error(`The preview browser timed out during ${method}.`));
+        else if (message.error)
+          reject(new Error(`The preview browser could not complete ${method}.`));
         else resolve(message.result);
       }
       pending.set(id, finish);
@@ -209,7 +211,8 @@ async function run({ port, token, page }, lifetime) {
     await send('Page.enable');
     await send('Page.setDownloadBehavior', { behavior: 'deny' });
     await send('Fetch.enable', { patterns: [{ resourceType: 'Document' }] });
-    const navigation = await send('Page.navigate', { url: page });
+    // A cold renderer and local dev server can need longer for the initial document to commit.
+    const navigation = await send('Page.navigate', { url: page }, 8000);
     frameId = navigation.frameId;
     if (navigation.errorText) throw new Error('The preview address could not be opened.');
     async function targetPage() {

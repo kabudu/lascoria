@@ -26,6 +26,8 @@ let allowClick = false;
 const server = createServer(async (request, response) => {
   try {
     if (request.url === '/preview' && request.method === 'GET') {
+      // A slow first document must not inherit the short deadline used for interactive commands.
+      await delay(2300);
       response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(pageHtml);
       return;
     }
