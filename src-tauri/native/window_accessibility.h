@@ -13,6 +13,18 @@ static id axAttribute(AXUIElementRef element, CFStringRef name) {
     return CFBridgingRelease(value);
 }
 
+static CGRect windowBounds(AXUIElementRef element) {
+    id position = axAttribute(element, kAXPositionAttribute);
+    id size = axAttribute(element, kAXSizeAttribute);
+    CGPoint origin;
+    CGSize dimensions;
+    if (!position || !size || CFGetTypeID((__bridge CFTypeRef)position) != AXValueGetTypeID() ||
+        CFGetTypeID((__bridge CFTypeRef)size) != AXValueGetTypeID() ||
+        !AXValueGetValue((__bridge AXValueRef)position, kAXValueCGPointType, &origin) ||
+        !AXValueGetValue((__bridge AXValueRef)size, kAXValueCGSizeType, &dimensions)) return CGRectNull;
+    return (CGRect){origin, dimensions};
+}
+
 static AXUIElementRef retainExactWindow(CGWindowID identifier, pid_t owner) {
     if (!AXIsProcessTrusted() || owner <= 1) return NULL;
     NSArray *quartz = CFBridgingRelease(CGWindowListCopyWindowInfo(
@@ -40,24 +52,33 @@ static AXUIElementRef retainExactWindow(CGWindowID identifier, pid_t owner) {
     AXUIElementRef app = AXUIElementCreateApplication(owner);
     if (!app) return NULL;
     AXUIElementSetMessagingTimeout(app, 0.12f);
-    NSArray *windows = axAttribute(app, kAXWindowsAttribute);
+    CFIndex count = 0;
+    CFArrayRef values = NULL;
+    AXError status = AXUIElementGetAttributeValueCount(app, kAXWindowsAttribute, &count);
+    if (status == kAXErrorSuccess && count > 0 && count <= 64) {
+        status = AXUIElementCopyAttributeValues(app, kAXWindowsAttribute, 0, count, &values);
+    }
     CFRelease(app);
-    if (![windows isKindOfClass:NSArray.class] || windows.count != 1) return NULL;
-    AXUIElementRef element = (__bridge AXUIElementRef)windows.firstObject;
-    if (CFGetTypeID(element) != AXUIElementGetTypeID()) return NULL;
-    AXUIElementSetMessagingTimeout(element, 0.12f);
-    if (![axAttribute(element, kAXSubroleAttribute) isEqual:(__bridge NSString *)kAXStandardWindowSubrole])
-        return NULL;
-    id position = axAttribute(element, kAXPositionAttribute);
-    id size = axAttribute(element, kAXSizeAttribute);
-    CGPoint origin;
-    CGSize dimensions;
-    if (!position || !size || CFGetTypeID((__bridge CFTypeRef)position) != AXValueGetTypeID() ||
-        CFGetTypeID((__bridge CFTypeRef)size) != AXValueGetTypeID() ||
-        !AXValueGetValue((__bridge AXValueRef)position, kAXValueCGPointType, &origin) ||
-        !AXValueGetValue((__bridge AXValueRef)size, kAXValueCGSizeType, &dimensions) ||
-        !CGRectEqualToRect(target, (CGRect){origin, dimensions})) return NULL;
-    return CFRetain(element);
+    NSArray *windows = CFBridgingRelease(values);
+    if (status != kAXErrorSuccess || count <= 0 || windows.count != (NSUInteger)count) return NULL;
+    AXUIElementRef match = NULL;
+    NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 0.45;
+    for (id candidate in windows) {
+        if (NSProcessInfo.processInfo.systemUptime >= deadline) return NULL;
+        AXUIElementRef element = (__bridge AXUIElementRef)candidate;
+        if (CFGetTypeID(element) != AXUIElementGetTypeID()) return NULL;
+        AXUIElementSetMessagingTimeout(element, 0.12f);
+        id subrole = axAttribute(element, kAXSubroleAttribute);
+        if (subrole && ![subrole isEqual:(__bridge NSString *)kAXStandardWindowSubrole]) continue;
+        CGRect bounds = windowBounds(element);
+        if (CGRectIsNull(bounds)) return NULL;
+        if (CGRectEqualToRect(target, bounds)) {
+            if (match || !subrole) return NULL;
+            match = element;
+        }
+    }
+    if (match && NSProcessInfo.processInfo.systemUptime < deadline) return CFRetain(match);
+    return NULL;
 }
 
 static BOOL pressWindowButton(AXUIElementRef window, NSString *label) {

@@ -149,14 +149,17 @@ async fn serve(
                 )
                 .await
                 .map_err(|_| UNAVAILABLE)?;
-            let request = match portal.start(&session, None, Default::default()).await {
-                Ok(request) => request,
+            let response = match portal
+                .start(&session, None, Default::default())
+                .await
+                .and_then(|request| request.response())
+            {
+                Ok(response) => response,
                 Err(ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled)) => {
                     return Ok(None);
                 }
                 Err(_) => return Err(UNAVAILABLE),
             };
-            let response = request.response().map_err(|_| UNAVAILABLE)?;
             let stream = single_window(response.streams())
                 .ok_or("Your desktop did not return a single window.")?;
             let (node, serial) = (stream.pipe_wire_node_id(), stream.pipewire_serial());
@@ -173,9 +176,9 @@ async fn serve(
         };
         let opened = tokio::select! {
             biased;
-            _ = &mut cancelled => return Ok(None),
-            _ = closed.next() => return Ok(None),
+            _ = &mut cancelled => Ok(None),
             result = prepare => result,
+            _ = closed.next() => Ok(None),
         };
         let capture = match opened {
             Ok(Some(capture)) => capture,
@@ -332,13 +335,17 @@ impl Capture {
         let pixels = frame.plane_data(0).ok()?;
         // Read packed RGB directly so the capture backend's crop is preserved
         // and a colour conversion never touches the unused part of the surface.
-        let (bytes, [red, green, blue]) = match info.format() {
-            VideoFormat::Bgrx | VideoFormat::Bgra => (4, [2, 1, 0]),
-            VideoFormat::Rgbx | VideoFormat::Rgba => (4, [0, 1, 2]),
-            VideoFormat::Xrgb | VideoFormat::Argb => (4, [1, 2, 3]),
-            VideoFormat::Xbgr | VideoFormat::Abgr => (4, [3, 2, 1]),
-            VideoFormat::Rgb => (3, [0, 1, 2]),
-            VideoFormat::Bgr => (3, [2, 1, 0]),
+        let (bytes, [red, green, blue], alpha) = match info.format() {
+            VideoFormat::Bgrx => (4, [2, 1, 0], None),
+            VideoFormat::Bgra => (4, [2, 1, 0], Some(3)),
+            VideoFormat::Rgbx => (4, [0, 1, 2], None),
+            VideoFormat::Rgba => (4, [0, 1, 2], Some(3)),
+            VideoFormat::Xrgb => (4, [1, 2, 3], None),
+            VideoFormat::Argb => (4, [1, 2, 3], Some(0)),
+            VideoFormat::Xbgr => (4, [3, 2, 1], None),
+            VideoFormat::Abgr => (4, [3, 2, 1], Some(0)),
+            VideoFormat::Rgb => (3, [0, 1, 2], None),
+            VideoFormat::Bgr => (3, [2, 1, 0], None),
             _ => return None,
         };
         if stride < width * bytes
@@ -348,10 +355,11 @@ impl Capture {
         }
         // Some compositors allocate a larger surface and mark the current window
         // extent with crop metadata. Respect it before downsampling the image.
-        let (left, top, width, height) = window_rect(
-            (width, height),
-            buffer.meta::<VideoCropMeta>().map(|meta| meta.rect()),
-        )?;
+        let crop = buffer.meta::<VideoCropMeta>().map(|meta| meta.rect());
+        let (left, top, width, height) = match (crop, alpha) {
+            (None, Some(alpha)) => visible_rect(pixels, stride, (width, height), alpha),
+            _ => window_rect((width, height), crop)?,
+        };
         let longest = width.max(height);
         for limit in [960, 720, 480, 320] {
             let scale = limit.min(longest);
@@ -381,6 +389,35 @@ impl Capture {
     }
 }
 
+// Some portal backends use a transparent surround on the window surface
+// without supplying crop metadata. Use alpha rather than removing black pixels.
+fn visible_rect(
+    pixels: &[u8],
+    stride: usize,
+    (width, height): (usize, usize),
+    alpha: usize,
+) -> (usize, usize, usize, usize) {
+    let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
+    for y in 0..height {
+        let row = &pixels[y * stride..y * stride + width * 4];
+        let mut opaque = row.chunks_exact(4).map(|pixel| pixel[alpha] != 0);
+        if let Some(first) = opaque.position(|visible| visible) {
+            left = left.min(first);
+            top = top.min(y);
+            right = right.max(
+                opaque
+                    .rposition(|visible| visible)
+                    .map_or(first, |last| first + 1 + last),
+            );
+            bottom = y;
+        }
+    }
+    if left == width {
+        return (0, 0, width, height);
+    }
+    (left, top, right - left + 1, bottom - top + 1)
+}
+
 fn window_rect(
     (frame_width, frame_height): (usize, usize),
     crop: Option<(u32, u32, u32, u32)>,
@@ -404,7 +441,16 @@ impl Drop for Capture {
 
 #[cfg(test)]
 mod tests {
-    use super::window_rect;
+    use super::{visible_rect, window_rect};
+
+    #[test]
+    fn removes_transparent_padding_but_retains_opaque_black_pixels() {
+        let mut pixels = [0; 48];
+        pixels[23] = 255;
+        pixels[43] = 255;
+        assert_eq!(visible_rect(&pixels, 16, (3, 3), 3), (1, 1, 2, 2));
+        assert_eq!(visible_rect(&[0; 48], 16, (3, 3), 3), (0, 0, 3, 3));
+    }
 
     #[test]
     fn uses_only_the_valid_compositor_crop() {

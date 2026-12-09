@@ -20,7 +20,7 @@ Enable **Allow Computer Use** in Settings → Computer Use. In the task inspecto
 
 ## Validation
 
-Native macOS QA checked the Settings layout in a narrow window, the enable switch, the inspector's workspace trust disclosure, the transition back to the same session after Muse restarted, the two share modes and the picker timeout. The system picker grant needs a separate interactive trial.
+Native macOS QA checked the Settings layout in a narrow window, the enable switch, the inspector's workspace trust disclosure, the transition back to the same session after Muse restarted, the two share modes and the picker timeout. On macOS 27, the signed QA build recognised the system Accessibility grant after relaunch. The native picker needs a separate interactive trial on the revised window match.
 
 A controlled endpoint with the pinned Muse SDK carried two synthetic JPEG observations through the authenticated session helper around one simulated button press. Ask me produced an explicit button-press approval. A separate controlled Read-only trial delivered a screenshot without granting an interaction. These trials validate transport and policy with a simulated desktop.
 
@@ -28,11 +28,13 @@ On the Windows laptop over Remote Desktop, the initial capture reported a 450 ×
 
 On the Debian ARM64 QA VM, Lascoria rendered in WebKitGTK under Xvfb and Openbox. With Ask me selected, the pinned Muse host requested two screenshots and one GTK button press. The provider was a controlled loopback endpoint. The fixture confirmed exactly one press, and the next screenshot showed the changed state. The header stop control removed the thumbnail and ended the share. The separate native adapter fixture proved Observe cannot press, focus uses the original window, and revocation refuses further actions.
 
+On GNOME Wayland in the Debian QA VM, the system picker granted one GTK fixture window. Pinned Muse sent one native screenshot to the controlled loopback model provider and completed the turn without a desktop action. The app preview frames the selected window by respecting compositor crop metadata or transparent padding. Stop sharing removed the preview and released the portal session. Cancelling the picker left the inspector idle without an error.
+
 ## Capture and interaction
 
 The Rust supervisor brokers one pending request for one shared window. A request must originate from the owning active, current Muse session. Capture frames stay in memory in Lascoria. Muse and the selected model provider may retain a requested image as part of the conversation.
 
-On macOS 15.2 or later, the desktop holds an operating-system capture grant. Interaction requires macOS Accessibility permission. The adapter binds the ScreenCaptureKit window to an accessibility window only when the process exposes one standard Accessibility window and its bounds uniquely match the selected Window Server window. Apps with ambiguous accessibility windows can still be shared for observation.
+On macOS 15.2 or later, the desktop holds an operating-system capture grant. Interaction requires macOS Accessibility permission. The adapter binds the ScreenCaptureKit window to an accessibility window only when exactly one standard Accessibility window in the owning process matches the selected Window Server window’s bounds. Apps with ambiguous accessibility windows can still be shared for observation.
 
 On Windows, Windows Graphics Capture binds one capture item to the selected top-level window. UI Automation resolves the same native handle and owning process. On Linux X11, XComposite captures the selected window’s redirected content. The X server identifies its owner and AT-SPI must identify one matching window in that process. The Windows and X11 choosers omit ambiguous titles. All platforms refuse ambiguous buttons and recheck the window before the action. A fresh screenshot is needed to verify the result.
 
