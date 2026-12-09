@@ -24,16 +24,17 @@ for (const picker of ['system picker', 'window list'] as const) {
     let enabled = false;
     let name: string | null = null;
     let shares = 0;
+    const snapshot = {
+      pid: 1,
+      features: ['desktopWindowSharing'],
+      sessions: [session],
+      commands: [],
+      version: 'fixture:1',
+    };
     await page.exposeFunction('computerUseBridge', (command: string, args: any) => {
       switch (command) {
         case 'connect_supervisor':
-          return {
-            pid: 1,
-            features: ['desktopWindowSharing'],
-            sessions: [session],
-            commands: [],
-            version: 'fixture',
-          };
+          return snapshot;
         case 'computer_use_status':
           return {
             enabled,
@@ -68,13 +69,7 @@ for (const picker of ['system picker', 'window list'] as const) {
       }
       switch (args?.operation) {
         case 'status':
-          return {
-            pid: 1,
-            features: ['desktopWindowSharing'],
-            sessions: [session],
-            commands: [],
-            version: 'fixture',
-          };
+          return snapshot;
         case 'review/list':
           return { artifacts: [], evidence: [] };
         case 'presentation/get':
