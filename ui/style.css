@@ -1340,7 +1340,7 @@ main {
   border-radius: 9px;
 }
 .task-surface {
-  top: 60px;
+  top: var(--topbar-height, 60px);
 }
 .surface-toolbar {
   top: 12px;
@@ -2624,6 +2624,7 @@ dialog [aria-label='Session name conflict'] {
 
 /* Native macOS pop-up buttons ignore padding until their platform appearance is removed. */
 select {
+  -webkit-appearance: none;
   appearance: none;
   min-height: 40px;
   padding-right: 34px;
@@ -3458,7 +3459,7 @@ dialog.settings-dialog[open] {
    The shell cannot scroll, so absolute positioning retains viewport geometry. */
 .workspace-chrome {
   position: absolute;
-  inset: 78px 26px auto;
+  inset: calc(var(--topbar-height, 60px) + 18px) 26px auto;
   z-index: auto;
   pointer-events: none;
   display: grid;
@@ -3476,6 +3477,10 @@ dialog.settings-dialog[open] {
 .workspace-chrome > .workspace-title > :first-child {
   position: relative;
   z-index: 5;
+  /* The camera moves every card, including those that pass behind the session title. */
+  background: var(--bg);
+  border-radius: 4px;
+  box-shadow: 0 0 0 6px var(--bg);
 }
 .workspace-chrome > .workspace-title > button {
   position: relative;
@@ -3495,7 +3500,7 @@ dialog.settings-dialog[open] {
 }
 @media (max-width: 1100px) {
   .workspace-chrome {
-    inset: 76px 16px auto;
+    inset: calc(var(--topbar-height, 60px) + 16px) 16px auto;
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -4891,4 +4896,157 @@ dialog.mission-dialog {
   width: 100%;
   min-width: 0;
   font-family: var(--mono, monospace);
+}
+
+.computer-share-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  white-space: nowrap;
+}
+
+.computer-share-indicator > span {
+  inline-size: 0.42rem;
+  block-size: 0.42rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.computer-window-card {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0.75rem 1.125rem;
+  padding: 0.875rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+}
+
+.computer-window-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.6rem 0.85rem;
+}
+
+.computer-window-title {
+  min-inline-size: 0;
+  display: grid;
+  gap: 0.16rem;
+  overflow-wrap: anywhere;
+}
+
+.computer-window-heading .muted {
+  font-size: 0.8rem;
+}
+
+.computer-window-card img {
+  display: block;
+  width: 100%;
+  max-height: 11rem;
+  object-fit: contain;
+  border-radius: 0.5rem;
+}
+
+.computer-window-options {
+  display: grid;
+  gap: 0.6rem;
+  border-top: 1px solid var(--line);
+  padding-block-start: 0.7rem;
+}
+
+.computer-window-options .setting-help {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.computer-window-picker {
+  display: grid;
+  gap: 0.25rem;
+  min-inline-size: 0;
+}
+
+.computer-window-picker-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.computer-window-picker-label label {
+  margin: 0;
+}
+
+.computer-window-picker-label button {
+  border-color: transparent;
+  background: transparent;
+  color: var(--accent);
+  font-size: 0.82rem;
+  padding: 0.2rem 0.35rem;
+}
+
+.computer-window-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+/* Give wrapped app controls real vertical space before positioning the canvas. */
+@media (max-width: 1100px) {
+  .topbar {
+    height: auto;
+    min-height: 60px;
+    padding-block: 8px;
+  }
+  .top-actions {
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .banner {
+    top: calc(var(--topbar-height, 60px) + 16px);
+  }
+}
+@media (max-width: 720px) {
+  .floating-panel:not(.inspector-window) {
+    width: min(264px, 35vw);
+  }
+  .inspector-window {
+    width: min(420px, 58vw);
+  }
+  .floating-panel[aria-label='Sessions panel'] .panel-heading {
+    padding-inline: 6px;
+  }
+  .floating-panel[aria-label='Sessions panel'] .panel-heading button {
+    padding-inline: 5px;
+  }
+  .floating-panel[aria-label='Sessions panel'] .panel-handle {
+    white-space: nowrap;
+  }
+  .floating-panel[aria-label='Sessions panel'] .panel-handle > span:first-child {
+    display: none;
+  }
+}
+
+dialog.start-session-dialog[open],
+.start-session-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.start-session-fields {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px;
+}
+.start-session-actions {
+  flex-shrink: 0;
+  padding-top: 12px;
+}
+.node-window-status {
+  flex: none;
+  margin-inline-start: auto;
+  padding-inline-start: 5px;
+  color: var(--accent);
 }

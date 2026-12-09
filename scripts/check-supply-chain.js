@@ -89,6 +89,23 @@ export function licenceAllowed(expression) {
   return check(text);
 }
 
+export function rustLicenceAllowed(pkg) {
+  // The reviewed encoder version includes IJG-derived code. Its required
+  // binary-distribution acknowledgement is shipped as a Tauri resource.
+  return (
+    licenceAllowed(pkg.license) ||
+    (pkg.name === 'jpeg-encoder' &&
+      pkg.version === '0.7.1' &&
+      pkg.license === '(MIT OR Apache-2.0) AND IJG' &&
+      readFileSync(join(root, 'NOTICE'), 'utf8').includes(
+        'This software is based in part on the work of the Independent JPEG Group',
+      ) &&
+      JSON.parse(readFileSync(join(root, 'src-tauri/tauri.conf.json'), 'utf8')).bundle.resources[
+        '../NOTICE'
+      ] === 'NOTICE')
+  );
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main();
 
 function main() {
@@ -178,7 +195,7 @@ function main() {
     for (const p of metadata.packages) {
       if (!p.source) continue; // this repository's own crates
       crates++;
-      if (!licenceAllowed(p.license))
+      if (!rustLicenceAllowed(p))
         problems.push(`${manifest}: licence ${p.name} ${p.version} ${p.license}`);
     }
   }

@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod browser_companion;
+mod computer_use;
 mod drops;
 mod editor;
 mod folder_picker;
@@ -105,6 +106,11 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
         "permissions",
         "browserSetupRead",
         "browserSetupStart",
+        "computer/open",
+        "computer/close",
+        "computer/next",
+        "computer/frame",
+        "computer/actionResult",
         "browser/linkedBind",
         "browser/linkedPoll",
         "browser/linkedApprove",
@@ -228,6 +234,9 @@ async fn supervisor_request(operation: String, params: Value, id: String) -> Res
         "browser/linkedApprove" | "browser/linkedResult"
     ) {
         return Err("Approve the click using the linked Browser card".into());
+    }
+    if operation.starts_with("computer/") {
+        return Err("Use the native Computer Use controls".into());
     }
     if operation == "browser/screenshotAdd" {
         return Err("Choose the screenshot using the file picker".into());
@@ -619,10 +628,18 @@ fn main() {
         .manage(muse_setup::Setup::default())
         .manage(drops::Drops::default())
         .manage(browser_companion::Companion::default())
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::DragDrop(drop) = event {
+        .manage(computer_use::ComputerUse::default())
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::DragDrop(drop) => {
                 drops::on_event(window, &window.state::<drops::Drops>(), drop);
             }
+            tauri::WindowEvent::Destroyed => {
+                let state = window.state::<computer_use::ComputerUse>().inner().clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = computer_use::stop(&state, None).await;
+                });
+            }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             drops::read_dropped,
@@ -638,6 +655,14 @@ fn main() {
             editor::pick_editor_application,
             editor::open_in_editor,
             open_browser_preview,
+            computer_use::computer_use_status,
+            computer_use::computer_use_set_enabled,
+            computer_use::computer_use_request_accessibility,
+            computer_use::computer_use_share,
+            computer_use::computer_use_targets,
+            computer_use::computer_use_discard_targets,
+            computer_use::computer_use_stop,
+            computer_use::computer_use_focus,
             browser_companion::browser_preview_enabled,
             browser_companion::browser_preview_set_enabled,
             browser_companion::browser_tab_begin,

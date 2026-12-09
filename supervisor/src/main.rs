@@ -2,6 +2,7 @@ mod attachments;
 mod auth;
 mod base_update;
 mod browser;
+mod computer_use;
 mod coordination;
 mod credentials;
 mod data;
@@ -35,6 +36,7 @@ const FEATURES: &[&str] = &[
     "browserEvidence",
     "browserJourneys",
     "linkedBrowserVerification",
+    "desktopWindowSharing",
     #[cfg(target_os = "macos")]
     "browserComputerUseOptIn",
     "skills",
@@ -532,18 +534,26 @@ impl Actor {
                 let mut row = self.row(session)?;
                 workspace::idle(&self.db, &row)?;
                 ensure!(
-                    row["lifecycle"] == "connected" && row["projectContext"].is_null(),
-                    "Workspace trust is available for connected single-folder sessions"
+                    row["lifecycle"] == "connected" && row["projectContextPending"].is_null(),
+                    "Reconnect this session and settle any Project folder changes before reviewing workspace trust"
                 );
                 let workspace = row["workspace"].as_str().context("Workspace required")?;
                 let trust = params["trusted"]
                     .as_bool()
                     .context("Trust choice required")?;
+                let mut expected =
+                    json!({"sessionId":session,"workspace":workspace,"trusted":trust});
+                if let Some(project) = row.get("projectContext") {
+                    expected["projectId"] = project["id"].clone();
+                    expected["projectRevision"] = project["revision"].clone();
+                    expected["generation"] = row["generation"].clone();
+                }
                 ensure!(
-                    params == json!({"sessionId":session,"workspace":workspace,"trusted":trust}),
+                    params == expected,
                     "The workspace changed. Review the folder before continuing"
                 );
                 if trust {
+                    projects::check_session(&row).await?;
                     workspace::check_trusted_root(&row)?;
                     let reply = self.workers.get_mut(session).context("Muse host unavailable")?
                         .call(json!({"id":Uuid::new_v4().to_string(),"operation":"workspaceTrustScope",
@@ -1495,6 +1505,11 @@ async fn connection(
                 std::process::id(),
                 lascoria_runtime::platform::parent_pid,
             )?;
+        }
+        if let Some(operation) = request["operation"].as_str().filter(|op| op.starts_with("computer/")) {
+            let required = if matches!(operation, "computer/observe" | "computer/press") { peer::Peer::RelayHelper } else { peer::Peer::Desktop };
+            ensure!(peer_class == required, "A bound Lascoria desktop or Muse tool is required");
+            return computer_use::handle(&db, operation, &request["params"]).await;
         }
         if request["operation"] == "browser/linkedAgent" {
             ensure!(!enforced || peer_class == peer::Peer::RelayHelper, "Session helper required");

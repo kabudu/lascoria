@@ -1,3 +1,4 @@
+import { ComputerUseSettings, ComputerWindowCard, useComputerUse } from './ComputerUse';
 import {
   BrowserScreenshots,
   LinkedPreviewCheck,
@@ -66,6 +67,7 @@ import type { FormEvent } from 'react';
 import { connect, request } from './api';
 import { DROP_EVENT, droppedFiles, type NativeDrop } from './drops';
 import {
+  desktopToolApproval,
   tasks,
   nodeActivity,
   attention,
@@ -460,6 +462,7 @@ export function App() {
       | 'general'
       | 'editor'
       | 'browser'
+      | 'computer'
       | 'update'
       | 'updates'
       | 'efficiency'
@@ -467,6 +470,12 @@ export function App() {
       | null
     >(null),
     [tab, setTab] = useState('transcript');
+  const computerFeature = status.features?.includes('desktopWindowSharing') === true;
+  const computer = useComputerUse(
+    computerFeature,
+    prefs.panels?.inspector?.collapsed !== true && !modal,
+    modal === 'computer',
+  );
   useEffect(() => {
     if (modal === 'start') {
       setStartProfile(latestPrefs.current.defaultPermissionProfile ?? ':ask-me');
@@ -1751,6 +1760,21 @@ export function App() {
   const showDiscovery = showActiveDiscovery || outside.length > 0 || temporary;
   const discoveryRef = useRef<HTMLElement>(null);
   const chromeRef = useRef<HTMLDivElement>(null);
+  const topbarRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const header = topbarRef.current;
+    const shell = header?.parentElement;
+    if (!header || !shell) return;
+    const measure = () =>
+      shell.style.setProperty(
+        '--topbar-height',
+        `${Math.ceil(header.getBoundingClientRect().height)}px`,
+      );
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, []);
   const [panelTopInset, setPanelTopInset] = useState(76);
   const [inspectorTopInset, setInspectorTopInset] = useState(76);
   const [panelViewportHeight, setPanelViewportHeight] = useState(window.innerHeight);
@@ -1771,6 +1795,7 @@ export function App() {
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(chrome);
+    if (topbarRef.current) observer.observe(topbarRef.current);
     window.addEventListener('resize', measure);
     return () => {
       observer.disconnect();
@@ -2040,7 +2065,7 @@ export function App() {
   );
   return (
     <div className="shell">
-      <header className="topbar">
+      <header className="topbar" ref={topbarRef}>
         <a className="wordmark" href="#workspace" aria-label="Lascoria workspace">
           <img className="brand-mark" src="/brand/lascoria-mark.svg" alt="" />
           <span className="brand-name">lascoria</span>
@@ -2078,6 +2103,18 @@ export function App() {
           </div>
         )}
         <div className="top-actions">
+          {computer.status?.name && (
+            <button
+              className="computer-share-indicator"
+              aria-label="Window shared. Stop sharing"
+              title={`Stop sharing ${computer.status.name}`}
+              disabled={computer.working}
+              onClick={() => void computer.stop()}
+            >
+              <span aria-hidden="true" />
+              Stop sharing
+            </button>
+          )}
           {newMessageCount > 0 && (
             <button
               className="message-discovery"
@@ -2419,6 +2456,12 @@ export function App() {
                       <div className="attention-decision">
                         <strong>{sessionName(decisionSession)}</strong>
                         <DecisionPanels
+                          sharedWindow={
+                            computer.status?.name &&
+                            computer.status.sessionId === decisionSession.id
+                              ? computer.status.name
+                              : undefined
+                          }
                           key={decisionKey}
                           session={decisionSession}
                           only={inlineDecision.id}
@@ -3262,6 +3305,19 @@ export function App() {
                                   {activity.label}
                                   {cue && !blocker && ` · ${cue}`}
                                 </span>
+                                {computer.status?.name &&
+                                  computer.status.sessionId === session.id &&
+                                  node.turnId &&
+                                  node.turnId === session.state.activeTurnId &&
+                                  node.provenance !== 'native' && (
+                                    <span
+                                      className="node-window-status"
+                                      title="Window shared"
+                                      aria-label="Window shared"
+                                    >
+                                      Shared
+                                    </span>
+                                  )}
                               </span>
                               {activity.busy && (
                                 <span className="node-activity-rail" aria-hidden="true">
@@ -3297,7 +3353,13 @@ export function App() {
                     (session.state.approvals?.length ?? 0) || undefined
                 }
                 layout={prefs.panels?.inspector}
-                initial={{ x: window.innerWidth - 440, y: 150 }}
+                initial={{
+                  x:
+                    window.innerWidth <= 720
+                      ? window.innerWidth - Math.min(420, window.innerWidth * 0.58) - 8
+                      : window.innerWidth - 440,
+                  y: 150,
+                }}
                 onChange={(value) => panelChange('inspector', value)}
               >
                 <section className="inspector" aria-label="Selected task inspector">
@@ -3406,6 +3468,48 @@ export function App() {
                       </button>
                     )}
                   </div>
+                  {session.lifecycle !== 'archived' && task?.provenance !== 'native' && (
+                    <ComputerWindowCard
+                      key={JSON.stringify([
+                        session.id,
+                        session.generation,
+                        session.workspace,
+                        session.projectContext?.revision,
+                        !!session.projectContextPending,
+                      ])}
+                      computer={computer}
+                      sessionId={session.id}
+                      generation={session.generation}
+                      ready={available}
+                      observeOnly={
+                        session.state.permissions?.permissionState?.profileId === ':read-only'
+                      }
+                      toolsReady={session.state.relayToolsAvailable === true}
+                      workspace={session.workspace}
+                      project={!!session.projectContext}
+                      projectChangePending={!!session.projectContextPending}
+                      trustWorkspace={
+                        status.features?.includes('relayWorkspaceTrust')
+                          ? () =>
+                              mutate('relay/workspaceTrust', {
+                                sessionId: session.id,
+                                workspace: session.workspace,
+                                trusted: true,
+                                ...(session.projectContext && {
+                                  projectId: session.projectContext.id,
+                                  projectRevision: session.projectContext.revision,
+                                  generation: session.generation,
+                                }),
+                              })
+                          : undefined
+                      }
+                      canTrust={
+                        !session.state.activeTurnId &&
+                        !session.projectContextPending &&
+                        (session.state.turns?.length ?? 0) > 0
+                      }
+                    />
+                  )}
                   {task?.browserCheck && (
                     <BrowserTaskCard
                       key={`${task.id}:${session.generation}:${browserEvidenceRevision}`}
@@ -3602,6 +3706,11 @@ export function App() {
                           </section>
                         )}
                         <DecisionPanels
+                          sharedWindow={
+                            computer.status?.name && computer.status.sessionId === session.id
+                              ? computer.status.name
+                              : undefined
+                          }
                           except={
                             inlineDecision?.sessionId === session.id ? inlineDecision.id : undefined
                           }
@@ -4493,7 +4602,9 @@ export function App() {
               ? 'update-dialog'
               : modal === 'mission'
                 ? 'mission-dialog'
-                : undefined
+                : modal === 'start' && startKind === 'session'
+                  ? 'start-session-dialog'
+                  : undefined
         }
       >
         <div className="dialog-heading">
@@ -4728,15 +4839,17 @@ export function App() {
             section={modal}
             open={setModal}
             available={(id) =>
-              id === 'browser'
-                ? previewFeature
-                : id === 'decisions'
-                  ? Boolean(status.features?.includes('decisionAssistance'))
-                  : id === 'data'
-                    ? Boolean(status.features?.includes('dataLifecycle'))
-                    : id === 'support'
-                      ? Boolean(status.features?.includes('supportReport'))
-                      : true
+              id === 'computer'
+                ? computerFeature
+                : id === 'browser'
+                  ? previewFeature
+                  : id === 'decisions'
+                    ? Boolean(status.features?.includes('decisionAssistance'))
+                    : id === 'data'
+                      ? Boolean(status.features?.includes('dataLifecycle'))
+                      : id === 'support'
+                        ? Boolean(status.features?.includes('supportReport'))
+                        : true
             }
           >
             <h3 className="settings-heading">
@@ -4754,6 +4867,7 @@ export function App() {
                 }}
               />
             )}
+            {modal === 'computer' && computerFeature && <ComputerUseSettings computer={computer} />}
             {modal === 'editor' && <EditorSettings prefs={prefs} update={updatePrefs} />}
             {modal === 'decisions' && (
               <DecisionSettings
@@ -4959,6 +5073,7 @@ export function App() {
         {modal === 'start' &&
           (startKind === 'session' || !status.features?.includes('projects')) && (
             <form
+              className="start-session-form"
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (folderPicking || needsStartConfirmation) return;
@@ -4992,91 +5107,96 @@ export function App() {
                 }
               }}
             >
-              {status.features?.includes('sessionNames') && (
-                <label>
-                  Session name (optional)
-                  <input name="sessionName" maxLength={100} placeholder="Use the folder name" />
-                </label>
-              )}
-              <FolderPath
-                label="Existing repository path"
-                browseLabel="Browse for repository"
-                name="workspace"
-                value={startFolder}
-                onChange={setStartFolder}
-                disabled={busy}
-                onPicking={setFolderPicking}
-              />
-              <label className="row">
-                <input
-                  type="checkbox"
-                  name="isolated"
-                  defaultChecked={status.features?.includes('taskWorkspaces')}
-                  disabled={!status.features?.includes('taskWorkspaces')}
-                />{' '}
-                Create an isolated task worktree from committed HEAD
-              </label>
-              <p className="muted">
-                {status.features?.includes('taskWorkspaces')
-                  ? 'The isolated task starts from committed files. Existing uncommitted changes stay in the original checkout.'
-                  : 'This supervisor does not support isolated tasks. Restart it to enable them; this session will use the existing checkout directly.'}
-              </p>
-              <label htmlFor="session-model">Model</label>
-              <select
-                id="session-model"
-                name="model"
-                defaultValue=""
-                disabled={!status.features?.includes('modelSelection')}
-              >
-                <InitialModelOptions />
-              </select>
-              {!status.features?.includes('modelSelection') && (
-                <p className="muted">
-                  This supervisor predates model selection. Restart it to enable explicit model
-                  choices; existing sessions keep their routes.
-                </p>
-              )}
-              {status.features?.includes('sessionPermissions') && (
-                <PermissionProfileField
-                  value={startProfile}
-                  onChange={(profile) => {
-                    setStartProfile(profile);
-                    setStartProfileConfirmed(false);
-                  }}
+              <div className="start-session-fields">
+                {status.features?.includes('sessionNames') && (
+                  <label>
+                    Session name (optional)
+                    <input name="sessionName" maxLength={100} placeholder="Use the folder name" />
+                  </label>
+                )}
+                <FolderPath
+                  label="Existing repository path"
+                  browseLabel="Browse for repository"
+                  name="workspace"
+                  value={startFolder}
+                  onChange={setStartFolder}
                   disabled={busy}
-                  confirmation={{
-                    checked: startProfileConfirmed,
-                    onChange: setStartProfileConfirmed,
-                    label: 'Confirm Unrestricted for this session',
-                  }}
+                  onPicking={setFolderPicking}
                 />
-              )}
-              <label>
-                Initial task
-                <textarea
-                  name="initial"
-                  required
-                  maxLength={16000}
-                  placeholder="What should Muse work on?"
-                />
-              </label>
-              <p className="muted">
-                The default follows Muse's catalog. Explicit models require provider access;
-                failures remain visible. Model selection applies to this new session. Muse controls
-                tool permissions. Closing this window leaves the supervisor and sessions running.
-              </p>
-              <button
-                className="primary"
-                disabled={
-                  busy ||
-                  folderPicking ||
-                  needsStartConfirmation ||
-                  !runtimeReady ||
-                  (account?.managed && !account.authenticated)
-                }
-              >
-                Start session
-              </button>
+                <label className="row">
+                  <input
+                    type="checkbox"
+                    name="isolated"
+                    defaultChecked={status.features?.includes('taskWorkspaces')}
+                    disabled={!status.features?.includes('taskWorkspaces')}
+                  />{' '}
+                  Create an isolated task worktree from committed HEAD
+                </label>
+                <p className="muted">
+                  {status.features?.includes('taskWorkspaces')
+                    ? 'The isolated task starts from committed files. Existing uncommitted changes stay in the original checkout.'
+                    : 'This supervisor does not support isolated tasks. Restart it to enable them; this session will use the existing checkout directly.'}
+                </p>
+                <label htmlFor="session-model">Model</label>
+                <select
+                  id="session-model"
+                  name="model"
+                  defaultValue=""
+                  disabled={!status.features?.includes('modelSelection')}
+                >
+                  <InitialModelOptions />
+                </select>
+                {!status.features?.includes('modelSelection') && (
+                  <p className="muted">
+                    This supervisor predates model selection. Restart it to enable explicit model
+                    choices; existing sessions keep their routes.
+                  </p>
+                )}
+                {status.features?.includes('sessionPermissions') && (
+                  <PermissionProfileField
+                    value={startProfile}
+                    onChange={(profile) => {
+                      setStartProfile(profile);
+                      setStartProfileConfirmed(false);
+                    }}
+                    disabled={busy}
+                    confirmation={{
+                      checked: startProfileConfirmed,
+                      onChange: setStartProfileConfirmed,
+                      label: 'Confirm Unrestricted for this session',
+                    }}
+                  />
+                )}
+                <label>
+                  Initial task
+                  <textarea
+                    name="initial"
+                    required
+                    maxLength={16000}
+                    placeholder="What should Muse work on?"
+                  />
+                </label>
+                <p className="muted">
+                  The default follows Muse's catalog. Explicit models require provider access;
+                  failures remain visible. Model selection applies to this new session. Muse
+                  controls tool permissions. Closing this window leaves the supervisor and sessions
+                  running.
+                </p>
+              </div>
+              <div className="start-session-actions">
+                <button
+                  className="primary"
+                  disabled={
+                    busy ||
+                    folderPicking ||
+                    needsStartConfirmation ||
+                    !runtimeReady ||
+                    (account?.managed && !account.authenticated)
+                  }
+                >
+                  Start session
+                </button>
+              </div>
             </form>
           )}
         {modal === 'stop' && (
@@ -5267,12 +5387,14 @@ function RevisionBadge({
 }
 function DecisionPanels({
   session,
+  sharedWindow,
   disabled,
   mutate,
   only,
   except,
 }: {
   session: SessionRow;
+  sharedWindow?: string;
   disabled: boolean;
   only?: string;
   except?: string;
@@ -5288,7 +5410,20 @@ function DecisionPanels({
     <>
       {approvals.map((entry) => {
         const a = entry.requested;
-        const computerUse = !!a.cuaCardFacts || a.subject?.kind === 'computerUseTakeover';
+        const desktopTool = desktopToolApproval(entry);
+        const desktopButton = desktopTool === 'press';
+        const readOnly = session.state.permissions?.permissionState?.profileId === ':read-only';
+        const computerUse =
+          desktopTool || !!a.cuaCardFacts || a.subject?.kind === 'computerUseTakeover';
+        let button: string | undefined;
+        if (desktopButton && typeof a.rawArgs === 'string' && a.rawArgs.length <= 1024) {
+          try {
+            const label: unknown = JSON.parse(a.rawArgs)?.button;
+            if (typeof label === 'string' && label.length <= 160) button = label;
+          } catch {
+            // An unrecognised wire shape keeps the generic action label.
+          }
+        }
         const command =
           a.subject?.kind === 'shell' && typeof a.subject.command === 'string'
             ? a.subject.command
@@ -5298,7 +5433,18 @@ function DecisionPanels({
             <h3 id={`decision-approval-${a.approvalId}`} tabIndex={-1}>
               {computerUse ? 'Computer Use approval' : 'Permission decision'}
             </h3>
-            {computerUse ? (
+            {desktopButton ? (
+              <p>
+                Press {button ? <strong>{button}</strong> : 'a button'} in{' '}
+                {sharedWindow ? <strong>{sharedWindow}</strong> : 'the shared window'}.
+              </p>
+            ) : desktopTool === 'observe' ? (
+              <p>
+                Send a screenshot of{' '}
+                {sharedWindow ? <strong>{sharedWindow}</strong> : 'the shared window'} to the model
+                provider.
+              </p>
+            ) : computerUse ? (
               <ComputerUseFacts approval={a} />
             ) : only && command !== undefined ? (
               <>
@@ -5365,7 +5511,7 @@ function DecisionPanels({
                 </button>
               </section>
             )}
-            {session.state.permissions?.permissionState?.profileId === ':read-only' && (
+            {readOnly && desktopTool !== 'observe' && (
               <p>
                 Read-only sessions cannot approve command or write requests. Use Session permissions
                 in the header to change the profile first, or reject this request.
@@ -5388,7 +5534,8 @@ function DecisionPanels({
                     key={choice.choiceId}
                     disabled={
                       disabled ||
-                      (session.state.permissions?.permissionState?.profileId === ':read-only' &&
+                      (readOnly &&
+                        desktopTool !== 'observe' &&
                         ['approved', 'approvedForSession', 'approvedPolicyAmendment'].includes(
                           choice.decision,
                         )) ||
@@ -5519,8 +5666,10 @@ function EvidenceForm({
         <select name="source" required>
           {sources.map((i) => (
             <option key={i.itemId} value={i.itemId}>
-              {i.tool ?? i.kind} · r{i.revision} · {short(i.itemId)} · session{' '}
-              {short(i.sourceSessionId ?? '')}
+              {i.tool === 'mcp__lascoria_local__press_shared_window_button'
+                ? 'Shared window button press'
+                : (i.tool ?? i.kind)}{' '}
+              · r{i.revision} · {short(i.itemId)} · session {short(i.sourceSessionId ?? '')}
             </option>
           ))}
         </select>

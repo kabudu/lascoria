@@ -52,7 +52,7 @@ const node = '.dev/windows-node/node-v24.22.3-win-x64';
 const archive = createHash('sha256')
   .update(await readFile('.dev/node-windows.zip'))
   .digest('hex');
-if (archive !== 'f2aa33b35b75aca5f3f7b85675a6f6423201053e9381911e64961f3bda2528ab')
+if (archive !== 'e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f')
   throw Error('Windows Node archive checksum mismatch');
 await copyFile(join(node, 'node.exe'), join(runtime, 'node.exe'));
 await copyFile(join(node, 'LICENSE'), join(runtime, 'NODE-LICENSE'));

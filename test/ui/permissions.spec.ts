@@ -285,6 +285,8 @@ test('session header permissions and model controls: native changes, cross-windo
     const startSession = dialog.getByRole('button', { name: 'Start session', exact: true });
     await expect(launchProfile).toHaveValue(':unrestricted');
     await expect(launchConfirmation).not.toBeChecked();
+    await page.setViewportSize({ width: 800, height: 600 });
+    await expect(startSession).toBeInViewport({ ratio: 1 });
     await expect(startSession).toBeDisabled();
     await launchConfirmation.check();
     await launchProfile.selectOption(':ask-me');

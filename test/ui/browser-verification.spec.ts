@@ -25,6 +25,11 @@ test('browser verification captures before launch, then routes a native browser 
   let value: any = {
     sessionId: 's',
     selection: 's:implementation',
+    // Revealing the approval pans the earlier card behind the workspace title.
+    positions: {
+      's:implementation': { x: 500, y: 420 },
+      's:shared-verification': { x: 1070, y: 640 },
+    },
     panels: {
       attention: { x: 16, y: 300, collapsed: false },
       inspector: { x: 980, y: 112, collapsed: false },
@@ -37,6 +42,8 @@ test('browser verification captures before launch, then routes a native browser 
     'browserJourneys',
     'browserEvidence',
     'linkedBrowserVerification',
+    'sessionNames',
+    'transcriptExport',
   ];
   const steps = ['Open the cart', 'Choose Checkout'];
   const image = { id: 'shot', createdAtMillis: 1_700_000_000_000 };
@@ -339,6 +346,39 @@ test('browser verification captures before launch, then routes a native browser 
   tabLinked = true;
   await sharedPreview.getByRole('button', { name: 'Run check with Muse' }).click();
   await page.getByRole('button', { name: /Needs your input/ }).click();
+  const identity = page.locator('.workspace-title > :first-child');
+  const canvasBackground = await page
+    .locator('.task-surface')
+    .evaluate((canvas) => getComputedStyle(canvas).backgroundColor);
+  const source = page.locator('.task-node.selected');
+  await expect
+    .poll(async () => {
+      const title = await identity.boundingBox();
+      const card = await source.boundingBox();
+      return (
+        !!title &&
+        !!card &&
+        card.x < title.x + title.width &&
+        card.x + card.width > title.x &&
+        card.y < title.y + title.height &&
+        card.y + card.height > title.y
+      );
+    })
+    .toBe(true);
+  await expect(identity).toHaveCSS('background-color', canvasBackground);
+  const target = page.locator('.task-node[data-needs-input]');
+  await expect(target).toHaveCount(1);
+  await expect
+    .poll(() =>
+      target.evaluate((card) => {
+        const bounds = card.getBoundingClientRect();
+        return card.contains(
+          document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2),
+        );
+      }),
+    )
+    .toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('shared-preview-attention.png') });
   const attentionPanel = page.getByRole('region', { name: 'Attention panel', exact: true });
   await attentionPanel.getByRole('button', { name: 'Allow once', exact: true }).click();
   await sharedPreview.getByRole('button', { name: 'Approve click', exact: true }).click();

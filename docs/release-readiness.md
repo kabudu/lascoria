@@ -2,6 +2,10 @@
 
 Updated 8 November 2026, after v0.3.0. This is the consolidated product/release backlog; evidence lives in the [running checklist](implementation-progress.md) and the stage documents. The repository has been public since 21 October, hosted three-OS CI runs on every pull request and master push, and versioned binaries have been public since v0.1.2. Publishing a release does not close a gate: an unchecked item stays open until its own acceptance evidence exists, and a checked subtask does not close its parent.
 
+## Desktop Computer Use
+
+Acceptance is open. See the [Computer Use checklist](computer-use.md) for the native implementation and remaining platform and live Muse gates.
+
 ## Status summary (6 November)
 
 Three states are used for public work, and unreleased work is listed separately. **Shipped** means available in the public release and every acceptance item has evidence. **Implemented, incompletely validated** means the code is in the public release but the gate still has the exact remaining scope listed. **Planned** means a proposal in the [roadmap](../ROADMAP.md), not available and not scheduled.
@@ -80,13 +84,14 @@ The sections below keep the detailed acceptance contract and dated evidence. Dat
 
 - [ ] Verify the updated stable Muse CLI, matching SDK and vendor schema fingerprint through local and hosted CI.
 - [ ] Verify Ember selection at session start and in a running workspace through the Muse catalog. Confirm the provider request uses the selected model.
-- [ ] Validate the rebuilt signed candidate packages and the Ember route with a live subscription.
+- [x] Verify the Ember route with a live subscription in the signed macOS QA app.
+- [ ] Validate the rebuilt signed candidate packages for the complete v0.8.0 stack.
 
 ### Muse Unrestricted
 
 - [x] Verify native admission, explicit confirmation, effective read-back, restart recovery and return to Ask me in isolated macOS sessions with Muse 1.4.28. Unit tests cover catalogue exclusion.
 - [x] The native supervisor and Rust-backed macOS UI checks verified separate confirmation for saving the default and starting standalone and Project sessions. The saved choice survived reload and still required a launch confirmation.
-- [ ] Confirm the Windows and Linux permission lifecycle checks on the reviewed head.
+- [x] Confirm the Windows and Linux permission lifecycle checks on the [reviewed Unrestricted revision](https://github.com/kabudu/lascoria/actions/runs/48169381861) and combined Computer Use stack.
 
 ### Browser verification
 

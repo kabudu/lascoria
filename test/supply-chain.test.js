@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { licenceAllowed } from '../scripts/check-supply-chain.js';
+import { licenceAllowed, rustLicenceAllowed } from '../scripts/check-supply-chain.js';
 
 test('licence expressions pass only when allowed terms can satisfy them', () => {
   for (const ok of [
@@ -23,4 +23,17 @@ test('licence expressions pass only when allowed terms can satisfy them', () => 
     'SSPL-1.0',
   ])
     assert.ok(!licenceAllowed(refused), String(refused));
+});
+
+test('IJG review applies only to the encoder version covered by the shipped notice', () => {
+  const reviewed = {
+    name: 'jpeg-encoder',
+    version: '0.7.1',
+    license: '(MIT OR Apache-2.0) AND IJG',
+  };
+  assert.ok(rustLicenceAllowed(reviewed));
+  assert.ok(!licenceAllowed(reviewed.license));
+  assert.ok(!rustLicenceAllowed({ ...reviewed, name: 'other-encoder' }));
+  assert.ok(!rustLicenceAllowed({ ...reviewed, version: '0.7.2' }));
+  assert.ok(!rustLicenceAllowed({ ...reviewed, license: 'IJG AND GPL-3.0-only' }));
 });
