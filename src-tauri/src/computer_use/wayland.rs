@@ -467,6 +467,32 @@ impl Drop for Capture {
 mod tests {
     use super::{visible_rect, window_rect};
 
+    #[tokio::test]
+    #[ignore = "requires a real Wayland portal and a user-selected window fixture"]
+    async fn native_wayland_share_keeps_named_buttons_unavailable() {
+        use crate::computer_use::native;
+        use uuid::Uuid;
+
+        assert!(super::is_wayland());
+        assert!(native::pick(Uuid::new_v4(), true, None).await.is_err());
+
+        let lease = Uuid::new_v4();
+        eprintln!("Select a window in the system picker.");
+        assert!(native::pick(lease, false, None).await.unwrap().is_some());
+        let scope = native::scope(lease).await;
+        let before = native::frame(lease).await;
+        let pressed = native::control(lease, Some("Run check")).await;
+        let after = native::frame(lease).await;
+        native::stop(lease);
+
+        assert_eq!(scope.unwrap().as_deref(), Some("observe"));
+        assert!(before.unwrap().is_some());
+        assert!(!pressed.unwrap(), "observation cannot activate a button");
+        assert!(after.unwrap().is_some(), "the window is still observable");
+        assert_eq!(native::scope(lease).await.unwrap(), None);
+        assert_eq!(native::frame(lease).await.unwrap(), None);
+    }
+
     #[test]
     fn removes_transparent_padding_but_retains_opaque_black_pixels() {
         let mut pixels = [0; 48];

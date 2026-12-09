@@ -19,7 +19,8 @@ macOS asks separately for Accessibility access the first time you choose **Allow
 - [x] Verify the full Linux native inspector and pinned Muse loop with actual window captures and a controlled provider.
 - [x] Add Wayland observation through the system picker and validate capture and revocation on GNOME.
 - [x] Open the system picker directly once setup is complete. Release unused Windows and X11 window-list handles on dismissal or expiry, and allow a new Wayland share to wait briefly for teardown.
-- [ ] Add Wayland interaction when a supported compositor API can bind input to the exact shared window.
+- [x] Verify the Wayland observation fallback on GNOME and KDE with two same-title windows in one process.
+- [ ] Enable named button presses when the compositor can bind the selected stream to the exact accessibility window.
 - [x] Validate scoped Project workspace consent with the pinned Muse session host on macOS and Linux. A stale revision or an extra folder cannot broaden the trust grant.
 
 ## Validation
@@ -34,6 +35,10 @@ On the Debian ARM64 QA VM, Lascoria rendered in WebKitGTK under Xvfb and Openbox
 
 On GNOME Wayland in the Debian QA VM, the system picker granted one GTK fixture window. Pinned Muse sent one native screenshot to the controlled loopback model provider and completed the turn without a desktop action. The app preview frames the selected window by respecting compositor crop metadata or transparent padding. Stop sharing removed the preview and released the portal session. Cancelling the picker left the inspector idle without an error.
 
+The exact-window trial used GNOME Shell 48 and KWin 6.3 on Debian ARM64. Two GTK windows in one process had the same title and each exposed a button named Run check. AT-SPI exposed both actions, and invoking each fixture action separately produced distinct receipts. GNOME ScreenCast returned an opaque stream ID, the source type and the size. KDE ScreenCast returned the source type. Neither returned an identifier shared with the accessibility window. GNOME Remote Desktop also returned a mapping ID for input coordinates. Its button operation takes the session and button state without a target window. See the [ScreenCast stream properties](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html#org-freedesktop-portal-screencast-start) and the [Remote Desktop input API](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html#org-freedesktop-portal-remotedesktop-notifypointerbutton).
+
+Run `cargo test --locked --manifest-path src-tauri/Cargo.toml native_wayland_share_keeps_named_buttons_unavailable -- --ignored --nocapture` within a Wayland desktop with the window fixture open. Choose one fixture window in the system picker. The test passed on GNOME and KDE. It checked that a named button request was refused, capture still worked afterwards and stopping the share invalidated its lease.
+
 ## Capture and interaction
 
 The Rust supervisor brokers one pending request for one shared window. A request must originate from the owning active, current Muse session. Capture frames stay in memory in Lascoria. Muse and the selected model provider may retain a requested image as part of the conversation.
@@ -42,7 +47,7 @@ On macOS 15.2 or later, the desktop holds an operating-system capture grant. Int
 
 On Windows, Windows Graphics Capture binds one capture item to the selected top-level window. UI Automation resolves the same native handle and owning process. On Linux X11, XComposite captures the selected window’s redirected content. The X server identifies its owner and AT-SPI must identify one matching window in that process. The Windows and X11 choosers omit ambiguous titles. All platforms refuse ambiguous buttons and recheck the window before the action. A fresh screenshot is needed to verify the result.
 
-On Wayland, the compositor grants one window stream through the ScreenCast portal. Lascoria uses the restricted PipeWire connection and keeps the share only until it ends. This requires a desktop portal that supports window sharing and a GStreamer PipeWire plugin, commonly packaged as `gstreamer1.0-pipewire`. Wayland offers Observe only. Interaction and focus require a way to identify the same window in the compositor’s input API.
+On Wayland, the compositor grants one window stream through the ScreenCast portal. Lascoria uses the restricted PipeWire connection and keeps the share only until it ends. This requires a desktop portal that supports window sharing and a GStreamer PipeWire plugin, commonly packaged as `gstreamer1.0-pipewire`. Wayland offers Observe only. Interaction and focus require a compositor-backed match between the shared stream and the target window. Window titles, process IDs and pointer position alone are insufficient.
 
 Window sharing requires the Lascoria tools to be available in the Muse session. When Muse needs workspace trust, Lascoria shows the scope and waits for your choice before restarting the idle session. For a Project, the grant is for the primary workspace. Extra Project folders keep their existing trust settings.
 
