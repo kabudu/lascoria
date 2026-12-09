@@ -4,6 +4,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use std::sync::{
     Arc, LazyLock, Mutex,
     atomic::{AtomicBool, Ordering},
+    mpsc::{SyncSender, sync_channel},
 };
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -12,7 +13,10 @@ use windows::{
     Graphics::{
         Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession},
         DirectX::{Direct3D11::IDirect3DDevice, DirectXPixelFormat},
-        Imaging::{BitmapAlphaMode, BitmapEncoder, BitmapPixelFormat, SoftwareBitmap},
+        Imaging::{
+            BitmapAlphaMode, BitmapBounds, BitmapEncoder, BitmapPixelFormat, SoftwareBitmap,
+        },
+        SizeInt32,
     },
     Storage::Streams::{DataReader, InMemoryRandomAccessStream},
     Win32::{
@@ -61,6 +65,23 @@ static WINDOWS: LazyLock<Mutex<Windows>> = LazyLock::new(Mutex::default);
 // Timeouts do not cancel a native RPC. Keep one uncancellable worker at most.
 static NATIVE_JOB: LazyLock<Arc<tokio::sync::Semaphore>> =
     LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(1)));
+type Job = Box<dyn FnOnce() + Send>;
+// Capture items and their Closed subscriptions outlive individual requests.
+// Keep the MTA alive between requests, including while the picker is idle.
+static WORKER: LazyLock<std::io::Result<SyncSender<Job>>> = LazyLock::new(|| {
+    let (sender, receiver) = sync_channel::<Job>(1);
+    std::thread::Builder::new()
+        .name("lascoria-windows-capture".to_owned())
+        .spawn(move || {
+            let Ok(_apartment) = Apartment::enter() else {
+                return;
+            };
+            for job in receiver {
+                job();
+            }
+        })?;
+    Ok(sender)
+});
 
 struct Apartment;
 impl Apartment {
@@ -84,12 +105,17 @@ async fn run<T: Send + 'static>(
         .clone()
         .try_acquire_owned()
         .map_err(|_| "Windows is still finishing the previous window request.")?;
-    let job = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        let _apartment = Apartment::enter()?;
-        work()
-    });
-    tokio::time::timeout(Duration::from_secs(5), job)
+    let (reply, result) = tokio::sync::oneshot::channel();
+    WORKER
+        .as_ref()
+        .map_err(|_| NATIVE_ERROR)?
+        .try_send(Box::new(move || {
+            let outcome = work();
+            drop(permit);
+            let _ = reply.send(outcome);
+        }))
+        .map_err(|_| NATIVE_ERROR)?;
+    tokio::time::timeout(Duration::from_secs(5), result)
         .await
         .map_err(|_| "The selected window did not respond in time.".to_owned())?
         .map_err(|_| NATIVE_ERROR.to_owned())?
@@ -211,20 +237,13 @@ impl Window {
     }
 
     fn screenshot(&self) -> WinResult<Option<String>> {
-        let size = self.item.Size()?;
-        if size.Width < 2
-            || size.Height < 2
-            || i64::from(size.Width) * i64::from(size.Height) > MAX_PIXELS
-        {
+        let mut size = self.item.Size()?;
+        if !valid_size(size) {
             return Ok(None);
         }
         let device = graphics_device()?;
-        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
-            &device,
-            DirectXPixelFormat::B8G8R8A8UIntNormalized,
-            1,
-            size,
-        )?;
+        let format = DirectXPixelFormat::B8G8R8A8UIntNormalized;
+        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&device, format, 1, size)?;
         let result = (|| {
             let session = pool.CreateCaptureSession(&self.item)?;
             let frame = (|| {
@@ -233,12 +252,21 @@ impl Window {
                 let deadline = Instant::now() + Duration::from_millis(1200);
                 while Instant::now() < deadline && self.active() {
                     if let Ok(frame) = pool.TryGetNextFrame() {
-                        if frame.ContentSize()? != size {
+                        let content = frame.ContentSize()?;
+                        if !valid_size(content) {
                             return Ok(None);
+                        }
+                        if content.Width > size.Width || content.Height > size.Height {
+                            // The pool has clipped a window that grew. Discard the old
+                            // frame before reallocating, within the original deadline.
+                            frame.Close()?;
+                            pool.Recreate(&device, format, 1, content)?;
+                            size = content;
+                            continue;
                         }
                         let bitmap = SoftwareBitmap::CreateCopyFromSurfaceAsync(&frame.Surface()?)?
                             .join()?;
-                        return encode(&bitmap);
+                        return encode(&bitmap, content);
                     }
                     std::thread::sleep(Duration::from_millis(16));
                 }
@@ -250,6 +278,12 @@ impl Window {
         let _ = pool.Close();
         result
     }
+}
+
+fn valid_size(size: SizeInt32) -> bool {
+    size.Width >= 2
+        && size.Height >= 2
+        && i64::from(size.Width) * i64::from(size.Height) <= MAX_PIXELS
 }
 
 impl Drop for Window {
@@ -291,24 +325,42 @@ fn graphics_device() -> WinResult<IDirect3DDevice> {
     }
 }
 
-fn encode(bitmap: &SoftwareBitmap) -> WinResult<Option<String>> {
+fn encode(bitmap: &SoftwareBitmap, content: SizeInt32) -> WinResult<Option<String>> {
+    let width = bitmap.PixelWidth()?;
+    let height = bitmap.PixelHeight()?;
+    if content.Width > width || content.Height > height {
+        return Ok(None);
+    }
     let bitmap = SoftwareBitmap::ConvertWithAlpha(
         bitmap,
         BitmapPixelFormat::Bgra8,
         BitmapAlphaMode::Ignore,
     )?;
-    let width = bitmap.PixelWidth()? as u32;
-    let height = bitmap.PixelHeight()? as u32;
+    let width = width as u32;
+    let height = height as u32;
     let longest = width.max(height);
     for limit in [960, 720, 480, 320] {
         let stream = InMemoryRandomAccessStream::new()?;
         let encoder =
             BitmapEncoder::CreateAsync(BitmapEncoder::JpegEncoderId()?, &stream)?.join()?;
         encoder.SetSoftwareBitmap(&bitmap)?;
-        if longest > limit {
+        if longest > limit || content.Width as u32 != width || content.Height as u32 != height {
+            let scale = longest.min(limit);
+            // WinRT crops after scaling. Keep the output within the reported
+            // content rectangle instead of encoding the entire surface.
+            let scaled =
+                |size| (u64::from(size) * u64::from(scale) / u64::from(longest)).max(1) as u32;
             let transform = encoder.BitmapTransform()?;
-            transform.SetScaledWidth((width * limit / longest).max(1))?;
-            transform.SetScaledHeight((height * limit / longest).max(1))?;
+            if scale < longest {
+                transform.SetScaledWidth(scaled(width))?;
+                transform.SetScaledHeight(scaled(height))?;
+            }
+            transform.SetBounds(BitmapBounds {
+                X: 0,
+                Y: 0,
+                Width: scaled(content.Width as u32),
+                Height: scaled(content.Height as u32),
+            })?;
         }
         encoder.FlushAsync()?.join()?;
         let size = stream.Size()?;
@@ -512,5 +564,36 @@ pub(super) fn stop(lease: Uuid) {
         && let Some((_, window, _)) = state.share.take()
     {
         window.revoked.store(true, Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::{Graphics::Imaging::BitmapDecoder, Storage::Streams::DataWriter};
+
+    #[test]
+    fn jpeg_crops_the_window_to_the_reported_content_size() -> WinResult<()> {
+        let _apartment = Apartment::enter()?;
+        for (width, height, expected_width, expected_height) in
+            [(450, 280, 436, 273), (1440, 900, 290, 182)]
+        {
+            let bitmap = SoftwareBitmap::Create(BitmapPixelFormat::Bgra8, width, height)?;
+            let content = SizeInt32 {
+                Width: 436,
+                Height: 273,
+            };
+            let jpeg = encode(&bitmap, content)?.expect("valid window region produces a JPEG");
+            let bytes = STANDARD.decode(jpeg).expect("encoder returns base64");
+            let stream = InMemoryRandomAccessStream::new()?;
+            let writer = DataWriter::CreateDataWriter(&stream.GetOutputStreamAt(0)?)?;
+            writer.WriteBytes(&bytes)?;
+            writer.StoreAsync()?.join()?;
+            writer.DetachStream()?;
+            let decoder = BitmapDecoder::CreateAsync(&stream)?.join()?;
+            assert_eq!(decoder.PixelWidth()?, expected_width);
+            assert_eq!(decoder.PixelHeight()?, expected_height);
+        }
+        Ok(())
     }
 }

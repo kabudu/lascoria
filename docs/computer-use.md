@@ -11,7 +11,7 @@ Enable **Allow Computer Use** in Settings → Computer Use. In the task inspecto
 - [x] Keep model-observed outcomes available as native transcript entries. The existing Evidence form can link a user attestation to the inspected revision and source item.
 - [ ] Verify the full picker grant, capture, exact-window focus and button action in an isolated native macOS trial. Confirm the effective profile behavior with Muse and run a live model observation and action.
 - [x] Implement Windows Graphics Capture and UI Automation for a single selected window. Cross-build the Windows QA package and validate the inspector’s window selection.
-- [ ] Run the Windows capture, focus, button and revocation trial on the laptop.
+- [x] Verify Windows capture, focus, button approval and revocation in the native app on the laptop.
 - [x] Implement Linux X11 capture and AT-SPI action. Verify observation, focus, a uniquely named GTK button, the changed screenshot and revocation in the Linux QA VM.
 - [x] Verify the full Linux native inspector and pinned Muse loop with actual window captures and a controlled provider.
 - [ ] Add Wayland window sharing once the compositor can bind capture and interaction to the same window.
@@ -22,6 +22,8 @@ Enable **Allow Computer Use** in Settings → Computer Use. In the task inspecto
 Native macOS QA checked the Settings layout in a narrow window, the enable switch, the inspector's workspace trust disclosure, the transition back to the same session after Muse restarted, the two share modes and the picker timeout. The system picker grant needs a separate interactive trial.
 
 A controlled endpoint with the pinned Muse SDK carried two synthetic JPEG observations through the authenticated session helper around one simulated button press. Ask me produced an explicit button-press approval. A separate controlled Read-only trial delivered a screenshot without granting an interaction. These trials validate transport and policy with a simulated desktop.
+
+On the Windows laptop over Remote Desktop, the initial capture reported a 450 × 280 item and returned 436 × 273 pixels of window content. The adapter now crops to the reported content and keeps the Windows capture runtime alive between requests. The Windows regression test decoded the JPEG to verify the crop at original and reduced sizes. In the rebuilt native app, Focus window raised the selected fixture. With Ask me selected, pinned Muse sent two actual screenshots to the controlled loopback provider and pressed the named button once. The thumbnail changed to “Check passed”. Stop sharing removed the thumbnail, and a separate adapter trial confirmed that capture and interaction refused further requests after revocation.
 
 On the Debian ARM64 QA VM, Lascoria rendered in WebKitGTK under Xvfb and Openbox. With Ask me selected, the pinned Muse host requested two screenshots and one GTK button press. The provider was a controlled loopback endpoint. The fixture confirmed exactly one press, and the next screenshot showed the changed state. The header stop control removed the thumbnail and ended the share. The separate native adapter fixture proved Observe cannot press, focus uses the original window, and revocation refuses further actions.
 
