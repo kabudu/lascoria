@@ -20,7 +20,7 @@ macOS asks separately for Accessibility access the first time you choose **Allow
 - [x] Add Wayland observation through the system picker and validate capture and revocation on GNOME.
 - [x] Open the system picker directly once setup is complete. Release unused Windows and X11 window-list handles on dismissal or expiry, and allow a new Wayland share to wait briefly for teardown.
 - [x] Verify the Wayland observation fallback on GNOME and KDE with two same-title windows in one process.
-- [ ] Enable named button presses when the compositor can bind the selected stream to the exact accessibility window.
+- [x] Keep Wayland observation-only for v0.8.0. Revisit named button presses when the compositor can bind the selected stream to the exact accessibility window.
 - [x] Validate scoped Project workspace consent with the pinned Muse session host on macOS and Linux. A stale revision or an extra folder cannot broaden the trust grant.
 
 ## Validation

@@ -84,13 +84,14 @@ The sections below keep the detailed acceptance contract and dated evidence. Dat
 
 - [ ] Verify the updated stable Muse CLI, matching SDK and vendor schema fingerprint through local and hosted CI.
 - [ ] Verify Ember selection at session start and in a running workspace through the Muse catalog. Confirm the provider request uses the selected model.
-- [ ] Validate the rebuilt signed candidate packages and the Ember route with a live subscription.
+- [x] Verify the Ember route with a live subscription in the signed macOS QA app.
+- [ ] Validate the rebuilt signed candidate packages for the complete v0.8.0 stack.
 
 ### Muse Unrestricted
 
 - [x] Verify native admission, explicit confirmation, effective read-back, restart recovery and return to Ask me in isolated macOS sessions with Muse 1.4.28. Unit tests cover catalogue exclusion.
 - [x] The native supervisor and Rust-backed macOS UI checks verified separate confirmation for saving the default and starting standalone and Project sessions. The saved choice survived reload and still required a launch confirmation.
-- [ ] Confirm the Windows and Linux permission lifecycle checks on the reviewed head.
+- [x] Confirm the Windows and Linux permission lifecycle checks on the [reviewed Unrestricted revision](https://github.com/kabudu/lascoria/actions/runs/48169381861) and combined Computer Use stack.
 
 ### Browser verification
 

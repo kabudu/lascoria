@@ -39,7 +39,7 @@ Session permissions can select Muse's built-in Unrestricted profile after an exp
 - [x] On macOS with the pinned Muse 1.4.28 host and a controlled endpoint, verified that the profile applies to one session, survives a supervisor restart and can be switched back to Ask me. A second session retained Ask me. Lascoria refused the unconfirmed change, before the mutation was dispatched.
 - [x] The macOS UI workflow through the Rust bridge verified the disclosure, focused Cancel action, explicit confirmation, effective header, and return to Ask me.
 - [x] Real Muse and Rust-backed macOS UI checks verified standalone and Project launch confirmations, separate confirmation for the saved default, reload and fresh launch confirmation after reload. The supervisor refused both unconfirmed requests.
-- [ ] Confirm the same native lifecycle through the reviewed Windows and Linux CI jobs.
+- [x] The native permission lifecycle passed on Windows and Linux at the reviewed [Unrestricted revision](https://github.com/kabudu/lascoria/actions/runs/48169381861) and again with the [Computer Use stack](https://github.com/kabudu/lascoria/actions/runs/48292536905).
 
 ### v0.8.0 Muse Ember 1.1
 
@@ -48,7 +48,9 @@ The new-session and Project pickers share the `muse-ember-1.1` option. Existing 
 - [x] Resolve Meta's stable channel to Muse Code `1.4.28-R10562.1`. The artifact bootstrap verified the binary checksum and its reported build. The vendor manifest and official SDK `1.4.28` agree on fingerprint `sha256:ae5eb5f0dea7d3019da71f157f9e703120d4d43648fdd367bef9d15218e21ed5`.
 - [x] Recheck the packaged SDK text-retention patch against unchanged upstream item-store bytes. The dependency audit found no known npm vulnerabilities and only previously reviewed Rust advisory warnings.
 - [ ] Record exact-head CI and signed artifact verification on the [release candidate](https://github.com/kabudu/lascoria/pull/48).
-- [ ] Complete a short live Ember turn in an isolated subscription QA session.
+- [x] The signed macOS Computer Use QA build completed a real subscription turn with Ember 1.1. The journal retained the Ember route, a completed turn and the expected assistant reply. Startup and in-session switching were also checked against the controlled provider in CI.
+- [x] Recheck the current supply chain. Replace yanked Serde 1.0.229 with 1.0.230 across the three lockfiles. Include the JPEG encoder attribution in the installed Notice and scope licence acceptance to the reviewed encoder version.
+- [ ] Run the installed Windows and Linux dedicated browser workflows on the signed candidate.
 
 
 Project Mission for v0.6.0 is tracked in the [Project Mission checklist](project-mission.md), including its controlled end-to-end scenario and outstanding release acceptance.
