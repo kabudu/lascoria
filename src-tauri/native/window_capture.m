@@ -150,7 +150,7 @@ static NSData *boundedJpeg(CGImageRef image) {
             size_t w = MAX(1, width * limit / longest), h = MAX(1, height * limit / longest);
             CGColorSpaceRef color = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
             if (!color) return nil;
-            CGContextRef context = CGBitmapContextCreate(NULL, w, h, 8, 0, color, kCGImageAlphaPremultipliedLast);
+            CGContextRef context = CGBitmapContextCreate(NULL, w, h, 8, 0, color, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
             CGColorSpaceRelease(color);
             if (!context) return nil;
             CGContextSetInterpolationQuality(context, kCGInterpolationMedium);
