@@ -150,6 +150,20 @@ async fn snapshot(root: &Path, commit: &str, folder: &str) -> Result<Snapshot> {
     })
 }
 
+pub(crate) fn route(url: &str) -> Result<String> {
+    let url = crate::browser::preview(url)?;
+    let mut path = url.path().to_owned();
+    ensure!(
+        !path.starts_with("//"),
+        "Use a preview path on the linked local origin"
+    );
+    if let Some(fragment) = url.fragment() {
+        path.push('#');
+        path.push_str(fragment);
+    }
+    Ok(path)
+}
+
 pub(crate) async fn prepare(db: &SharedDb, params: &Value) -> Result<Value> {
     let session = params["sessionId"]
         .as_str()
@@ -187,7 +201,7 @@ pub(crate) async fn prepare(db: &SharedDb, params: &Value) -> Result<Value> {
         base != head,
         "Commit the fix in this worktree before comparing revisions"
     );
-    let path = crate::browser::preview(&check.url)?.path().to_owned();
+    let path = route(&check.url)?;
     let (before, after) = timeout(Duration::from_secs(15), async {
         Ok::<_, anyhow::Error>((
             snapshot(root, base, folder).await?,
@@ -258,6 +272,16 @@ pub(crate) fn record(db: &SharedDb, params: &Value) -> Result<Value> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn browser_route_keeps_hash_navigation_without_changing_origin() -> Result<()> {
+        assert_eq!(
+            route("http://localhost:3000/app#checkout")?,
+            "/app#checkout"
+        );
+        assert!(route("http://localhost:3000//elsewhere.invalid").is_err());
+        Ok(())
+    }
 
     #[tokio::test]
     async fn preview_uses_committed_bytes_and_refuses_unsafe_or_unbounded_trees() -> Result<()> {

@@ -3604,7 +3604,8 @@ export function App() {
                           verifyInBrowser(url, linked.expected, undefined, false, undefined, linked)
                         }
                         prepareFix={
-                          status.features?.includes('taskWorkspaces')
+                          status.features?.includes('taskWorkspaces') &&
+                          status.features?.includes('browserReproduction')
                             ? prepareReproduction
                             : undefined
                         }

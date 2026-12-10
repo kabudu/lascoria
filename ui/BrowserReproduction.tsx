@@ -402,7 +402,11 @@ export function PreviewRecording({
                 />
               </label>
               <p>The check opens a clean preview. Use a local test server.</p>
-              <button className="primary" type="submit" disabled={busy || !expected.trim()}>
+              <button
+                className={result?.outcome === 'failed' && prepareFix ? 'quiet-button' : 'primary'}
+                type="submit"
+                disabled={busy || !expected.trim()}
+              >
                 {busy ? 'Replaying…' : 'Replay check'}
               </button>
             </form>

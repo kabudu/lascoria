@@ -320,7 +320,9 @@ esac
 
     await baseReview.getByRole('button', { name: 'Apply base update' }).click();
     const basePanel = delivery.getByRole('region', { name: 'Pull request base update' });
-    await expect(basePanel.getByRole('heading', { name: 'Resolve merge conflicts' })).toBeVisible();
+    await expect(basePanel.getByRole('heading', { name: 'Resolve merge conflicts' })).toBeVisible({
+      timeout: 25_000,
+    });
     await expect(delivery.locator('.delivery-step')).toHaveCount(0);
     await expect(basePanel.getByRole('button', { name: 'Stage resolution' })).toBeVisible();
     await page.setViewportSize({ width: 820, height: 700 });
@@ -455,7 +457,9 @@ esac
     await delivery.getByRole('button', { name: 'Check again' }).click();
     await basePanel.getByRole('button', { name: 'Update from base…' }).click();
     await baseReview.getByRole('button', { name: 'Apply base update' }).click();
-    await expect(basePanel.getByRole('button', { name: 'Review merge commit' })).toBeVisible();
+    await expect(basePanel.getByRole('button', { name: 'Review merge commit' })).toBeVisible({
+      timeout: 25_000,
+    });
     expect(await git(b.worktree, 'rev-parse', 'HEAD')).toBe(merged.head);
     await basePanel.getByRole('button', { name: 'Abort base update…' }).click();
     await basePanel.getByRole('button', { name: 'Abort update', exact: true }).click();

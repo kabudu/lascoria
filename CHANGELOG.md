@@ -4,6 +4,12 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+## 0.8.1 - 2026-12-10
+
+- Record a short sequence of named button presses in a local browser preview. Review the recorded steps and replay them against the visible result you expect.
+- Turn a reproduced issue into a reviewed prompt for Muse in an isolated Git worktree, then rerun the saved check after the fix.
+- Compare a committed static site at the original and fix commits, with each result labelled by the commit served.
+
 ## 0.8.0 - 2026-12-07
 
 - Share one desktop window with Muse. macOS, Windows and Linux X11 support observation and named button presses. Wayland supports observation through the system picker.

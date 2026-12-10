@@ -814,7 +814,19 @@ pub(crate) async fn browser_tab_focus(
             .and_then(|pid| i32::try_from(pid.get()).ok())
             .ok_or("The preview window is unavailable.")?;
         let (send, receive) = oneshot::channel();
+        let handle = app.clone();
         app.run_on_main_thread(move || {
+            if send.is_closed()
+                || handle
+                    .state::<Companion>()
+                    .with_link(id, |link| link.browser_pid)
+                    .ok()
+                    .flatten()
+                    .and_then(|pid| i32::try_from(pid.get()).ok())
+                    != Some(owner)
+            {
+                return;
+            }
             unsafe extern "C" {
                 fn lascoria_browser_activate(owner: libc::pid_t) -> bool;
             }
