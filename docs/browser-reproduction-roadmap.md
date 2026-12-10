@@ -32,6 +32,8 @@ Target versions are planned. Check a capability when its normal entry point work
 - An isolated Chromium replay was also able to exercise the committed static fixture without reaching the extra loopback origin opened by the test. Static verification disables popups and workers for this scope. Dynamic test servers remain available as local observations.
 - v0.9.0 implementation now includes a project-owned library, revision comparisons in Explore alternatives, direct integration rehearsal checks, current/changed preview status, reviewed handoff drafts, portable Playwright export and earlier-version receipts. The supervisor tests pin committed inputs, reject another project's session and distinguish uncommitted changes, changed previews and changed definitions. A focused React workflow exercises worktree selection, stale results and the preview-before-save export.
 
+- Rust review found that the fix comparison could change while resolving the source and project Git directories. The supervisor now checks that proof again before saving. Five focused supervisor tests and strict Clippy passed after the fix.
+
 ## Implementation boundaries
 
 1. Extend the existing local preview worker, desktop companion and task inspector. Keep record and replay grants separate. Scope both to one tab and one local origin. Use typed records and small fixed limits across the Node and Rust boundary. A fresh page starts with a clean profile, and ambiguous targets stop replay without guessing.

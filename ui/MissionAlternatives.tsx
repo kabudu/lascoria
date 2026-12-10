@@ -97,6 +97,8 @@ export function MissionAlternatives({
   task,
   canStart,
   browserChecksEnabled,
+  browserPreviewEnabled,
+  openBrowserSettings,
   onBack,
   refreshStatus,
   openSession,
@@ -105,6 +107,8 @@ export function MissionAlternatives({
   task: { id: string; title: string };
   canStart: boolean;
   browserChecksEnabled: boolean;
+  browserPreviewEnabled: boolean;
+  openBrowserSettings: () => void;
   onBack: () => void;
   refreshStatus: () => Promise<unknown>;
   openSession: (id: string, turn?: string, destination?: 'workspace' | DecisionTarget) => void;
@@ -275,7 +279,13 @@ export function MissionAlternatives({
           {browserChecksEnabled && sides.every((side) => side.sessionId && side.head) && (
             <ProjectBrowserChecks
               projectId={projectId}
-              targets={sides.map((side) => ({ id: side.sessionId!, name: side.name }))}
+              targets={sides.map((side) => ({
+                id: side.sessionId!,
+                name: side.name,
+                revision: side.head,
+              }))}
+              previewEnabled={browserPreviewEnabled}
+              openBrowserSettings={openBrowserSettings}
             />
           )}
           <section className="alternative-baseline" aria-label="Shared baseline and check">

@@ -4,6 +4,12 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+## 0.9.0 - 2026-12-10
+
+- Save a verified browser journey as a project check and rerun it from later isolated sessions.
+- Compare the same journey across Explore alternatives and the Project Mission integration worktree. Open the first differing step and see when changes call for another run.
+- Prepare a reviewed handoff from a failing check or export the journey as a Playwright test.
+
 ## 0.8.1 - 2026-12-10
 
 - Record a short sequence of named button presses in a local browser preview. Review the recorded steps and replay them against the visible result you expect.

@@ -223,7 +223,7 @@ export function PromoteBrowserCheck({
   );
 }
 
-export type BrowserCheckTarget = { id: string; name: string };
+export type BrowserCheckTarget = { id: string; name: string; revision?: string };
 export type BrowserCheckOwner = { sessionId: string; turnId: string; label: string };
 
 type CheckReceipt = {
@@ -287,11 +287,15 @@ function CheckCard({
   targets,
   owners,
   createHandoff,
+  previewEnabled,
+  openBrowserSettings,
 }: {
   check: ProjectBrowserCheck;
   targets: BrowserCheckTarget[];
   owners?: BrowserCheckOwner[];
   createHandoff?: (owner: BrowserCheckOwner, note: string) => void;
+  previewEnabled: boolean;
+  openBrowserSettings: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [statuses, setStatuses] = useState<Record<string, CheckStatus>>({});
@@ -302,7 +306,8 @@ function CheckCard({
   const [exporting, setExporting] = useState(false);
   const [message, setMessage] = useState('');
   const [exportError, setExportError] = useState('');
-  const targetKey = targets.map(({ id }) => id).join(':');
+  const targetKey = JSON.stringify(targets.map(({ id, revision }) => [id, revision]));
+  const [refresh, setRefresh] = useState(0);
   const base = { projectId: check.projectId, checkId: check.id };
   const read = (sessionId: string) =>
     request<CheckStatus>('browser/projectCheckStatus', { ...base, sessionId });
@@ -324,7 +329,7 @@ function CheckCard({
     return () => {
       current = false;
     };
-  }, [open, targetKey, check.id, check.version]);
+  }, [open, targetKey, check.id, check.version, refresh]);
 
   async function runAll() {
     for (const target of targets) {
@@ -443,18 +448,32 @@ function CheckCard({
             {current.length === 2 && (
               <p>{firstDifference(current[0].receipt, current[1].receipt, check.recipe.steps)}</p>
             )}
-            <button
-              className="primary"
-              type="button"
-              disabled={Boolean(active)}
-              onClick={() => void runAll()}
-            >
-              {active
-                ? 'Checking…'
-                : targets.length === 2
-                  ? 'Run on both approaches'
-                  : 'Run browser check'}
-            </button>
+            <div className="row project-browser-actions">
+              <button
+                className="primary"
+                type="button"
+                disabled={Boolean(active)}
+                onClick={previewEnabled ? () => void runAll() : openBrowserSettings}
+              >
+                {active
+                  ? 'Checking…'
+                  : !previewEnabled
+                    ? 'Enable browser previews…'
+                    : targets.length === 2
+                      ? 'Run on both approaches'
+                      : 'Run browser check'}
+              </button>
+              {Object.values(statuses).some(({ receipt }) => receipt) && (
+                <button
+                  className="quiet-button"
+                  type="button"
+                  disabled={Boolean(active)}
+                  onClick={() => setRefresh((current) => current + 1)}
+                >
+                  Refresh preview status
+                </button>
+              )}
+            </div>
           </>
         )}
         {failed && createHandoff && Boolean(owners?.length) && (
@@ -542,12 +561,16 @@ export function ProjectBrowserChecks({
   selectable = [],
   owners,
   createHandoff,
+  previewEnabled,
+  openBrowserSettings,
 }: {
   projectId: string;
   targets?: BrowserCheckTarget[];
   selectable?: BrowserCheckTarget[];
   owners?: BrowserCheckOwner[];
   createHandoff?: (owner: BrowserCheckOwner, note: string) => void;
+  previewEnabled: boolean;
+  openBrowserSettings: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState('');
@@ -603,6 +626,8 @@ export function ProjectBrowserChecks({
             targets={runTargets}
             owners={owners}
             createHandoff={createHandoff}
+            previewEnabled={previewEnabled}
+            openBrowserSettings={openBrowserSettings}
           />
         ))}
       </div>

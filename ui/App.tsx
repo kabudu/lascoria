@@ -4710,6 +4710,8 @@ export function App() {
             canStart={runtimeReady && !(account?.managed && !account.authenticated)}
             alternativesEnabled={Boolean(status.features?.includes('missionAlternatives'))}
             browserChecksEnabled={Boolean(status.features?.includes('projectBrowserChecks'))}
+            browserPreviewEnabled={previewEnabled}
+            openBrowserSettings={() => setModal('browser')}
             refreshStatus={refresh}
             openSession={(sessionId, turnId, destination) => {
               setModal(null);

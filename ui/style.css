@@ -1899,8 +1899,10 @@ main {
   padding-block: 8px 4px;
   overflow-wrap: anywhere;
 }
-.project-browser-check-detail > button {
-  justify-self: start;
+.project-browser-actions {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
 }
 .project-browser-check-detail p {
   margin: 0;

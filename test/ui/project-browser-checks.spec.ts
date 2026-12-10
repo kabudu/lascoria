@@ -62,6 +62,7 @@ test('project checks replay current worktree previews and keep stale evidence re
       prefs = params.value;
       return { revision: ++revision, value: prefs };
     }
+    if (command === 'browser_preview_enabled') return true;
     if (operation === 'review/list') return { artifacts: [], evidence: [] };
     if (operation === 'project/list') return { projects: [projectContext] };
     if (operation === 'mission/get')

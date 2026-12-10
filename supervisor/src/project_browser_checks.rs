@@ -138,6 +138,24 @@ async fn git_directory(workspace: &Path) -> Result<PathBuf> {
     dunce::canonicalize(directory.trim()).context("The Git repository is unavailable")
 }
 
+fn require_passing_comparison(store: &Db, input: &Promote) -> Result<()> {
+    let session_id = input.fix_session_id.to_string();
+    let fixed = store
+        .get("sessions", &session_id)?
+        .context("Fix session unavailable")?;
+    let proof = store
+        .get("presentation", &browser_snapshot::receipt_key(&session_id))?
+        .context("Compare the committed previews before saving this check")?;
+    ensure!(
+        fixed["browserReproductionId"] == json!(input.reproduction_id)
+            && proof["id"] == json!(input.reproduction_id)
+            && proof["after"]["result"]["outcome"] == "passed"
+            && proof["folder"] == input.directory,
+        "Use the committed site folder from a passing fix comparison"
+    );
+    Ok(())
+}
+
 async fn promote(db: &SharedDb, input: Promote) -> Result<Value> {
     let name = crate::session_names::validate(Some(&json!(input.name)))?;
     ensure!(!name.is_empty(), "Name this project check");
@@ -155,20 +173,7 @@ async fn promote(db: &SharedDb, input: Promote) -> Result<Value> {
             project["revision"] == input.project_revision,
             "Project changed. Refresh its folders."
         );
-        let session_id = input.fix_session_id.to_string();
-        let fixed = store
-            .get("sessions", &session_id)?
-            .context("Fix session unavailable")?;
-        let proof = store
-            .get("presentation", &browser_snapshot::receipt_key(&session_id))?
-            .context("Compare the committed previews before saving this check")?;
-        ensure!(
-            fixed["browserReproductionId"] == json!(input.reproduction_id)
-                && proof["id"] == json!(input.reproduction_id)
-                && proof["after"]["result"]["outcome"] == "passed"
-                && proof["folder"] == input.directory,
-            "Use the committed site folder from a passing fix comparison"
-        );
+        require_passing_comparison(&store, &input)?;
         let source = browser_reproduction::get(&store, input.reproduction_id)?;
         let session = store
             .get("sessions", &source.session_id)?
@@ -208,6 +213,7 @@ async fn promote(db: &SharedDb, input: Promote) -> Result<Value> {
         current["revision"] == input.project_revision && folder == target,
         "Project changed. Refresh its folders."
     );
+    require_passing_comparison(&store, &input)?;
     let id = key(check.project_id, check.id);
     let value = serde_json::to_value(check)?;
     if let Some(saved) = store.get("presentation", &id)? {
@@ -659,6 +665,40 @@ mod tests {
         }.await;
         std::fs::remove_dir_all(&root)?;
         test
+    }
+
+    #[test]
+    fn saving_requires_the_latest_passing_comparison_for_that_folder() -> Result<()> {
+        let db = Db::open(Path::new(":memory:"))?;
+        let input = Promote {
+            project_id: Uuid::new_v4(),
+            project_revision: 1,
+            folder_id: Uuid::new_v4(),
+            id: Uuid::new_v4(),
+            fix_session_id: Uuid::new_v4(),
+            reproduction_id: Uuid::new_v4(),
+            directory: "public".into(),
+            name: "Checkout".into(),
+            expected_version: None,
+        };
+        let session = input.fix_session_id.to_string();
+        let key = browser_snapshot::receipt_key(&session);
+        db.put(
+            "sessions",
+            &session,
+            &json!({"browserReproductionId":input.reproduction_id}),
+        )?;
+        let mut proof = json!({
+            "id":input.reproduction_id,
+            "folder":"public",
+            "after":{"result":{"outcome":"passed"}},
+        });
+        db.put("presentation", &key, &proof)?;
+        require_passing_comparison(&db, &input)?;
+        proof["after"]["result"]["outcome"] = json!("failed");
+        db.put("presentation", &key, &proof)?;
+        assert!(require_passing_comparison(&db, &input).is_err());
+        Ok(())
     }
 
     #[test]

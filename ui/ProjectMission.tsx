@@ -166,6 +166,8 @@ export function ProjectMission({
   canStart,
   alternativesEnabled,
   browserChecksEnabled,
+  browserPreviewEnabled,
+  openBrowserSettings,
   refreshStatus,
   openSession,
   sendFinding,
@@ -177,6 +179,8 @@ export function ProjectMission({
   canStart: boolean;
   alternativesEnabled: boolean;
   browserChecksEnabled: boolean;
+  browserPreviewEnabled: boolean;
+  openBrowserSettings: () => void;
   refreshStatus: () => Promise<unknown>;
   openSession: (
     sessionId: string,
@@ -394,6 +398,8 @@ export function ProjectMission({
         task={task}
         canStart={canStart}
         browserChecksEnabled={browserChecksEnabled}
+        browserPreviewEnabled={browserPreviewEnabled}
+        openBrowserSettings={openBrowserSettings}
         refreshStatus={refreshStatus}
         openSession={(id, turn, destination) => {
           rememberAlternative(task.id);
@@ -491,6 +497,8 @@ export function ProjectMission({
         <ProjectBrowserChecks
           key={projectId}
           projectId={projectId}
+          previewEnabled={browserPreviewEnabled}
+          openBrowserSettings={openBrowserSettings}
           selectable={projectSessions
             .filter((row) => Boolean(row.managedWorkspaces?.length) && !row.state.activeTurnId)
             .map((row) => ({ id: row.id, name: sessionName(row.id) }))}
@@ -971,7 +979,9 @@ export function ProjectMission({
           {browserChecksEnabled && assembled && state?.status === 'assembled' && (
             <ProjectBrowserChecks
               projectId={projectId}
-              targets={[{ id: assembled.sessionId, name: 'Integration' }]}
+              targets={[{ id: assembled.sessionId, name: 'Integration', revision: assembled.head }]}
+              previewEnabled={browserPreviewEnabled}
+              openBrowserSettings={openBrowserSettings}
               owners={currentTasks.flatMap((entry, index) => {
                 const owner = entry.spec.sessionId;
                 const turn = states[index]?.turnId;
