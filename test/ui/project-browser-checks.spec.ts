@@ -53,7 +53,7 @@ test('project checks replay current worktree previews and keep stale evidence re
     if (command === 'connect_supervisor' || operation === 'status')
       return {
         pid: 1,
-        features: ['projectMission', 'projectBrowserChecks'],
+        features: ['projectMission', 'linkedBrowserVerification', 'projectBrowserChecks'],
         sessions: [session],
         commands: [],
       };
@@ -119,8 +119,7 @@ test('project checks replay current worktree previews and keep stale evidence re
   await page.getByText('Earlier versions', { exact: true }).click();
   await expect(page.getByText(/v1 · failed/)).toBeVisible();
   changed = true;
-  await detail.click();
-  await detail.click();
+  await page.getByRole('button', { name: 'Refresh preview status' }).click();
   await expect(page.getByText('The committed preview changed. Run the check again')).toBeVisible();
   await page.getByText('Steps and portable test', { exact: true }).click();
   await page.getByRole('button', { name: 'Preview Playwright test' }).click();
