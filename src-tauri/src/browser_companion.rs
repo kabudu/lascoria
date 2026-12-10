@@ -659,6 +659,42 @@ pub(crate) async fn browser_reproduction_verify(
     .await
 }
 
+#[tauri::command]
+pub(crate) async fn browser_project_check_run(
+    app: tauri::AppHandle,
+    project_id: Uuid,
+    check_id: Uuid,
+    session_id: Uuid,
+) -> Result<serde_json::Value, String> {
+    static PROJECT_RUN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _permit = PROJECT_RUN
+        .try_lock()
+        .map_err(|_| "A project browser check is already running.")?;
+    if !browser_preview_enabled() {
+        return Err("Enable browser previews in Settings to run project checks.".into());
+    }
+    let mut prepared = super::request(
+        "browser/projectCheckPrepare",
+        serde_json::json!({"projectId":project_id,"checkId":check_id,"sessionId":session_id}),
+        Uuid::new_v4().to_string(),
+    )
+    .await?;
+    let recipe: Recipe = serde_json::from_value(prepared["recipe"].take())
+        .map_err(|_| "The saved check could not be read.")?;
+    recipe.validate().map_err(|error| error.to_string())?;
+    let message = serde_json::json!({
+        "snapshot":{"path":prepared["path"].take(),"assets":prepared["snapshot"]["assets"].take()},
+        "replay":recipe,
+    });
+    let result = replay_message(&app, message, &recipe, browser_preview_enabled).await?;
+    super::request(
+        "browser/projectCheckResult",
+        serde_json::json!({"runId":prepared["runId"],"result":result}),
+        Uuid::new_v4().to_string(),
+    )
+    .await
+}
+
 async fn run_replay(
     app: &tauri::AppHandle,
     page: String,

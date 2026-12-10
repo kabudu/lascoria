@@ -17,6 +17,7 @@ mod linked_browser;
 mod metrics;
 mod mission;
 mod peer;
+mod project_browser_checks;
 mod projects;
 mod relay;
 mod relay_identity;
@@ -38,6 +39,7 @@ const FEATURES: &[&str] = &[
     "browserEvidence",
     "browserJourneys",
     "browserReproduction",
+    "projectBrowserChecks",
     "linkedBrowserVerification",
     "desktopWindowSharing",
     #[cfg(target_os = "macos")]
@@ -1545,6 +1547,12 @@ async fn connection(
         if let Some(operation) = request["operation"].as_str().filter(|op| op.starts_with("browser/linked")) {
             ensure!(!enforced || peer_class == peer::Peer::Desktop, "Desktop browser confirmation required");
             return linked_browser::desktop(&db, operation, &request["params"]);
+        }
+        if let Some(operation @ ("browser/projectCheckList" | "browser/projectCheckPromote" | "browser/projectCheckPrepare" | "browser/projectCheckResult" | "browser/projectCheckStatus" | "browser/projectCheckExportPreview" | "browser/projectCheckExport")) =
+            request["operation"].as_str()
+        {
+            ensure!(!enforced || peer_class == peer::Peer::Desktop, "Desktop browser confirmation required");
+            return project_browser_checks::handle(&db, operation, &request["params"]).await;
         }
         if let Some(operation @ ("browser/reproductionSnapshots" | "browser/reproductionVerifiedResult")) =
             request["operation"].as_str()

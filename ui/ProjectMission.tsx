@@ -1,3 +1,4 @@
+import { ProjectBrowserChecks } from './ProjectBrowserChecks';
 import { useEffect, useRef, useState } from 'react';
 import { request } from './api';
 import { connectionCurve } from './constellation';
@@ -164,6 +165,7 @@ export function ProjectMission({
   sessions,
   canStart,
   alternativesEnabled,
+  browserChecksEnabled,
   refreshStatus,
   openSession,
   sendFinding,
@@ -174,6 +176,7 @@ export function ProjectMission({
   sessions: SessionRow[];
   canStart: boolean;
   alternativesEnabled: boolean;
+  browserChecksEnabled: boolean;
   refreshStatus: () => Promise<unknown>;
   openSession: (
     sessionId: string,
@@ -390,6 +393,7 @@ export function ProjectMission({
         projectId={projectId}
         task={task}
         canStart={canStart}
+        browserChecksEnabled={browserChecksEnabled}
         refreshStatus={refreshStatus}
         openSession={(id, turn, destination) => {
           rememberAlternative(task.id);
@@ -483,6 +487,15 @@ export function ProjectMission({
           Integration &amp; review
         </button>
       </div>
+      {browserChecksEnabled && view === 'plan' && (
+        <ProjectBrowserChecks
+          key={projectId}
+          projectId={projectId}
+          selectable={projectSessions
+            .filter((row) => Boolean(row.managedWorkspaces?.length) && !row.state.activeTurnId)
+            .map((row) => ({ id: row.id, name: sessionName(row.id) }))}
+        />
+      )}
       {view === 'plan' && (
         <>
           <div className="mission-actions mission-plan-tools">
@@ -955,6 +968,20 @@ export function ProjectMission({
               </div>
             )}
           </section>
+          {browserChecksEnabled && assembled && state?.status === 'assembled' && (
+            <ProjectBrowserChecks
+              projectId={projectId}
+              targets={[{ id: assembled.sessionId, name: 'Integration' }]}
+              owners={currentTasks.flatMap((entry, index) => {
+                const owner = entry.spec.sessionId;
+                const turn = states[index]?.turnId;
+                return owner && turn
+                  ? [{ sessionId: owner, turnId: turn, label: entry.spec.title }]
+                  : [];
+              })}
+              createHandoff={(owner, note) => sendFinding(owner.sessionId, owner.turnId, note)}
+            />
+          )}
           <section className="mission-inspector" aria-label="Independent review">
             <h4>Independent review</h4>
             {state?.test ? (

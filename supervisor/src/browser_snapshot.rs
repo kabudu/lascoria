@@ -53,12 +53,12 @@ struct Asset {
 }
 
 #[derive(Serialize)]
-struct Snapshot {
+pub(crate) struct Snapshot {
     commit: String,
     assets: Vec<Asset>,
 }
 
-fn directory(value: &str) -> Result<&str> {
+pub(crate) fn directory(value: &str) -> Result<&str> {
     if value == "." {
         return Ok("");
     }
@@ -82,7 +82,7 @@ fn object_id(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-async fn snapshot(root: &Path, commit: &str, folder: &str) -> Result<Snapshot> {
+pub(crate) async fn snapshot(root: &Path, commit: &str, folder: &str) -> Result<Snapshot> {
     ensure!(object_id(commit), "Preview commit is invalid");
     let tree = if folder.is_empty() {
         format!("{commit}^{{tree}}")

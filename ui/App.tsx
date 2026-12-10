@@ -3619,6 +3619,9 @@ export function App() {
                       <SavedBrowserCheck
                         key={session.id}
                         sessionId={session.id}
+                        projectChecksEnabled={Boolean(
+                          status.features?.includes('projectBrowserChecks'),
+                        )}
                         disabled={!available || busy || !!session.state.activeTurnId}
                         previewEnabled={previewEnabled}
                         openBrowserSettings={() => setModal('browser')}
@@ -4706,6 +4709,7 @@ export function App() {
             sessions={status.sessions}
             canStart={runtimeReady && !(account?.managed && !account.authenticated)}
             alternativesEnabled={Boolean(status.features?.includes('missionAlternatives'))}
+            browserChecksEnabled={Boolean(status.features?.includes('projectBrowserChecks'))}
             refreshStatus={refresh}
             openSession={(sessionId, turnId, destination) => {
               setModal(null);

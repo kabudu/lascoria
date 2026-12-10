@@ -119,6 +119,13 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
         "browser/reproductionSave",
         "browser/reproductionList",
         "browser/reproductionCompare",
+        "browser/projectCheckList",
+        "browser/projectCheckPromote",
+        "browser/projectCheckPrepare",
+        "browser/projectCheckResult",
+        "browser/projectCheckStatus",
+        "browser/projectCheckExportPreview",
+        "browser/projectCheckExport",
         "browser/reproductionResult",
         "browser/reproductionSnapshots",
         "browser/reproductionVerifiedResult",
@@ -250,6 +257,9 @@ async fn supervisor_request(operation: String, params: Value, id: String) -> Res
             | "browser/reproductionResult"
             | "browser/reproductionSnapshots"
             | "browser/reproductionVerifiedResult"
+            | "browser/projectCheckPrepare"
+            | "browser/projectCheckResult"
+            | "browser/projectCheckExport"
     ) {
         return Err("Review the replay result in the Browser card before saving.".into());
     }
@@ -665,6 +675,7 @@ fn main() {
             folder_picker::pick_backup_file,
             save_browser_screenshot,
             folder_picker::pick_transcript_destination,
+            folder_picker::export_project_browser_test,
             folder_picker::pick_support_report_destination,
             editor::list_editors,
             editor::pick_editor_application,
@@ -690,6 +701,7 @@ fn main() {
             browser_companion::browser_reproduction_save,
             browser_companion::browser_reproduction_replay,
             browser_companion::browser_reproduction_verify,
+            browser_companion::browser_project_check_run,
             updates::update_status,
             updates::update_check,
             updates::update_download,

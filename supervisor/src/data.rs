@@ -827,6 +827,11 @@ pub fn remove_archived(
              AND (json_extract(value,'$.sessionId')=?1 OR json_extract(value,'$.ownerSessionId')=?1)",
             [id],
         )?;
+        transaction.execute(
+            "DELETE FROM presentation WHERE id LIKE 'project-browser-receipt:%'
+             AND json_extract(value,'$.sessionId')=?1",
+            [id],
+        )?;
         for key in [format!("draft:{id}"), format!("session-name:{id}")] {
             transaction.execute("DELETE FROM presentation WHERE id=?1", [key])?;
         }

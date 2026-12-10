@@ -1889,6 +1889,31 @@ main {
 .saved-browser-drafts li button {
   margin-inline-start: 8px;
 }
+.project-browser-check-detail,
+.project-browser-checks {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.project-browser-check-detail {
+  padding-block: 8px 4px;
+  overflow-wrap: anywhere;
+}
+.project-browser-check-detail > button {
+  justify-self: start;
+}
+.project-browser-check-detail p {
+  margin: 0;
+}
+.project-browser-check-detail textarea {
+  width: 100%;
+}
+.project-browser-check-detail label,
+.project-browser-worktree {
+  display: grid;
+  margin-block: 8px;
+  gap: 4px;
+}
 .browser-task-card > p {
   margin: 0;
 }

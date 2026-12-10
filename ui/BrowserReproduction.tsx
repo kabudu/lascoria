@@ -1,3 +1,4 @@
+import { PromoteBrowserCheck } from './ProjectBrowserChecks';
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { request } from './api';
@@ -59,11 +60,13 @@ type ReproductionComparison = {
 export function SavedBrowserCheck({
   sessionId,
   disabled,
+  projectChecksEnabled,
   previewEnabled,
   openBrowserSettings,
 }: {
   sessionId: string;
   disabled: boolean;
+  projectChecksEnabled: boolean;
   previewEnabled: boolean;
   openBrowserSettings: () => void;
 }) {
@@ -196,6 +199,13 @@ export function SavedBrowserCheck({
                 </form>
               )}
             </details>
+            {projectChecksEnabled && comparison.verified?.after.result.outcome === 'passed' && (
+              <PromoteBrowserCheck
+                reproductionId={comparison.check.id}
+                fixSessionId={sessionId}
+                committedFolder={comparison.verified.folder}
+              />
+            )}
             <details className="saved-browser-steps">
               <summary>Recorded steps</summary>
               <ol>
