@@ -9,6 +9,7 @@ use hyper::{
     service::service_fn,
 };
 use hyper_util::rt::TokioIo;
+use lascoria_runtime::browser_recipe::{Recipe, ReplayResult, STEP_LIMIT};
 use serde::{Deserialize, Serialize};
 use std::{
     convert::Infallible,
@@ -19,7 +20,7 @@ use std::{
 };
 use tauri::Manager;
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::TcpListener,
     process::{ChildStdin, Command},
     sync::oneshot,
@@ -29,11 +30,14 @@ use tokio::{
 use uuid::Uuid;
 
 const FRAME_LIMIT: usize = 96 * 1024;
+// The update can carry one frame and bounded recording labels with JSON escaping.
+const EXCHANGE_LIMIT: usize = FRAME_LIMIT + 4096;
 const PAIR_TIME: Duration = Duration::from_secs(120);
 const VIEW_TIME: Duration = Duration::from_secs(8);
 const SESSION_TIME: Duration = Duration::from_secs(60 * 60);
 const COMPANION_TIME: Duration = Duration::from_secs(6);
 const FRAME_TIME: Duration = Duration::from_secs(3);
+const RECORD_TIME: Duration = Duration::from_secs(60);
 const FOCUS_TIME: Duration = Duration::from_secs(4);
 const EXPIRED: &str = "Browser tab link ended. Link the tab again.";
 
@@ -61,13 +65,16 @@ struct Session {
     viewed: Instant,
     last_exchange: Instant,
     client: Option<Uuid>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     browser_pid: Option<std::num::NonZeroU32>,
     frame: Option<(Instant, String)>,
     focus: Option<(Uuid, Instant)>,
     focus_result: Option<FocusResult>,
     page: String,
     check: Option<PendingCheck>,
+    recording: Option<Recording>,
+    replay_run: Option<Uuid>,
+    failed_replay: Option<(Uuid, Recipe)>,
 }
 
 impl Session {
@@ -107,6 +114,81 @@ struct Check {
     expires_at_millis: u64,
 }
 
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+enum RecordPhase {
+    Starting,
+    Recording,
+    Finishing,
+    Finished,
+    Interrupted,
+}
+
+struct Recording {
+    id: Uuid,
+    deadline: Instant,
+    phase: RecordPhase,
+    steps: Vec<String>,
+}
+
+impl Recording {
+    fn expire(&mut self) {
+        if Instant::now() >= self.deadline
+            && !matches!(self.phase, RecordPhase::Finished | RecordPhase::Interrupted)
+        {
+            self.phase = RecordPhase::Interrupted;
+            self.steps.clear();
+        }
+    }
+
+    fn accept(&mut self, receipt: RecordReceipt) -> Result<(), StatusCode> {
+        self.expire();
+        if receipt.id != self.id
+            || matches!(self.phase, RecordPhase::Finished | RecordPhase::Interrupted)
+        {
+            return Ok(());
+        }
+        if receipt.phase == RecordPhase::Interrupted {
+            self.phase = RecordPhase::Interrupted;
+            self.steps.clear();
+            return Ok(());
+        }
+        if receipt.steps.len() > STEP_LIMIT
+            || !receipt.steps.starts_with(&self.steps)
+            || receipt.steps.iter().any(|label| {
+                label.is_empty()
+                    || label.len() > 160
+                    || label.trim() != label
+                    || label.chars().any(char::is_control)
+            })
+        {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        match (self.phase, receipt.phase) {
+            (RecordPhase::Starting, RecordPhase::Recording) => self.phase = RecordPhase::Recording,
+            (RecordPhase::Recording | RecordPhase::Finishing, RecordPhase::Recording) => {}
+            (RecordPhase::Finishing, RecordPhase::Finished) => self.phase = RecordPhase::Finished,
+            _ => return Err(StatusCode::BAD_REQUEST),
+        }
+        self.steps = receipt.steps;
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecordReceipt {
+    id: Uuid,
+    phase: RecordPhase,
+    steps: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct RecordAction {
+    id: Uuid,
+    finish: bool,
+}
+
 struct PendingCheck {
     action: Check,
     deadline: Instant,
@@ -139,6 +221,13 @@ pub(crate) struct Observation {
     paired: bool,
     frame: Option<String>,
     focus_result: Option<FocusResult>,
+    recording: Option<RecordObservation>,
+}
+
+#[derive(Serialize)]
+struct RecordObservation {
+    phase: RecordPhase,
+    steps: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -147,7 +236,7 @@ enum Exchange {
     Pair {
         client: Uuid,
         origin: String,
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         #[serde(rename = "browserPid")]
         browser_pid: Option<std::num::NonZeroU32>,
     },
@@ -157,6 +246,7 @@ enum Exchange {
         receipt: Option<Receipt>,
         #[serde(rename = "checkReceipt")]
         check_receipt: Option<CheckReceipt>,
+        recording: Option<RecordReceipt>,
     },
 }
 
@@ -172,6 +262,8 @@ struct Reply {
     focus: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     check: Option<Check>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    record: Option<RecordAction>,
 }
 
 fn permission_path() -> PathBuf {
@@ -241,33 +333,19 @@ pub(crate) async fn browser_tab_begin(
         viewed: now,
         last_exchange: now,
         client: None,
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         browser_pid: None,
         frame: None,
         focus: None,
         focus_result: None,
         page: page.to_string(),
         check: None,
+        recording: None,
+        replay_run: None,
+        failed_replay: None,
     }));
-    let runtime = app
-        .path()
-        .resource_dir()
-        .map_err(|_| "Browser preview unavailable.")?
-        .join("runtime");
-    let mut command = Command::new(runtime.join(lascoria_runtime::executable("node")));
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
-
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
+    let mut command = preview_worker(&app)?;
     let mut child = command
-        .arg(runtime.join("workers/browser-preview-worker.js"))
-        .env_remove("NODE_OPTIONS")
-        .env_remove("HTTP_PROXY")
-        .env_remove("HTTPS_PROXY")
-        .env_remove("ALL_PROXY")
-        .env_remove("NODE_USE_ENV_PROXY")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -314,6 +392,29 @@ pub(crate) async fn browser_tab_begin(
     Ok(Pairing { id })
 }
 
+fn preview_worker(app: &tauri::AppHandle) -> Result<Command, String> {
+    let runtime = app
+        .path()
+        .resource_dir()
+        .map_err(|_| "Browser preview unavailable.")?
+        .join("runtime");
+    let mut command = Command::new(runtime.join(lascoria_runtime::executable("node")));
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+        .arg(runtime.join("workers/browser-preview-worker.js"))
+        .env_remove("NODE_OPTIONS")
+        .env_remove("HTTP_PROXY")
+        .env_remove("HTTPS_PROXY")
+        .env_remove("ALL_PROXY")
+        .env_remove("NODE_USE_ENV_PROXY");
+    Ok(command)
+}
+
 impl Companion {
     fn with_link<T>(&self, id: Uuid, f: impl FnOnce(&mut Session) -> T) -> Result<T, String> {
         let link = self.0.lock().map_err(|_| EXPIRED)?;
@@ -345,8 +446,290 @@ pub(crate) fn browser_tab_observe(
                 .filter(|(at, _)| at.elapsed() < FRAME_TIME)
                 .map(|(_, frame)| frame.clone()),
             focus_result: current.focus_result,
+            recording: current.recording.as_mut().map(|record| {
+                record.expire();
+                RecordObservation {
+                    phase: record.phase,
+                    steps: record.steps.clone(),
+                }
+            }),
         }
     })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum RecordControl {
+    Start,
+    Finish,
+    Discard,
+}
+
+#[tauri::command]
+pub(crate) fn browser_tab_record(
+    state: tauri::State<'_, Companion>,
+    id: Uuid,
+    control: RecordControl,
+) -> Result<(), String> {
+    state.with_link(id, |current| {
+        match control {
+            RecordControl::Start => {
+                if current.client.is_none()
+                    || current.recording.is_some()
+                    || current.check.is_some()
+                {
+                    return Err("Finish or discard the current browser action first.".into());
+                }
+                current.recording = Some(Recording {
+                    id: Uuid::new_v4(),
+                    deadline: Instant::now() + RECORD_TIME,
+                    phase: RecordPhase::Starting,
+                    steps: Vec::new(),
+                });
+            }
+            RecordControl::Finish => {
+                let record = current.recording.as_mut().ok_or("Start recording first.")?;
+                record.expire();
+                if record.phase != RecordPhase::Recording {
+                    return Err("There is no active recording to finish.".into());
+                }
+                record.phase = RecordPhase::Finishing;
+            }
+            RecordControl::Discard => {
+                current.recording = None;
+                current.replay_run = None;
+                current.failed_replay = None;
+            }
+        }
+        Ok(())
+    })?
+}
+
+#[derive(Deserialize)]
+struct ReplayReply {
+    replay: ReplayResult,
+}
+
+#[tauri::command]
+pub(crate) async fn browser_tab_replay(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Companion>,
+    id: Uuid,
+    selected: Vec<usize>,
+    expected: String,
+) -> Result<ReplayResult, String> {
+    if selected.is_empty()
+        || selected.len() > STEP_LIMIT
+        || selected.windows(2).any(|indices| indices[0] >= indices[1])
+    {
+        return Err("Select the steps and enter the expected text.".into());
+    }
+    let run_id = Uuid::new_v4();
+    let (page, recipe) = state.with_link(id, |current| {
+        let recording = current
+            .recording
+            .as_ref()
+            .filter(|record| record.phase == RecordPhase::Finished && current.replay_run.is_none())
+            .ok_or_else(|| "Finish the recording before replaying it.".to_string())?;
+        let steps = selected
+            .into_iter()
+            .map(|index| {
+                recording
+                    .steps
+                    .get(index)
+                    .cloned()
+                    .ok_or_else(|| "The recording changed.".to_string())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let recipe = Recipe::new(steps, expected).map_err(|error| error.to_string())?;
+        current.replay_run = Some(run_id);
+        current.failed_replay = None;
+        Ok::<_, String>((current.page.clone(), recipe))
+    })??;
+    let still_allowed =
+        || state.with_link(id, |current| current.replay_run == Some(run_id)) == Ok(true);
+    let result = run_replay(&app, page, &recipe, still_allowed).await;
+    let published = state.with_link(id, |current| {
+        if current.replay_run != Some(run_id) {
+            return false;
+        }
+        current.replay_run = None;
+        if matches!(result, Ok(ReplayResult::Failed { .. })) {
+            current.failed_replay = Some((run_id, recipe));
+        }
+        true
+    })?;
+    if !published {
+        return Err("This replay was cancelled.".into());
+    }
+    result
+}
+
+#[tauri::command]
+pub(crate) async fn browser_reproduction_save(
+    state: tauri::State<'_, Companion>,
+    id: Uuid,
+    session_id: String,
+    source_turn_id: String,
+    problem: String,
+) -> Result<serde_json::Value, String> {
+    let params = state
+        .with_link(id, |current| {
+            current.failed_replay.as_ref().map(|(replay_id, recipe)| {
+                serde_json::json!({
+                    "sessionId":session_id, "sourceTurnId":source_turn_id, "replayId":replay_id,
+                    "url":current.page, "recipe":recipe, "problem":problem,
+                })
+            })
+        })?
+        .ok_or("Replay the recorded check before saving it.")?;
+    super::request(
+        "browser/reproductionSave",
+        params,
+        Uuid::new_v4().to_string(),
+    )
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn browser_reproduction_replay(
+    app: tauri::AppHandle,
+    session_id: String,
+    url: String,
+) -> Result<serde_json::Value, String> {
+    if !browser_preview_enabled() {
+        return Err("Enable browser previews in Settings to replay this check.".into());
+    }
+    let page = super::browser_preview_url(&url)?.to_string();
+    let check = super::request(
+        "browser/reproductionCompare",
+        serde_json::json!({"sessionId":session_id}),
+        Uuid::new_v4().to_string(),
+    )
+    .await?;
+    let recipe: Recipe = serde_json::from_value(check["check"]["recipe"].clone())
+        .map_err(|_| "The saved check could not be read.")?;
+    recipe.validate().map_err(|error| error.to_string())?;
+    let result = run_replay(&app, page.clone(), &recipe, browser_preview_enabled).await?;
+    super::request(
+        "browser/reproductionResult",
+        serde_json::json!({"id":check["check"]["id"],"sessionId":session_id,"url":page,"result":result}),
+        Uuid::new_v4().to_string(),
+    ).await
+}
+
+#[tauri::command]
+pub(crate) async fn browser_reproduction_verify(
+    app: tauri::AppHandle,
+    session_id: String,
+    folder: String,
+) -> Result<serde_json::Value, String> {
+    static COMPARE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _permit = COMPARE
+        .try_lock()
+        .map_err(|_| "A revision comparison is already running.")?;
+    if !browser_preview_enabled() {
+        return Err("Enable browser previews in Settings to compare these revisions.".into());
+    }
+    let mut prepared = super::request(
+        "browser/reproductionSnapshots",
+        serde_json::json!({"sessionId":session_id,"folder":folder}),
+        Uuid::new_v4().to_string(),
+    )
+    .await?;
+    let recipe: Recipe = serde_json::from_value(prepared["recipe"].take())
+        .map_err(|_| "The saved check could not be read.")?;
+    recipe.validate().map_err(|error| error.to_string())?;
+    let path = prepared["path"].take();
+    let mut run = async |name: &str| {
+        let message = serde_json::json!({
+            "snapshot":{"path":path,"assets":prepared[name]["assets"].take()}, "replay":recipe,
+        });
+        replay_message(&app, message, &recipe, browser_preview_enabled).await
+    };
+    let before = run("before").await?;
+    let after = run("after").await?;
+    super::request(
+        "browser/reproductionVerifiedResult",
+        serde_json::json!({
+            "sessionId":session_id,"runId":prepared["runId"],"before":before,"after":after,
+        }),
+        Uuid::new_v4().to_string(),
+    )
+    .await
+}
+
+async fn run_replay(
+    app: &tauri::AppHandle,
+    page: String,
+    recipe: &Recipe,
+    still_allowed: impl Fn() -> bool,
+) -> Result<ReplayResult, String> {
+    replay_message(
+        app,
+        serde_json::json!({"page":page,"replay":recipe}),
+        recipe,
+        still_allowed,
+    )
+    .await
+}
+
+async fn replay_message(
+    app: &tauri::AppHandle,
+    message: serde_json::Value,
+    recipe: &Recipe,
+    still_allowed: impl Fn() -> bool,
+) -> Result<ReplayResult, String> {
+    // One clean browser per desktop at a time. A concurrent request fails fast.
+    static REPLAY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _permit = REPLAY
+        .try_lock()
+        .map_err(|_| "A browser check is already running.")?;
+    if !still_allowed() {
+        return Err("Browser preview permission changed.".into());
+    }
+    let mut child = preview_worker(app)?
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| "The browser replay helper could not start.")?;
+    let mut input = child.stdin.take().ok_or("Browser replay unavailable.")?;
+    let output = child.stdout.take().ok_or("Browser replay unavailable.")?;
+    let work = async {
+        let mut reply = Vec::new();
+        input.write_all(format!("{message}\n").as_bytes()).await?;
+        output.take(4097).read_to_end(&mut reply).await?;
+        Ok::<_, std::io::Error>(reply)
+    };
+    let revoked = async {
+        while still_allowed() {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    };
+    let result = tokio::select! {
+        result = timeout(Duration::from_secs(34), work) => result
+            .map_err(|_| "The browser replay timed out.")
+            .and_then(|response| response.map_err(|_| "The browser replay was interrupted.")),
+        () = revoked => Err("The preview closed before replay finished."),
+    };
+    drop(input);
+    let _ = timeout(Duration::from_secs(4), child.wait()).await;
+    let response = result?;
+    if !still_allowed() {
+        return Err("The preview closed before replay finished.".into());
+    }
+    if response.len() > 4096 {
+        return Err("The browser replay returned too much data.".into());
+    }
+    let reply = serde_json::from_slice::<ReplayReply>(&response).map_err(
+        |_| "The browser could not replay this preview. Check the address and try again.",
+    )?;
+    if !reply.replay.matches(recipe) {
+        return Err("The browser returned an incomplete replay result.".into());
+    }
+    Ok(reply.replay)
 }
 
 #[cfg(windows)]
@@ -417,10 +800,40 @@ fn focus_preview_window(pid: std::num::NonZeroU32) -> bool {
 }
 
 #[tauri::command]
-pub(crate) fn browser_tab_focus(
+pub(crate) async fn browser_tab_focus(
+    app: tauri::AppHandle,
     state: tauri::State<'_, Companion>,
     id: Uuid,
 ) -> Result<(), String> {
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+    #[cfg(target_os = "macos")]
+    {
+        let owner = state
+            .with_link(id, |current| current.browser_pid)?
+            .and_then(|pid| i32::try_from(pid.get()).ok())
+            .ok_or("The preview window is unavailable.")?;
+        let (send, receive) = oneshot::channel();
+        app.run_on_main_thread(move || {
+            unsafe extern "C" {
+                fn lascoria_browser_activate(owner: libc::pid_t) -> bool;
+            }
+            // owner is the validated positive PID of this link's private browser.
+            // AppKit activation must run on the owning GUI thread.
+            let _ = send.send(unsafe { lascoria_browser_activate(owner) });
+        })
+        .map_err(|_| "Could not focus the preview window.")?;
+        if !timeout(Duration::from_secs(2), receive)
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or(false)
+        {
+            return Err(
+                "macOS could not bring the preview forward. Select its window to continue.".into(),
+            );
+        }
+    }
     state.with_link(id, |current| {
         if current.client.is_none() {
             return Err("Link a browser tab first.".into());
@@ -462,7 +875,11 @@ pub(crate) async fn browser_tab_check(
     let (send, receive) = oneshot::channel();
     let queued = state
         .with_link(id, |current| {
-            if current.client.is_none() || current.check.is_some() || grant["url"] != current.page {
+            if current.client.is_none()
+                || current.check.is_some()
+                || current.recording.is_some()
+                || grant["url"] != current.page
+            {
                 return false;
             }
             let (Some(button), Some(expected)) =
@@ -614,7 +1031,7 @@ async fn handle(
     {
         return Err(StatusCode::FORBIDDEN);
     }
-    let data = Limited::new(body, FRAME_LIMIT + 1024)
+    let data = Limited::new(body, EXCHANGE_LIMIT)
         .collect()
         .await
         .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?
@@ -636,10 +1053,10 @@ fn apply(current: &mut Session, input: Exchange) -> Result<Reply, StatusCode> {
         Exchange::Pair {
             client,
             origin,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             browser_pid,
         } if current.client.is_none() && origin == current.origin => {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             {
                 current.browser_pid = browser_pid;
             }
@@ -651,7 +1068,13 @@ fn apply(current: &mut Session, input: Exchange) -> Result<Reply, StatusCode> {
             frame,
             receipt,
             check_receipt,
+            recording,
         } if current.client == Some(client) => {
+            if let Some(receipt) = recording
+                && let Some(record) = &mut current.recording
+            {
+                record.accept(receipt)?;
+            }
             if let Some(frame) = frame {
                 if !valid_frame(&frame) {
                     return Err(StatusCode::BAD_REQUEST);
@@ -681,6 +1104,17 @@ fn apply(current: &mut Session, input: Exchange) -> Result<Reply, StatusCode> {
     }
     current.last_exchange = Instant::now();
     Ok(Reply {
+        record: current.recording.as_mut().and_then(|record| {
+            record.expire();
+            matches!(
+                record.phase,
+                RecordPhase::Starting | RecordPhase::Recording | RecordPhase::Finishing
+            )
+            .then_some(RecordAction {
+                id: record.id,
+                finish: record.phase == RecordPhase::Finishing,
+            })
+        }),
         focus: current.focus_request(),
         check: current
             .check
@@ -715,14 +1149,84 @@ mod tests {
             viewed: Instant::now(),
             last_exchange: Instant::now(),
             client: None,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             browser_pid: None,
             frame: None,
             focus: None,
             focus_result: None,
             page: "http://localhost:3000/".into(),
             check: None,
+            recording: None,
+            replay_run: None,
+            failed_replay: None,
         }
+    }
+
+    #[test]
+    fn recording_can_only_finish_with_the_latest_matching_steps() {
+        let id = Uuid::new_v4();
+        let mut recording = Recording {
+            id,
+            deadline: Instant::now() + RECORD_TIME,
+            phase: RecordPhase::Starting,
+            steps: Vec::new(),
+        };
+        let receipt = |id, phase, steps: &[&str]| RecordReceipt {
+            id,
+            phase,
+            steps: steps.iter().map(ToString::to_string).collect(),
+        };
+
+        recording
+            .accept(receipt(
+                Uuid::new_v4(),
+                RecordPhase::Recording,
+                &["Wrong tab"],
+            ))
+            .unwrap();
+        assert_eq!(recording.steps, Vec::<String>::new());
+        recording
+            .accept(receipt(id, RecordPhase::Recording, &["Open details"]))
+            .unwrap();
+        assert_eq!(
+            recording.accept(receipt(id, RecordPhase::Finished, &["Open details"])),
+            Err(StatusCode::BAD_REQUEST)
+        );
+        recording.phase = RecordPhase::Finishing;
+        assert_eq!(
+            recording.accept(receipt(id, RecordPhase::Recording, &["Different button"])),
+            Err(StatusCode::BAD_REQUEST)
+        );
+        recording
+            .accept(receipt(
+                id,
+                RecordPhase::Finished,
+                &["Open details", "Close"],
+            ))
+            .unwrap();
+        recording
+            .accept(receipt(id, RecordPhase::Interrupted, &[]))
+            .unwrap();
+        assert_eq!(recording.steps, ["Open details", "Close"]);
+    }
+
+    #[test]
+    fn an_expired_recording_cannot_keep_or_publish_steps() {
+        let mut recording = Recording {
+            id: Uuid::new_v4(),
+            deadline: Instant::now(),
+            phase: RecordPhase::Finishing,
+            steps: vec!["Open details".into()],
+        };
+        recording
+            .accept(RecordReceipt {
+                id: recording.id,
+                phase: RecordPhase::Finished,
+                steps: vec!["Open details".into(), "Close".into()],
+            })
+            .unwrap();
+        assert!(recording.phase == RecordPhase::Interrupted);
+        assert!(recording.steps.is_empty());
     }
 
     #[tokio::test]
@@ -784,7 +1288,7 @@ mod tests {
             StatusCode::FORBIDDEN
         );
         let mut oversized = update.clone();
-        oversized["frame"] = json!("a".repeat(FRAME_LIMIT + 2048));
+        oversized["frame"] = json!("a".repeat(EXCHANGE_LIMIT + 1));
         assert_eq!(
             request("", &token, oversized).await.status(),
             StatusCode::PAYLOAD_TOO_LARGE
@@ -818,6 +1322,7 @@ mod tests {
                     frame: None,
                     receipt: None,
                     check_receipt: None,
+                    recording: None,
                 }
             )
             .is_err()

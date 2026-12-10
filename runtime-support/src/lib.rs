@@ -51,6 +51,7 @@ pub fn configure_muse(command: &mut std::process::Command) {
     }
     command.env("MUSE_NO_AUTO_UPDATE", "1");
 }
+pub mod browser_recipe;
 pub mod platform;
 pub mod process;
 pub fn fingerprint_mode(meta: &std::fs::Metadata) -> u32 {

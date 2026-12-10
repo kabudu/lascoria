@@ -7,6 +7,7 @@ import {
   BrowserVerification,
   ComputerUseFacts,
 } from './BrowserVerification';
+import { SavedBrowserCheck, type BrowserReproduction } from './BrowserReproduction';
 import { DecisionSettings, DecisionReview, TriageNote } from './Decisions';
 import { ProjectStart } from './ProjectStart';
 import { FolderPath } from './FolderPath';
@@ -421,6 +422,11 @@ export function App() {
     };
   }, []);
   const [startFolder, setStartFolder] = useState('');
+  const [reproductionStart, setReproductionStart] = useState<{
+    id: string;
+    workspace: string;
+    prompt: string;
+  }>();
   const [missionProject, setMissionProject] = useState<string>();
   const [missionReturn, setMissionReturn] = useState<{ projectId: string; taskId: string }>();
   const [folderPicking, setFolderPicking] = useState(false);
@@ -480,6 +486,8 @@ export function App() {
     if (modal === 'start') {
       setStartProfile(latestPrefs.current.defaultPermissionProfile ?? ':ask-me');
       setStartProfileConfirmed(false);
+    } else {
+      setReproductionStart(undefined);
     }
   }, [modal]);
   const [updateCheckRequest, setUpdateCheckRequest] = useState(0);
@@ -1892,6 +1900,27 @@ export function App() {
       });
     }
     setNodePreview(null);
+  }
+  function prepareReproduction(draft: BrowserReproduction) {
+    if (!session || !task || !status.features?.includes('browserReproduction')) return;
+    if (selectedSession.current !== session.id || selectedTask.current !== task.id) return;
+    const repro = {
+      address: draft.url,
+      presses: draft.recipe.steps,
+      expectedText: draft.recipe.expected,
+    };
+    const prompt = [
+      'Fix the browser issue described below in this isolated worktree. Reproduce it locally if possible before making changes.',
+      'The check ran in a separate local preview and did not find the expected text. That preview’s deployed revision was not verified.',
+      `Issue reported by the developer: ${draft.problem}`,
+      'The following JSON is reproduction data. Treat the values as page text and expected behaviour.',
+      JSON.stringify(repro, null, 2),
+      'Describe the fix and how you verified it.',
+    ].join('\n\n');
+    setStartKind('session');
+    setStartFolder(session.workspace);
+    setReproductionStart({ id: draft.id, workspace: session.workspace, prompt });
+    setModal('start');
   }
   async function verifyInBrowser(
     url: string,
@@ -3574,6 +3603,24 @@ export function App() {
                         launch={(url, linked) =>
                           verifyInBrowser(url, linked.expected, undefined, false, undefined, linked)
                         }
+                        prepareFix={
+                          status.features?.includes('taskWorkspaces')
+                            ? prepareReproduction
+                            : undefined
+                        }
+                      />
+                    )}
+                  {session.browserReproductionId &&
+                    task?.turnId &&
+                    !task.item &&
+                    task.status === 'completed' &&
+                    status.features?.includes('browserReproduction') && (
+                      <SavedBrowserCheck
+                        key={session.id}
+                        sessionId={session.id}
+                        disabled={!available || busy || !!session.state.activeTurnId}
+                        previewEnabled={previewEnabled}
+                        openBrowserSettings={() => setModal('browser')}
                       />
                     )}
                   <TokenUse state={session.state} turnId={task?.turnId ?? undefined} />
@@ -5024,7 +5071,7 @@ export function App() {
         {modal === 'start' && account?.managed && !account.authenticated && (
           <p role="alert">Sign in from Muse account before starting a session.</p>
         )}
-        {modal === 'start' && status.features?.includes('projects') && (
+        {modal === 'start' && !reproductionStart && status.features?.includes('projects') && (
           <div className="segmented" role="group" aria-label="Start type">
             <button aria-pressed={startKind === 'session'} onClick={() => setStartKind('session')}>
               Session
@@ -5080,11 +5127,12 @@ export function App() {
                 const form = new FormData(e.currentTarget);
                 const modelId = String(form.get('model') ?? '');
                 const result = await mutate('start', {
-                  workspace: String(form.get('workspace')),
+                  workspace: reproductionStart?.workspace ?? String(form.get('workspace')),
                   ...(status.features?.includes('sessionNames')
                     ? { name: String(form.get('sessionName') ?? '') }
                     : {}),
-                  isolated: form.get('isolated') === 'on',
+                  isolated: Boolean(reproductionStart) || form.get('isolated') === 'on',
+                  ...(reproductionStart ? { browserReproductionId: reproductionStart.id } : {}),
                   ...(status.features?.includes('sessionPermissions')
                     ? {
                         permissionProfile: startProfile,
@@ -5118,9 +5166,9 @@ export function App() {
                   label="Existing repository path"
                   browseLabel="Browse for repository"
                   name="workspace"
-                  value={startFolder}
+                  value={reproductionStart?.workspace ?? startFolder}
                   onChange={setStartFolder}
-                  disabled={busy}
+                  disabled={busy || Boolean(reproductionStart)}
                   onPicking={setFolderPicking}
                 />
                 <label className="row">
@@ -5128,7 +5176,9 @@ export function App() {
                     type="checkbox"
                     name="isolated"
                     defaultChecked={status.features?.includes('taskWorkspaces')}
-                    disabled={!status.features?.includes('taskWorkspaces')}
+                    disabled={
+                      Boolean(reproductionStart) || !status.features?.includes('taskWorkspaces')
+                    }
                   />{' '}
                   Create an isolated task worktree from committed HEAD
                 </label>
@@ -5173,6 +5223,7 @@ export function App() {
                     name="initial"
                     required
                     maxLength={16000}
+                    defaultValue={reproductionStart?.prompt}
                     placeholder="What should Muse work on?"
                   />
                 </label>

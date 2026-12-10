@@ -51,6 +51,10 @@ Shipped today: native skill discovery, selection and requested/observed attribut
 
 Connect a local preview check to the task and revision it verifies. Reuse Muse's approval flow in Attention and retain the observed result for review. See the [implementation plan and acceptance checklist](docs/browser-verification.md).
 
+## Show Muse and project checks (v0.8.1 and v0.9.0)
+
+Show Muse a browser problem and verify the fix with the same check. Promote proven checks to a project library, compare alternatives and verify the integrated changes. See the [implementation plan and running checklist](docs/browser-reproduction-roadmap.md).
+
 ## Other candidates
 
 - A Rust-native Muse protocol adapter, only after it passes the parity gates in the [SDK assessment](docs/rust-sdk-assessment.md). The official SDK stays the production path until then.

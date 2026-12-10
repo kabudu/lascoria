@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
+import { recordButtons } from './browser-preview-recording.js';
+import { replayButtons } from './browser-preview-replay.js';
+import { serveSnapshot } from './browser-preview-snapshot.js';
 
 async function findBrowser() {
   const candidates =
@@ -140,13 +143,14 @@ function browserPipe(process, onEvent) {
     });
 }
 
-async function run({ port, token, page }, lifetime) {
+async function run({ port, token, page, replay, snapshotToken }, lifetime) {
   const browser = await findBrowser();
   const profile = await mkdtemp(join(tmpdir(), 'lascoria-preview-'));
   const child = spawn(
     browser,
     [
       '--remote-debugging-pipe',
+      ...(replay ? ['--headless', '--no-proxy-server'] : []),
       `--user-data-dir=${profile}`,
       '--no-first-run',
       '--no-default-browser-check',
@@ -175,7 +179,19 @@ async function run({ port, token, page }, lifetime) {
       const allowed = new URL(request.url).origin === origin;
       void cdp(
         allowed ? 'Fetch.continueRequest' : 'Fetch.failRequest',
-        allowed ? { requestId } : { requestId, errorReason: 'BlockedByClient' },
+        allowed
+          ? {
+              requestId,
+              ...(snapshotToken
+                ? {
+                    headers: [
+                      ...Object.entries(request.headers).map(([name, value]) => ({ name, value })),
+                      { name: 'X-Lascoria-Preview', value: snapshotToken },
+                    ],
+                  }
+                : {}),
+            }
+          : { requestId, errorReason: 'BlockedByClient' },
         sessionId,
       ).catch(() => {});
     }
@@ -201,8 +217,11 @@ async function run({ port, token, page }, lifetime) {
     if (!response.ok) throw new Error('The Lascoria preview ended.');
     return response.json();
   };
+  const cancel = () => child.kill();
+  if (lifetime.aborted) cancel();
+  else lifetime.addEventListener('abort', cancel, { once: true });
   try {
-    const { targetInfos } = await cdp('Target.getTargets', {}, undefined, 22000);
+    const { targetInfos } = await cdp('Target.getTargets', {}, undefined, replay ? 6500 : 22000);
     const targetId = targetInfos.find(
       (target) => target.type === 'page' && target.url === 'about:blank',
     )?.targetId;
@@ -210,7 +229,7 @@ async function run({ port, token, page }, lifetime) {
     ({ sessionId } = await cdp('Target.attachToTarget', { targetId, flatten: true }));
     await send('Page.enable');
     await send('Page.setDownloadBehavior', { behavior: 'deny' });
-    await send('Fetch.enable', { patterns: [{ resourceType: 'Document' }] });
+    await send('Fetch.enable', { patterns: [replay ? {} : { resourceType: 'Document' }] });
     // A cold renderer and local dev server can need longer for the initial document to commit.
     const navigation = await send('Page.navigate', { url: page }, 8000);
     frameId = navigation.frameId;
@@ -225,10 +244,33 @@ async function run({ port, token, page }, lifetime) {
         throw new Error('The preview address changed or did not load.');
       await delay(100);
     }
+    if (replay) {
+      const revision = navigations;
+      const { executionContextId: contextId } = await send('Page.createIsolatedWorld', {
+        frameId,
+        worldName: 'lascoria-preview-replay',
+      });
+      if (lifetime.aborted || revision !== navigations)
+        throw new Error('The preview changed before replay.');
+      const parameters = { page, ...replay, expiresAtMillis: Date.now() + 14_000 };
+      const { result } = await send(
+        'Runtime.evaluate',
+        {
+          contextId,
+          expression: `(${replayButtons.toString()})(${JSON.stringify(parameters)})`,
+          awaitPromise: true,
+          returnByValue: true,
+        },
+        15_000,
+      );
+      if (!result?.value || lifetime.aborted || revision !== navigations)
+        throw new Error('The preview changed during replay.');
+      return result.value;
+    }
     await exchange({
       kind: 'pair',
       origin,
-      ...(process.platform === 'win32' ? { browserPid: child.pid } : {}),
+      ...(['win32', 'darwin'].includes(process.platform) ? { browserPid: child.pid } : {}),
     });
     async function captureThumbnail() {
       const { cssVisualViewport: viewport } = await send('Page.getLayoutMetrics');
@@ -256,6 +298,8 @@ async function run({ port, token, page }, lifetime) {
     let receipt;
     let checkReceipt;
     let checked = false;
+    let recordReceipt;
+    let recorder;
     let frame;
     let capturing = false;
     while (!lifetime.aborted) {
@@ -275,14 +319,52 @@ async function run({ port, token, page }, lifetime) {
             capturing = false;
           });
       }
-      const { focus, check } = await exchange({
+      const { focus, check, record } = await exchange({
         kind: 'update',
         frame: ready,
         receipt,
         checkReceipt,
+        recording: recordReceipt,
       });
+      recordReceipt = undefined;
       receipt = undefined;
       checkReceipt = undefined;
+      if (record || recorder) {
+        try {
+          if (recorder && (recorder.id !== record?.id || recorder.revision !== navigations)) {
+            await send('Runtime.evaluate', {
+              contextId: recorder.context,
+              expression: `(${recordButtons.toString()})(${JSON.stringify({ page, id: null })})`,
+            }).catch(() => {});
+            if (recorder.id === record?.id) {
+              recordReceipt = { id: record.id, phase: 'interrupted', steps: [] };
+            }
+            recorder = undefined;
+          }
+          if (record && !recordReceipt) {
+            if (!recorder) {
+              const { executionContextId: context } = await send('Page.createIsolatedWorld', {
+                frameId,
+                worldName: 'lascoria-preview-recorder',
+              });
+              recorder = { id: record.id, revision, context };
+            }
+            if (recorder.revision !== navigations) throw new Error('Preview changed');
+            const args = JSON.stringify({ page, id: record.id, finish: record.finish });
+            const { result } = await send('Runtime.evaluate', {
+              contextId: recorder.context,
+              expression: `(${recordButtons.toString()})(${args})`,
+              returnByValue: true,
+            });
+            if (!result?.value || recorder.revision !== navigations) {
+              throw new Error('Recording interrupted');
+            }
+            recordReceipt = { id: record.id, ...result.value };
+          }
+        } catch {
+          if (record) recordReceipt = { id: record.id, phase: 'interrupted', steps: [] };
+        }
+      }
       if (focus) {
         const focused = await cdp('Target.activateTarget', { targetId }).then(
           () =>
@@ -326,6 +408,7 @@ async function run({ port, token, page }, lifetime) {
       if (!receipt && !checkReceipt) await delay(650);
     }
   } finally {
+    lifetime.removeEventListener('abort', cancel);
     await cdp('Browser.close').catch(() => {});
     child.kill();
     await Promise.race([closed, delay(2000, undefined, { ref: false })]);
@@ -335,11 +418,31 @@ async function run({ port, token, page }, lifetime) {
   }
 }
 
+async function launch(message, lifetime) {
+  if (!message.snapshot) return run(message, lifetime);
+  const server = await serveSnapshot(message.snapshot.assets);
+  try {
+    const page = new URL(message.snapshot.path, `${server.origin}/`);
+    if (page.origin !== server.origin)
+      throw new Error('The committed preview path changed origin.');
+    return await run(
+      { page: page.href, replay: message.replay, snapshotToken: server.token },
+      lifetime,
+    );
+  } finally {
+    server.close();
+  }
+}
+
 const lifetime = new AbortController();
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 input.once('close', () => lifetime.abort());
 input.once('line', (line) => {
-  void run(JSON.parse(line), lifetime.signal)
+  void Promise.resolve()
+    .then(() => launch(JSON.parse(line), lifetime.signal))
+    .then((replay) => {
+      if (replay) process.stdout.write(JSON.stringify({ replay }) + '\n');
+    })
     .catch((error) => {
       process.stdout.write(JSON.stringify({ error: error.message }) + '\n');
       process.exitCode = 1;

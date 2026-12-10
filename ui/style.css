@@ -1806,6 +1806,89 @@ main {
   background: transparent;
   color: var(--accent);
 }
+.preview-recording {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  min-width: 0;
+}
+.preview-recording p {
+  margin: 0;
+}
+.preview-recording-actions {
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+.preview-recording-steps {
+  width: 100%;
+  display: grid;
+  gap: 4px;
+  padding-inline-start: 1.5rem;
+  margin: 0;
+}
+.preview-recording-steps li {
+  overflow-wrap: anywhere;
+}
+.preview-recording-steps li button {
+  margin-inline-start: 8px;
+}
+.preview-recording-review,
+.preview-recording-result {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  justify-items: start;
+  gap: 6px;
+}
+.preview-recording-review label {
+  display: grid;
+  width: 100%;
+  gap: 4px;
+}
+.preview-recording-review input {
+  width: 100%;
+  min-width: 0;
+}
+.preview-recording-result {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg);
+}
+.saved-browser-check {
+  display: grid;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.saved-browser-check p,
+.saved-browser-steps ol {
+  margin: 0;
+}
+.saved-browser-check > small {
+  color: var(--muted);
+}
+.saved-browser-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
+  gap: 8px;
+}
+.saved-browser-steps[open] > summary,
+.saved-browser-steps > .saved-browser-results,
+.saved-browser-steps > p {
+  margin-block-end: 8px;
+}
+.saved-browser-drafts {
+  margin-block-end: 10px;
+  overflow-wrap: anywhere;
+}
+.saved-browser-drafts ul {
+  display: grid;
+  gap: 6px;
+  padding-inline-start: 1.5rem;
+  margin-block: 6px 0;
+}
+.saved-browser-drafts li button {
+  margin-inline-start: 8px;
+}
 .browser-task-card > p {
   margin: 0;
 }

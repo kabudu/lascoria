@@ -818,6 +818,15 @@ pub fn remove_archived(
             )?;
         }
         transaction.execute("DELETE FROM browser_screenshots WHERE session=?1", [id])?;
+        transaction.execute(
+            "DELETE FROM presentation WHERE id LIKE 'browser-reproduction:%' AND json_extract(value,'$.sessionId')=?1",
+            [id],
+        )?;
+        transaction.execute(
+            "DELETE FROM presentation WHERE (id LIKE 'browser-reproduction-result:%' OR id LIKE 'browser-reproduction-verified:%')
+             AND (json_extract(value,'$.sessionId')=?1 OR json_extract(value,'$.ownerSessionId')=?1)",
+            [id],
+        )?;
         for key in [format!("draft:{id}"), format!("session-name:{id}")] {
             transaction.execute("DELETE FROM presentation WHERE id=?1", [key])?;
         }

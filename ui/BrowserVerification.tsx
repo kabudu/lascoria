@@ -1,3 +1,4 @@
+import { PreviewRecording, type BrowserReproduction, type Recording } from './BrowserReproduction';
 import { invoke } from '@tauri-apps/api/core';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { request } from './api';
@@ -329,6 +330,7 @@ type TabObservation = {
   paired: boolean;
   frame: string | null;
   focusResult: 'pending' | 'focused' | 'failed' | null;
+  recording: Recording | null;
 };
 
 export function BrowserTaskCard({
@@ -339,6 +341,7 @@ export function BrowserTaskCard({
   canShowScreenshot,
   linkedControls,
   onEditCheck,
+  recordingMode = false,
   previewEnabled,
   openBrowserSettings,
 }: {
@@ -347,8 +350,9 @@ export function BrowserTaskCard({
   status: Task['status'];
   ownsBrowser: boolean;
   canShowScreenshot: boolean;
-  linkedControls?: (linkId: string) => ReactNode;
+  linkedControls?: (linkId: string, observation: TabObservation) => ReactNode;
   onEditCheck?: () => void;
+  recordingMode?: boolean;
   previewEnabled: boolean;
   openBrowserSettings: () => void;
 }) {
@@ -439,7 +443,9 @@ export function BrowserTaskCard({
     const visibility = new IntersectionObserver(([entry]) => {
       if (!entry.isIntersecting) disconnect();
     });
-    if (card.current) visibility.observe(card.current);
+    // Scrolling or resizing a recording inspector must preserve its reviewed
+    // steps. Closing the inspector or hiding the window still ends the link.
+    if (!recordingMode && card.current) visibility.observe(card.current);
     document.addEventListener('visibilitychange', onVisibility);
     void observe();
     return () => {
@@ -447,7 +453,7 @@ export function BrowserTaskCard({
       visibility.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [pairing?.id]);
+  }, [pairing?.id, recordingMode]);
 
   const beginPairing = useCallback(async () => {
     setMessage('');
@@ -515,7 +521,7 @@ export function BrowserTaskCard({
           {label}
         </span>
       </div>
-      {pairing && tab?.paired && linkedControls?.(pairing.id)}
+      {pairing && tab?.paired && linkedControls?.(pairing.id, tab)}
       <button
         className={frame ? 'browser-card-target with-preview' : 'browser-card-target'}
         type="button"
@@ -755,6 +761,7 @@ export function LinkedPreviewCheck({
   sourceTurnId,
   disabled,
   launch,
+  prepareFix,
   previewEnabled,
   openBrowserSettings,
 }: {
@@ -762,6 +769,7 @@ export function LinkedPreviewCheck({
   sourceTurnId: string;
   disabled: boolean;
   launch: (url: string, linked: LinkedCheck) => Promise<void>;
+  prepareFix?: (draft: BrowserReproduction) => void;
   previewEnabled: boolean;
   openBrowserSettings: () => void;
 }) {
@@ -769,22 +777,62 @@ export function LinkedPreviewCheck({
   const [button, setButton] = useState('');
   const [expected, setExpected] = useState('');
   const [ready, setReady] = useState<string>();
+  const [record, setRecord] = useState(!session.state.relayToolsAvailable);
+  const [expanded, setExpanded] = useState(false);
+  const [saved, setSaved] = useState<BrowserReproduction[]>([]);
+  const [loadError, setLoadError] = useState('');
+  useEffect(() => {
+    if (!expanded || !prepareFix || ready) return;
+    let current = true;
+    setLoadError('');
+    void request<{ checks: BrowserReproduction[] }>('browser/reproductionList', {
+      sessionId: session.id,
+      sourceTurnId,
+    }).then(
+      ({ checks }) => {
+        if (current) setSaved(checks);
+      },
+      (failure) => {
+        if (current) setLoadError(String(failure));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [expanded, ready, session.id, sourceTurnId, Boolean(prepareFix)]);
   const [error, setError] = useState('');
   return (
     <details
       className="layout-controls linked-preview"
       onToggle={(event) => {
+        setExpanded(event.currentTarget.open);
         if (!event.currentTarget.open) setReady(undefined);
       }}
     >
       <summary>Check a shared preview</summary>
       <div className="linked-preview-body">
-        {!session.state.relayToolsAvailable ? (
-          <p>
-            Enable Muse tools for this workspace in Connect sessions before starting a shared
-            preview check.
-          </p>
-        ) : !previewEnabled ? (
+        {!ready && saved.length > 0 && (
+          <details className="saved-browser-drafts">
+            <summary>Saved browser checks ({saved.length})</summary>
+            <ul>
+              {saved.map((check) => (
+                <li key={check.id}>
+                  <span>{check.problem}</span>
+                  <button
+                    className="quiet-button"
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => prepareFix?.(check)}
+                  >
+                    Prepare Muse session
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+        {loadError && <p role="alert">{loadError}</p>}
+        {!previewEnabled ? (
           <div className="linked-preview-settings">
             <p>Enable browser previews to run this check in a separate browser window.</p>
             <button type="button" onClick={openBrowserSettings}>
@@ -799,18 +847,31 @@ export function LinkedPreviewCheck({
             ownsBrowser={false}
             canShowScreenshot={false}
             onEditCheck={() => setReady(undefined)}
+            recordingMode={record}
             previewEnabled={previewEnabled}
             openBrowserSettings={openBrowserSettings}
-            linkedControls={(id) => (
-              <LinkedCheckControls
-                key={id}
-                id={id}
-                disabled={disabled}
-                start={() =>
-                  launch(ready, { id, button: button.trim(), expected: expected.trim() })
-                }
-              />
-            )}
+            linkedControls={(id, observation) =>
+              record ? (
+                <PreviewRecording
+                  key={id}
+                  id={id}
+                  recording={observation.recording}
+                  disabled={disabled}
+                  sessionId={session.id}
+                  sourceTurnId={sourceTurnId}
+                  prepareFix={prepareFix}
+                />
+              ) : (
+                <LinkedCheckControls
+                  key={id}
+                  id={id}
+                  disabled={disabled}
+                  start={() =>
+                    launch(ready, { id, button: button.trim(), expected: expected.trim() })
+                  }
+                />
+              )
+            }
           />
         ) : (
           <form
@@ -836,7 +897,14 @@ export function LinkedPreviewCheck({
               }
             }}
           >
-            <p>Open a local preview. You approve the click here when Muse asks.</p>
+            <p>
+              {record
+                ? 'Show the interaction in a separate preview window, then review the recorded steps.'
+                : 'Open a local preview. You approve the click here when Muse asks.'}
+            </p>
+            {!record && !session.state.relayToolsAvailable && (
+              <p>Enable Muse tools in Connect sessions before starting a shared click check.</p>
+            )}
             <div className="linked-preview-fields">
               <label className="linked-preview-address">
                 Local preview address
@@ -849,37 +917,58 @@ export function LinkedPreviewCheck({
                   onChange={(event) => setUrl(event.target.value)}
                 />
               </label>
-              <label>
-                Button text
-                <input
-                  required
-                  maxLength={160}
-                  value={button}
-                  onChange={(event) => setButton(event.target.value)}
-                />
-              </label>
-              <label>
-                Expected text
-                <input
-                  required
-                  maxLength={160}
-                  value={expected}
-                  onFocus={(event) => {
-                    const action = event.currentTarget.form?.querySelector('button[type="submit"]');
-                    requestAnimationFrame(() => action?.scrollIntoView({ block: 'nearest' }));
-                  }}
-                  onChange={(event) => setExpected(event.target.value)}
-                />
-              </label>
+              {!record && (
+                <>
+                  <label>
+                    Button text
+                    <input
+                      required
+                      maxLength={160}
+                      value={button}
+                      onChange={(event) => setButton(event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Expected text
+                    <input
+                      required
+                      maxLength={160}
+                      value={expected}
+                      onFocus={(event) => {
+                        const action =
+                          event.currentTarget.form?.querySelector('button[type="submit"]');
+                        requestAnimationFrame(() => action?.scrollIntoView({ block: 'nearest' }));
+                      }}
+                      onChange={(event) => setExpected(event.target.value)}
+                    />
+                  </label>
+                </>
+              )}
             </div>
             {error && <p role="alert">{error}</p>}
-            <button
-              className="primary"
-              type="submit"
-              disabled={disabled || !button.trim() || !expected.trim()}
-            >
-              Open preview
-            </button>
+            <div className="row preview-recording-actions">
+              <button
+                className="primary"
+                type="submit"
+                disabled={
+                  disabled ||
+                  (!record &&
+                    (!session.state.relayToolsAvailable || !button.trim() || !expected.trim()))
+                }
+              >
+                Open preview
+              </button>
+              <button
+                className="quiet-button"
+                type="button"
+                onClick={() => {
+                  setError('');
+                  setRecord(!record);
+                }}
+              >
+                {record ? 'Enter button and result' : 'Record clicks instead'}
+              </button>
+            </div>
           </form>
         )}
       </div>

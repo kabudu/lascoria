@@ -116,6 +116,12 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
         "browser/linkedApprove",
         "browser/linkedResult",
         "browser/linkedEnd",
+        "browser/reproductionSave",
+        "browser/reproductionList",
+        "browser/reproductionCompare",
+        "browser/reproductionResult",
+        "browser/reproductionSnapshots",
+        "browser/reproductionVerifiedResult",
         "browser/screenshotAdd",
         "browser/screenshotList",
         "browser/screenshotRead",
@@ -237,6 +243,15 @@ async fn supervisor_request(operation: String, params: Value, id: String) -> Res
     }
     if operation.starts_with("computer/") {
         return Err("Use the native Computer Use controls".into());
+    }
+    if matches!(
+        operation.as_str(),
+        "browser/reproductionSave"
+            | "browser/reproductionResult"
+            | "browser/reproductionSnapshots"
+            | "browser/reproductionVerifiedResult"
+    ) {
+        return Err("Review the replay result in the Browser card before saving.".into());
     }
     if operation == "browser/screenshotAdd" {
         return Err("Choose the screenshot using the file picker".into());
@@ -670,6 +685,11 @@ fn main() {
             browser_companion::browser_tab_focus,
             browser_companion::browser_tab_end,
             browser_companion::browser_tab_check,
+            browser_companion::browser_tab_record,
+            browser_companion::browser_tab_replay,
+            browser_companion::browser_reproduction_save,
+            browser_companion::browser_reproduction_replay,
+            browser_companion::browser_reproduction_verify,
             updates::update_status,
             updates::update_check,
             updates::update_download,

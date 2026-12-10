@@ -2,6 +2,8 @@ mod attachments;
 mod auth;
 mod base_update;
 mod browser;
+mod browser_reproduction;
+mod browser_snapshot;
 mod computer_use;
 mod coordination;
 mod credentials;
@@ -35,6 +37,7 @@ const FEATURES: &[&str] = &[
     "browserVerification",
     "browserEvidence",
     "browserJourneys",
+    "browserReproduction",
     "linkedBrowserVerification",
     "desktopWindowSharing",
     #[cfg(target_os = "macos")]
@@ -1041,6 +1044,27 @@ impl Actor {
                 self.db.lock().unwrap().count("sessions")? < 100,
                 "Lascoria keeps up to 100 sessions, including archived ones. Remove archived sessions in Data & backups, then start this one"
             );
+            let reproduction = if let Some(raw) = params.get("browserReproductionId") {
+                let id: Uuid = serde_json::from_value(raw.clone())
+                    .context("Browser check identity required")?;
+                let db = self.db.lock().unwrap();
+                let check = browser_reproduction::get(&db, id)?;
+                let source = db
+                    .get("sessions", &check.session_id)?
+                    .context("Browser check source is unavailable")?;
+                ensure!(
+                    project.is_none()
+                        && params["isolated"] == true
+                        && source["lifecycle"] != "archived"
+                        && source["workspace"]
+                            .as_str()
+                            .is_some_and(|path| std::path::Path::new(path) == workspace),
+                    "Start this fix in an isolated worktree from the check's source session"
+                );
+                Some(id)
+            } else {
+                None
+            };
             let session = Uuid::now_v7().to_string();
             self.started_session = Some(session.clone());
             let mut managed = Value::Null;
@@ -1108,6 +1132,9 @@ impl Actor {
             };
             let mut row = json!({"id":session,"initialName":initial_name,"workspace":workspace,"generation":0,"lifecycle":"starting","attempts":0,"interruptions":[],"state":{"current":false}});
             row["managedWorkspace"] = managed;
+            if let Some(reproduction) = reproduction {
+                row["browserReproductionId"] = json!(reproduction);
+            }
             if alternative_base.is_some() {
                 row["missionAlternative"] = params["missionAlternative"].clone();
             }
@@ -1518,6 +1545,22 @@ async fn connection(
         if let Some(operation) = request["operation"].as_str().filter(|op| op.starts_with("browser/linked")) {
             ensure!(!enforced || peer_class == peer::Peer::Desktop, "Desktop browser confirmation required");
             return linked_browser::desktop(&db, operation, &request["params"]);
+        }
+        if let Some(operation @ ("browser/reproductionSnapshots" | "browser/reproductionVerifiedResult")) =
+            request["operation"].as_str()
+        {
+            ensure!(!enforced || peer_class == peer::Peer::Desktop, "Desktop browser confirmation required");
+            return if operation == "browser/reproductionSnapshots" {
+                browser_snapshot::prepare(&db, &request["params"]).await
+            } else {
+                browser_snapshot::record(&db, &request["params"])
+            };
+        }
+        if let Some(operation @ ("browser/reproductionSave" | "browser/reproductionList" | "browser/reproductionCompare" | "browser/reproductionResult")) =
+            request["operation"].as_str()
+        {
+            ensure!(!enforced || peer_class == peer::Peer::Desktop, "Desktop browser confirmation required");
+            return browser_reproduction::handle(&db, operation, &request["params"]);
         }
         if request["operation"] == "relay/toolsListed" {
             ensure!(!enforced || peer_class == peer::Peer::RelayHelper, "Relay helper required");
