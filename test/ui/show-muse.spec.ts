@@ -34,9 +34,10 @@ test('Show Muse carries only the reviewed steps into a new isolated session', as
   };
   let revision = 0;
   let started = false;
+  let inspectSavedReplay = false;
   await page.exposeFunction('showMuseBridge', async (command: string, args: any) => {
     const { operation, params } = args ?? {};
-    if (command === 'browser_preview_enabled') return true;
+    if (command === 'browser_preview_enabled') return !inspectSavedReplay;
     if (command === 'browser_tab_begin') return { id: 'fixture-tab' };
     if (command === 'browser_tab_observe') {
       return {
@@ -66,7 +67,7 @@ test('Show Muse carries only the reviewed steps into a new isolated session', as
       return {
         pid: 1,
         features: ['browserReproduction', 'linkedBrowserVerification', 'taskWorkspaces'],
-        sessions: [source],
+        sessions: [inspectSavedReplay ? { ...source, browserReproductionId: check.id } : source],
         commands: [],
       };
     if (operation === 'presentation/get') return { revision, value: prefs };
@@ -75,6 +76,8 @@ test('Show Muse carries only the reviewed steps into a new isolated session', as
       return { revision: ++revision, value: prefs };
     }
     if (operation === 'browser/reproductionList') return { checks: [] };
+    if (operation === 'browser/reproductionCompare')
+      return { check, after: { url: check.url, result: { outcome: 'passed', completed: 2 } } };
     if (operation === 'review/list') return { artifacts: [], evidence: [] };
     if (operation === 'start') {
       expect(params).toMatchObject({
@@ -104,7 +107,10 @@ test('Show Muse carries only the reviewed steps into a new isolated session', as
   await preview.getByRole('button', { name: 'Open preview', exact: true }).click();
   await preview.getByRole('button', { name: 'Start recording' }).click();
   await preview.getByRole('button', { name: 'Finish recording' }).click();
-  await preview.getByRole('button', { name: 'Remove press 2: Only for setup' }).click();
+  const remove = preview.getByRole('button', { name: 'Remove press 2: Only for setup' });
+  await remove.focus();
+  await remove.press('Enter');
+  await expect(preview.getByRole('button', { name: 'Remove press 2: Save order' })).toBeFocused();
   await preview.getByLabel('Expected visible text').fill(check.recipe.expected);
   await preview.getByRole('button', { name: 'Replay check' }).click();
   await expect(preview.getByText(/expected text did not appear/)).toBeVisible();
@@ -122,4 +128,14 @@ test('Show Muse carries only the reviewed steps into a new isolated session', as
   expect(started).toBe(false);
   await page.getByRole('button', { name: 'Start session', exact: true }).click();
   await expect.poll(() => started).toBe(true);
+
+  inspectSavedReplay = true;
+  prefs = { ...prefs, sessionId: source.id, selection: `${source.id}:${task}` };
+  await page.reload();
+  await page.getByText('Replay the browser issue', { exact: true }).click();
+  await page.getByText('Replay on a local server', { exact: true }).click();
+  const after = page.getByRole('region', { name: 'After the fix' });
+  await expect(after.getByText('Passed', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Git revision is unverified/)).toBeVisible();
+  await expect(page.getByLabel('Fix worktree preview address')).toHaveCount(0);
 });
