@@ -349,7 +349,7 @@ pub(crate) async fn browser_tab_begin(
         replay_run: None,
         failed_replay: None,
     }));
-    let (mut child, group) = spawn_preview(&app)?;
+    let (mut child, mut resources) = spawn_preview(&app)?;
     let mut input = child.stdin.take().ok_or("Browser preview unavailable.")?;
     let mut output = BufReader::new(child.stdout.take().ok_or("Browser preview unavailable.")?);
     let message =
@@ -366,18 +366,20 @@ pub(crate) async fn browser_tab_begin(
     let (stop, stopped) = oneshot::channel();
     tokio::spawn(async move {
         let mut line = String::new();
-        tokio::select! {
-            _ = async {
+        let waited = tokio::select! {
+            result = async {
                 let _ = output.read_line(&mut line).await;
-                let _ = child.wait().await;
-            } => {}
+                child.wait().await
+            } => result.is_ok(),
             _ = stopped => {
-                // Link drop closes stdin, giving the worker a bounded chance to tear down
-                // the browser and its profile before the process group is terminated.
-                let _ = timeout(Duration::from_secs(4), child.wait()).await;
+                // Link drop closes stdin so the worker can tear down the browser.
+                matches!(timeout(Duration::from_secs(4), child.wait()).await, Ok(Ok(_)))
             }
+        };
+        if waited {
+            resources.worker_reaped();
         }
-        drop(group);
+        drop(resources);
         if let Ok(mut current) = process_state.lock() {
             let missing = line.contains("Install Chrome, Edge or Chromium");
             current.startup_error = Some(
@@ -404,14 +406,16 @@ pub(crate) async fn browser_tab_begin(
 }
 
 #[cfg(unix)]
-struct PreviewGroup(i32);
+struct PreviewGroup(Option<i32>);
 
 #[cfg(unix)]
 impl Drop for PreviewGroup {
     fn drop(&mut self) {
-        // The positive ID comes from the child we placed in its own process group.
-        unsafe {
-            libc::kill(-self.0, libc::SIGKILL);
+        if let Some(group) = self.0 {
+            // The positive ID came from the child placed in its own process group.
+            unsafe {
+                libc::kill(-group, libc::SIGKILL);
+            }
         }
     }
 }
@@ -463,6 +467,17 @@ struct PreviewResources {
     _profile: PreviewProfile,
 }
 
+impl PreviewResources {
+    fn worker_reaped(&mut self) {
+        // Unix can reuse the group ID once the leader has been reaped. Windows still
+        // holds an owned job handle, so that cleanup does not depend on a numeric ID.
+        #[cfg(unix)]
+        {
+            self._group.0 = None;
+        }
+    }
+}
+
 fn spawn_preview(
     app: &tauri::AppHandle,
 ) -> Result<(tokio::process::Child, PreviewResources), String> {
@@ -480,13 +495,13 @@ fn spawn_preview(
         .spawn()
         .map_err(|_| "The browser preview helper could not start.")?;
     #[cfg(unix)]
-    let group = PreviewGroup(
+    let group = PreviewGroup(Some(
         child
             .id()
             .and_then(|pid| i32::try_from(pid).ok())
             .filter(|pid| *pid > 0)
             .ok_or("The browser preview process was unavailable.")?,
-    );
+    ));
     #[cfg(windows)]
     let group = lascoria_runtime::process::attach_kill_on_close_job(&child)
         .map_err(|_| "Could not isolate the browser preview process.")?;
@@ -848,7 +863,7 @@ async fn replay_message(
     if !still_allowed() {
         return Err("Browser preview permission changed.".into());
     }
-    let (mut child, _group) = spawn_preview(app)?;
+    let (mut child, mut resources) = spawn_preview(app)?;
     let mut input = child.stdin.take().ok_or("Browser replay unavailable.")?;
     let output = child.stdout.take().ok_or("Browser replay unavailable.")?;
     let work = async {
@@ -869,7 +884,12 @@ async fn replay_message(
         () = revoked => Err("The preview closed before replay finished."),
     };
     drop(input);
-    let _ = timeout(Duration::from_secs(4), child.wait()).await;
+    if matches!(
+        timeout(Duration::from_secs(4), child.wait()).await,
+        Ok(Ok(_))
+    ) {
+        resources.worker_reaped();
+    }
     let response = result?;
     if !still_allowed() {
         return Err("The preview closed before replay finished.".into());

@@ -6,7 +6,7 @@ Target versions are planned. Check a capability when its normal entry point work
 
 ## v0.8.1 · Show Muse
 
-- [ ] **Show an interaction.** Open a dedicated local preview from a task, start recording explicitly and capture a short series of named button presses. Show the recording state and stop immediately on cancel, invalid navigation or expiry.
+- [x] **Show an interaction.** Open a dedicated local preview from a task, start recording explicitly and capture a short series of named button presses. Show the recording state and stop immediately on cancel, invalid navigation or expiry.
 - [x] **Review what Muse will see.** Present the steps and let the developer remove irrelevant ones, describe the problem and confirm the expected visible result. Carry only those confirmed steps and text into the work. Skip typing, clipboard, screenshots and incidental browser activity in recording.
 - [x] **Confirm the bug before changing it.** Replay the confirmed steps on the original revision in a fresh browser. Show the difference between an observed defect, an already passing check and a blocked run.
 - [x] **Send the reproduction to Muse.** Use the existing task and isolated worktree flow, with the confirmed reproduction as context. Keep action approvals and the selected session's access mode intact.
@@ -44,6 +44,9 @@ Target versions are planned. Check a capability when its normal entry point work
 
 - On macOS at `4cdd99c`, the native comparison ran the same checkout check against two independent committed worktrees, showed the missing result versus a pass, and identified the expected result as the first difference. Both results fit at normal and narrow widths in dark mode. QA also found and corrected keyboard focus return when dismissing Project Mission.
 - Full local CI passed at the v0.8.1 candidate `8e668e6` with 121 Node passes, one Linux-only skip and 70 UI passes.
+
+- On the Windows laptop at `4cdd99c`, the native app and loopback Muse echo session built and ran. Show Muse focused the linked Chrome window, captured one real press, displayed the selected step, reproduced the missing confirmation in a clean browser and opened the fix prompt. The replay isolation smoke also passed on that laptop.
+- Follow-up hardening checks the verified fix worktree’s Git identity against the saved project folder and avoids reusing reaped Unix process IDs during cleanup. The project browser Rust regressions and strict Clippy passed.
 
 ## Implementation boundaries
 

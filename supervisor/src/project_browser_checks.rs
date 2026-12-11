@@ -202,7 +202,7 @@ async fn git_directory(workspace: &Path) -> Result<PathBuf> {
     dunce::canonicalize(common).context("The Git repository is unavailable")
 }
 
-fn passing_comparison_source(store: &Db, input: &Promote) -> Result<PathBuf> {
+fn passing_comparison_worktree(store: &Db, input: &Promote) -> Result<PathBuf> {
     let session_id = input.fix_session_id.to_string();
     let fixed = store
         .get("sessions", &session_id)?
@@ -220,10 +220,16 @@ fn passing_comparison_source(store: &Db, input: &Promote) -> Result<PathBuf> {
         "Use the committed site folder from a passing fix comparison"
     );
     workspace::check_trusted_root(&fixed)?;
-    let source = fixed["managedWorkspace"]["source"]
-        .as_str()
-        .context("The recording's source repository is unavailable")?;
-    Ok(PathBuf::from(source))
+    let managed = &fixed["managedWorkspace"]["path"];
+    ensure!(
+        managed == &fixed["workspace"],
+        "The comparison's isolated worktree changed"
+    );
+    Ok(PathBuf::from(
+        managed
+            .as_str()
+            .context("The fix worktree is unavailable")?,
+    ))
 }
 
 async fn promote(db: &SharedDb, input: Promote) -> Result<Value> {
@@ -236,14 +242,14 @@ async fn promote(db: &SharedDb, input: Promote) -> Result<Value> {
         .checked_add(1)
         .filter(|version| *version <= VERSION_LIMIT)
         .context("This check has eight versions. Save the new definition as a separate check.")?;
-    let (check, target, source) = {
+    let (check, target, fixed_worktree) = {
         let store = lock_db(db)?;
         let (project, folder) = project_folder(&store, input.project_id, input.folder_id)?;
         ensure!(
             project["revision"] == input.project_revision,
             "Project changed. Refresh its folders."
         );
-        let source_root = passing_comparison_source(&store, &input)?;
+        let fixed_worktree = passing_comparison_worktree(&store, &input)?;
         let source = browser_reproduction::get(&store, input.reproduction_id)?;
         let path = browser_snapshot::route(&source.url)?;
         (
@@ -262,11 +268,11 @@ async fn promote(db: &SharedDb, input: Promote) -> Result<Value> {
                 version,
             },
             folder,
-            source_root,
+            fixed_worktree,
         )
     };
     ensure!(
-        git_directory(&source).await? == git_directory(&target).await?,
+        git_directory(&fixed_worktree).await? == git_directory(&target).await?,
         "Choose the project folder that contains this check's repository"
     );
     let store = lock_db(db)?;
@@ -276,8 +282,8 @@ async fn promote(db: &SharedDb, input: Promote) -> Result<Value> {
         "Project changed. Refresh its folders."
     );
     ensure!(
-        passing_comparison_source(&store, &input)? == source,
-        "The source repository changed. Compare the fix again."
+        passing_comparison_worktree(&store, &input)? == fixed_worktree,
+        "The fix worktree changed. Compare the fix again."
     );
     let id = key(check.project_id, check.id);
     let value = serde_json::to_value(check)?;
@@ -830,7 +836,7 @@ mod tests {
         db.put(
             "sessions",
             &session,
-            &json!({"browserReproductionId":input.reproduction_id,"workspace":source,"managedWorkspace":{"source":source}}),
+            &json!({"browserReproductionId":input.reproduction_id,"workspace":source,"managedWorkspace":{"path":source}}),
         )?;
         let mut proof = json!({
             "id":input.reproduction_id,
@@ -838,10 +844,10 @@ mod tests {
             "after":{"result":{"outcome":"passed"}},
         });
         db.put("presentation", &key, &proof)?;
-        assert_eq!(passing_comparison_source(&db, &input)?, source);
+        assert_eq!(passing_comparison_worktree(&db, &input)?, source);
         proof["after"]["result"]["outcome"] = json!("failed");
         db.put("presentation", &key, &proof)?;
-        assert!(passing_comparison_source(&db, &input).is_err());
+        assert!(passing_comparison_worktree(&db, &input).is_err());
         Ok(())
     }
 
