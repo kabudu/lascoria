@@ -1077,4 +1077,5 @@ The [two-milestone checklist](browser-reproduction-roadmap.md) records feature a
 - [x] The focused macOS bridge workflow passed menu and palette discovery, preview, keyboard-compatible selection, a changed-file refusal, cleanup and Axe at 520 px.
 - [x] The isolated macOS Tauri app opened the review from the workspace menu, removed an 8 MB fixture and showed the empty rescan from the command palette.
 - [x] Addressed the Antigravity Neon High review. Cleanup protects staged restores, paginates past obsolete receipts, limits lock contention across storage types, and can recover browser scratch marked after its process exits. The review stays open during removal and the receipt can show the selected items.
-- [ ] Revalidate the reviewed head through the full local suite and the hosted macOS, Windows and Linux matrix.
+- [x] Release-candidate validation caught intermittent installer lock contention. Cleanup now explicitly releases the lease even if a fork retains its file descriptor. The focused regression failed before the fix and passed after it.
+- [ ] Complete final release verification and record the published artifact and updater checks.

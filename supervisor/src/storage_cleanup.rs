@@ -486,7 +486,17 @@ fn references(value: &str, path: &Path) -> bool {
         .any(|value| contains(value, path) || contains(path, value))
 }
 
-fn lock_existing(path: &Path, shared: bool) -> Result<File> {
+struct CleanupLease(File);
+
+impl Drop for CleanupLease {
+    fn drop(&mut self) {
+        // A concurrent fork can hold a copy of the file description until exec.
+        // Unlock explicitly so that copy cannot extend the lease.
+        let _ = self.0.unlock();
+    }
+}
+
+fn lock_existing(path: &Path, shared: bool) -> Result<CleanupLease> {
     let meta = fs::symlink_metadata(path)?;
     ensure!(
         meta.is_file() && !linked(&meta),
@@ -499,7 +509,7 @@ fn lock_existing(path: &Path, shared: bool) -> Result<File> {
         lock.try_lock()
     }
     .map_err(|_| anyhow::anyhow!("Files are in use"))?;
-    Ok(lock)
+    Ok(CleanupLease(lock))
 }
 
 fn local_cache(
@@ -765,6 +775,25 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn finished_cleanup_unlocks_even_when_another_process_retains_the_descriptor() -> Result<()> {
+        let fixture = Fixture::new()?;
+        let path = fixture.0.join("install.lock");
+        lascoria_runtime::platform::private_file(&path, false)?;
+        for shared in [true, false] {
+            let lock = lock_existing(&path, shared)?;
+            let retained = lock.0.try_clone()?;
+            assert!(lock_existing(&path, false).is_err());
+            drop(lock);
+            // A fork can inherit the same open file description until exec.
+            let installer = lock_existing(&path, false)?;
+            drop(installer);
+            drop(retained);
+        }
+        Ok(())
     }
 
     #[test]
