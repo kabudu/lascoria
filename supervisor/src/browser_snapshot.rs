@@ -91,7 +91,7 @@ pub(crate) async fn snapshot(root: &Path, commit: &str, folder: &str) -> Result<
     };
     let files = git::run(
         root,
-        &["ls-tree", "-r", "-z", "-l", &tree],
+        &["--no-replace-objects", "ls-tree", "-r", "-z", "-l", &tree],
         GIT_DEADLINE,
         true,
     )
@@ -135,15 +135,42 @@ pub(crate) async fn snapshot(root: &Path, commit: &str, folder: &str) -> Result<
         entries.iter().any(|(path, _, _)| *path == "index.html"),
         "Choose a committed static folder with an index.html"
     );
+    let mut input = Vec::with_capacity(entries.len() * 65);
+    for (_, object, _) in &entries {
+        input.extend_from_slice(object.as_bytes());
+        input.push(b'\n');
+    }
+    let blobs = git::run_with_limit(
+        root,
+        &["--no-replace-objects", "cat-file", "--batch"],
+        GIT_DEADLINE,
+        git::Options {
+            input: Some(&input),
+            read_only: true,
+            ..Default::default()
+        },
+        BYTES_LIMIT + FILE_LIMIT * 96,
+    )
+    .await?;
+    let mut remaining = blobs.as_slice();
     let mut assets = Vec::with_capacity(entries.len());
     for (path, object, size) in entries {
-        let content = git::run(root, &["cat-file", "blob", object], GIT_DEADLINE, true).await?;
-        ensure!(content.len() == size, "Git blob size changed");
+        let header = format!("{object} blob {size}\n");
+        remaining = remaining
+            .strip_prefix(header.as_bytes())
+            .context("Git blob header changed")?;
+        let (content, rest) = remaining
+            .split_at_checked(size)
+            .context("Git blob size changed")?;
+        remaining = rest
+            .strip_prefix(b"\n")
+            .context("Git blob was incomplete")?;
         assets.push(Asset {
             path: path.to_owned(),
             base64: STANDARD.encode(content),
         });
     }
+    ensure!(remaining.is_empty(), "Unexpected Git blob data");
     Ok(Snapshot {
         commit: commit.to_owned(),
         assets,

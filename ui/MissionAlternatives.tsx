@@ -276,14 +276,15 @@ export function MissionAlternatives({
       )}
       {data && sides && (
         <>
-          {browserChecksEnabled && sides.every((side) => side.sessionId && side.head) && (
+          {browserChecksEnabled && sides.some((side) => side.sessionId) && (
             <ProjectBrowserChecks
+              key={`${projectId}:${task.id}`}
               projectId={projectId}
-              targets={sides.map((side) => ({
-                id: side.sessionId!,
-                name: side.name,
-                revision: side.head,
-              }))}
+              targets={sides.flatMap((side) =>
+                side.sessionId
+                  ? [{ id: side.sessionId, name: side.name, revision: side.head }]
+                  : [],
+              )}
               previewEnabled={browserPreviewEnabled}
               openBrowserSettings={openBrowserSettings}
             />

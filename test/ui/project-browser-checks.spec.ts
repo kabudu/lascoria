@@ -5,6 +5,8 @@ test('project checks replay current worktree previews and keep stale evidence re
 }, testInfo) => {
   const projectId = 'checkout-project';
   const sessionId = 'isolated-checkout';
+  const owner = { id: 'checkout-owner', turnId: 'checkout-owner-turn' };
+  const bystander = { id: 'checkout-bystander', turnId: 'checkout-bystander-turn' };
   const check = {
     id: 'saved-check',
     projectId,
@@ -43,8 +45,25 @@ test('project checks replay current worktree previews and keep stale evidence re
     commit: 'b'.repeat(40),
     result: { outcome: 'passed', completed: 2 },
   };
+  const linkedSessions = [owner, bystander].map(({ id, turnId }) => ({
+    ...session,
+    id,
+    displayName: id,
+    state: { ...session.state, turns: [{ turnId, terminal: 'completed' }] },
+  }));
+  const task = (id: string, title: string, assigned: string) => ({
+    spec: {
+      id,
+      title,
+      brief: 'Checkout changes',
+      criteria: '',
+      dependsOn: [],
+      sessionId: assigned,
+    },
+  });
   let ran = false;
   let changed = false;
+  let rehearsing = false;
   let exported = false;
   let revision = 0;
   let prefs: any = { sessionId, theme: 'light' };
@@ -54,7 +73,7 @@ test('project checks replay current worktree previews and keep stale evidence re
       return {
         pid: 1,
         features: ['projectMission', 'linkedBrowserVerification', 'projectBrowserChecks'],
-        sessions: [session],
+        sessions: [session, ...linkedSessions],
         commands: [],
       };
     if (operation === 'presentation/get') return { revision, value: prefs };
@@ -68,8 +87,25 @@ test('project checks replay current worktree previews and keep stale evidence re
     if (operation === 'mission/get')
       return {
         projectName: projectContext.name,
-        plan: { revision: 1, goal: 'Ship checkout', tasks: [] },
-        tasks: [],
+        plan: {
+          revision: 1,
+          goal: 'Ship checkout',
+          tasks: [
+            task('checkout-task', 'Checkout owner', owner.id),
+            task('bystander-task', 'Unrelated task', bystander.id),
+          ],
+          rehearsal: {
+            sessionId,
+            head: next.commit,
+            next: 1,
+            preview: { sources: [{ taskId: 'checkout-task', title: 'Checkout owner' }] },
+          },
+        },
+        tasks: [
+          { state: 'accepted', turnId: owner.turnId, waitingFor: [] },
+          { state: 'accepted', turnId: bystander.turnId, waitingFor: [] },
+        ],
+        integration: { status: 'assembled', sourcesCurrent: true },
       };
     if (operation === 'browser/projectCheckList') {
       expect(params).toEqual({ projectId });
@@ -77,6 +113,13 @@ test('project checks replay current worktree previews and keep stale evidence re
     }
     if (operation === 'browser/projectCheckStatus') {
       expect(params).toEqual({ projectId, checkId: check.id, sessionId });
+      if (rehearsing)
+        return {
+          commit: next.commit,
+          receipt: { ...next, result: { outcome: 'failed', completed: 2 } },
+          freshness: 'current',
+          history: [],
+        };
       return {
         commit: changed ? 'c'.repeat(40) : next.commit,
         receipt: ran ? next : prior,
@@ -117,7 +160,7 @@ test('project checks replay current worktree previews and keep stale evidence re
     page.getByText('Matches the current committed preview', { exact: true }),
   ).toBeVisible();
   await page.getByText('Earlier versions', { exact: true }).click();
-  await expect(page.getByText(/v1 · failed/)).toBeVisible();
+  await expect(page.getByText(/v1 · Expected text missing/)).toBeVisible();
   changed = true;
   await page.getByRole('button', { name: 'Refresh preview status' }).click();
   await expect(page.getByText('The committed preview changed. Run the check again')).toBeVisible();
@@ -134,4 +177,18 @@ test('project checks replay current worktree previews and keep stale evidence re
   await page.setViewportSize({ width: 800, height: 650 });
   await page.getByRole('button', { name: 'Save Playwright test…' }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath('project-check-export-narrow.png') });
+  rehearsing = true;
+  await page.getByRole('button', { name: 'Integration & review' }).click();
+  await page.getByText('Project browser checks', { exact: true }).click();
+  await page.getByText(check.name, { exact: true }).click();
+  await page.getByText('Hand off this result', { exact: true }).click();
+  const assigned = page.getByLabel('Owning task');
+  await expect(assigned.getByRole('option', { name: 'Checkout owner' })).toHaveCount(1);
+  await expect(assigned.getByRole('option', { name: 'Unrelated task' })).toHaveCount(0);
+  await assigned.selectOption({ label: 'Checkout owner' });
+  await page.getByRole('button', { name: 'Prepare handoff' }).click();
+  await expect(page.getByRole('dialog', { name: 'Project Mission' })).not.toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'New task for this session' })).toHaveValue(
+    /Browser check result[\s\S]*Expected text missing/,
+  );
 });

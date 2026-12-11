@@ -101,11 +101,13 @@ export function PromoteBrowserCheck({
     setError('');
     setSaved('');
     try {
-      await request('browser/projectCheckPromote', {
+      const check = await request<ProjectBrowserCheck>('browser/projectCheckPromote', {
         ...params,
         id: replaced?.id ?? identity.current.id,
         ...(replaced ? { expectedVersion: replaced.version } : {}),
       });
+      setLibrary((prior) => [...prior.filter((entry) => entry.id !== check.id), check]);
+      setReplaceId('');
       setSaved(`Saved in ${project.name}.`);
     } catch (failure) {
       setError(String(failure));
@@ -196,8 +198,10 @@ export function PromoteBrowserCheck({
                   {library
                     .filter((check) => check.folderId === folderId)
                     .map((check) => (
-                      <option key={check.id} value={check.id}>
-                        New version of {check.name}
+                      <option key={check.id} value={check.id} disabled={check.version >= 8}>
+                        {check.version >= 8
+                          ? `${check.name} · version limit reached`
+                          : `New version of ${check.name}`}
                       </option>
                     ))}
                 </select>
@@ -229,6 +233,7 @@ export type BrowserCheckOwner = { sessionId: string; turnId: string; label: stri
 type CheckReceipt = {
   checkVersion: number;
   commit: string;
+  checkedAtMillis?: number;
   result: {
     outcome: 'passed' | 'failed' | 'blocked';
     completed: number;
@@ -239,7 +244,8 @@ type CheckStatus = {
   commit: string;
   receipt: CheckReceipt | null;
   history: CheckReceipt[];
-  freshness: 'current' | 'missing' | 'uncommitted' | 'checkChanged' | 'previewChanged';
+  freshness:
+    'current' | 'missing' | 'uncommitted' | 'checkChanged' | 'previewChanged' | 'unconfirmed';
 };
 
 const statusNotes: Record<CheckStatus['freshness'], string> = {
@@ -248,14 +254,15 @@ const statusNotes: Record<CheckStatus['freshness'], string> = {
   uncommitted: 'Commit the preview changes to run this check',
   checkChanged: 'The check has a newer version',
   previewChanged: 'The committed preview changed. Run the check again',
+  unconfirmed: 'Result saved. Refresh to check the current revision',
 };
 
-function label(receipt: CheckReceipt, steps: string[]) {
+function label(receipt: CheckReceipt, steps?: string[]) {
   if (receipt.result.outcome === 'passed') return 'Passed';
   if (receipt.result.outcome === 'failed') return 'Expected text missing';
   if (receipt.result.reason === 'buttonUnavailable') {
     const index = receipt.result.completed;
-    return `Stopped before step ${index + 1} · ${steps[index] ?? 'Button unavailable'}`;
+    return `Stopped before step ${index + 1} · ${steps?.[index] ?? 'Button unavailable'}`;
   }
   if (receipt.result.reason === 'resultAlreadyVisible')
     return 'Expected text appeared before replay';
@@ -271,10 +278,11 @@ function firstDifference(left: CheckReceipt, right: CheckReceipt, steps: string[
   )
     return 'Both previews showed the same outcome.';
   if (
-    left.result.reason === 'resultAlreadyVisible' ||
-    right.result.reason === 'resultAlreadyVisible'
+    [left, right].some(
+      ({ result }) => result.outcome === 'blocked' && result.reason !== 'buttonUnavailable',
+    )
   ) {
-    return 'First recorded difference before the first press.';
+    return 'A preview was blocked. See each result for details.';
   }
   const first = Math.min(left.result.completed, right.result.completed);
   return first < steps.length
@@ -289,31 +297,45 @@ function CheckCard({
   createHandoff,
   previewEnabled,
   openBrowserSettings,
+  running,
+  startRun,
+  endRun,
+  removed,
 }: {
   check: ProjectBrowserCheck;
   targets: BrowserCheckTarget[];
   owners?: BrowserCheckOwner[];
-  createHandoff?: (owner: BrowserCheckOwner, note: string) => void;
+  createHandoff?: (owner: BrowserCheckOwner, note: string) => string | undefined;
   previewEnabled: boolean;
   openBrowserSettings: () => void;
+  running: boolean;
+  startRun: () => boolean;
+  endRun: () => void;
+  removed: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [statuses, setStatuses] = useState<Record<string, CheckStatus>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [active, setActive] = useState('');
   const [ownerKey, setOwnerKey] = useState('');
+  const [handoffError, setHandoffError] = useState('');
   const [code, setCode] = useState('');
   const [exporting, setExporting] = useState(false);
   const [message, setMessage] = useState('');
   const [exportError, setExportError] = useState('');
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState('');
   const targetKey = JSON.stringify(targets.map(({ id, revision }) => [id, revision]));
   const [refresh, setRefresh] = useState(0);
+  const generation = useRef(0);
   const base = { projectId: check.projectId, checkId: check.id };
   const read = (sessionId: string) =>
     request<CheckStatus>('browser/projectCheckStatus', { ...base, sessionId });
   useEffect(() => {
     if (!open) return;
     let current = true;
+    generation.current++;
     setStatuses({});
     setErrors({});
     for (const target of targets) {
@@ -328,22 +350,40 @@ function CheckCard({
     }
     return () => {
       current = false;
+      generation.current++;
     };
   }, [open, targetKey, check.id, check.version, refresh]);
 
   async function runAll() {
-    for (const target of targets) {
-      setActive(target.id);
-      setErrors((prior) => ({ ...prior, [target.id]: '' }));
-      try {
-        await invoke('browser_project_check_run', { ...base, sessionId: target.id });
-        const status = await read(target.id);
-        setStatuses((prior) => ({ ...prior, [target.id]: status }));
-      } catch (failure) {
-        setErrors((prior) => ({ ...prior, [target.id]: String(failure) }));
+    if (!startRun()) return;
+    const run = generation.current;
+    try {
+      for (const target of targets) {
+        if (generation.current !== run) break;
+        setActive(target.id);
+        setErrors((prior) => ({ ...prior, [target.id]: '' }));
+        try {
+          const receipt = await invoke<CheckReceipt>('browser_project_check_run', {
+            ...base,
+            sessionId: target.id,
+          });
+          const status = await read(target.id).catch((): CheckStatus => ({
+            commit: receipt.commit,
+            receipt,
+            freshness: 'unconfirmed',
+            history: [receipt],
+          }));
+          if (generation.current === run)
+            setStatuses((prior) => ({ ...prior, [target.id]: status }));
+        } catch (failure) {
+          if (generation.current === run)
+            setErrors((prior) => ({ ...prior, [target.id]: String(failure) }));
+        }
       }
+    } finally {
+      setActive('');
+      endRun();
     }
-    setActive('');
   }
 
   async function exportTest(save: boolean) {
@@ -411,7 +451,7 @@ function CheckCard({
                         <p>
                           {status.receipt.checkVersion === check.version
                             ? label(status.receipt, check.recipe.steps)
-                            : `Previous result · ${status.receipt.result.outcome}`}
+                            : `Previous result · ${label(status.receipt)}`}
                         </p>
                         <code>
                           {status.receipt.commit.slice(0, 12)} · v{status.receipt.checkVersion}
@@ -434,8 +474,11 @@ function CheckCard({
                         <ul>
                           {status.history.slice(1).map((receipt) => (
                             <li key={receipt.checkVersion}>
-                              v{receipt.checkVersion} · {receipt.result.outcome} ·{' '}
+                              v{receipt.checkVersion} · {label(receipt)} ·{' '}
                               {receipt.commit.slice(0, 12)}
+                              {receipt.checkedAtMillis && (
+                                <small>{new Date(receipt.checkedAtMillis).toLocaleString()}</small>
+                              )}
                             </li>
                           ))}
                         </ul>
@@ -452,7 +495,7 @@ function CheckCard({
               <button
                 className="primary"
                 type="button"
-                disabled={Boolean(active)}
+                disabled={running}
                 onClick={previewEnabled ? () => void runAll() : openBrowserSettings}
               >
                 {active
@@ -463,16 +506,14 @@ function CheckCard({
                       ? 'Run on both approaches'
                       : 'Run browser check'}
               </button>
-              {Object.values(statuses).some(({ receipt }) => receipt) && (
-                <button
-                  className="quiet-button"
-                  type="button"
-                  disabled={Boolean(active)}
-                  onClick={() => setRefresh((current) => current + 1)}
-                >
-                  Refresh preview status
-                </button>
-              )}
+              <button
+                className="quiet-button"
+                type="button"
+                disabled={running}
+                onClick={() => setRefresh((current) => current + 1)}
+              >
+                Refresh preview status
+              </button>
             </div>
           </>
         )}
@@ -507,11 +548,12 @@ function CheckCard({
                   `Expected text: ${check.recipe.expected}`,
                   ...check.recipe.steps.map((step, index) => `${index + 1}. Press ${step}`),
                 ].join('\n');
-                createHandoff(owner, detail);
+                setHandoffError(createHandoff(owner, detail) ?? '');
               }}
             >
               Prepare handoff
             </button>
+            {handoffError && <p role="alert">{handoffError}</p>}
           </details>
         )}
         <details className="saved-browser-steps">
@@ -550,6 +592,49 @@ function CheckCard({
           {message && <p role="status">{message}</p>}
           {exportError && <p role="alert">{exportError}</p>}
         </details>
+        <details className="saved-browser-steps">
+          <summary>Manage saved check</summary>
+          {confirmRemove ? (
+            <>
+              <p>Remove this check and its saved results from the project?</p>
+              <div className="row project-browser-actions">
+                <button type="button" disabled={removing} onClick={() => setConfirmRemove(false)}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={removing || running}
+                  onClick={async () => {
+                    setRemoving(true);
+                    setRemoveError('');
+                    try {
+                      await request('browser/projectCheckRemove', {
+                        ...base,
+                        version: check.version,
+                      });
+                      removed();
+                    } catch (failure) {
+                      setRemoveError(String(failure));
+                      setRemoving(false);
+                    }
+                  }}
+                >
+                  {removing ? 'Removing…' : 'Remove check'}
+                </button>
+              </div>
+            </>
+          ) : (
+            <button
+              className="quiet-button"
+              type="button"
+              disabled={running}
+              onClick={() => setConfirmRemove(true)}
+            >
+              Remove saved check…
+            </button>
+          )}
+          {removeError && <p role="alert">{removeError}</p>}
+        </details>
       </div>
     </details>
   );
@@ -563,14 +648,16 @@ export function ProjectBrowserChecks({
   createHandoff,
   previewEnabled,
   openBrowserSettings,
+  notice,
 }: {
   projectId: string;
   targets?: BrowserCheckTarget[];
   selectable?: BrowserCheckTarget[];
   owners?: BrowserCheckOwner[];
-  createHandoff?: (owner: BrowserCheckOwner, note: string) => void;
+  createHandoff?: (owner: BrowserCheckOwner, note: string) => string | undefined;
   previewEnabled: boolean;
   openBrowserSettings: () => void;
+  notice?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState('');
@@ -578,6 +665,9 @@ export function ProjectBrowserChecks({
   const runTargets = targets.length || !chosen ? targets : [chosen];
   const [checks, setChecks] = useState<ProjectBrowserCheck[]>();
   const [error, setError] = useState('');
+  const [refresh, setRefresh] = useState(0);
+  const [running, setRunning] = useState(false);
+  const active = useRef(false);
   useEffect(() => {
     if (!open) return;
     let current = true;
@@ -593,11 +683,25 @@ export function ProjectBrowserChecks({
     return () => {
       current = false;
     };
-  }, [open, projectId]);
+  }, [open, projectId, refresh]);
   return (
-    <details className="mission-inspector" onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <details
+      className="mission-inspector mission-browser-library"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
       <summary>Project browser checks</summary>
       {error && <p role="alert">{error}</p>}
+      {notice && <p className="muted">{notice}</p>}
+      {open && checks && (
+        <button
+          className="quiet-button"
+          type="button"
+          disabled={running}
+          onClick={() => setRefresh((value) => value + 1)}
+        >
+          Refresh saved checks
+        </button>
+      )}
       {open && !error && !checks?.length && (
         <p>
           {checks
@@ -608,7 +712,11 @@ export function ProjectBrowserChecks({
       {open && Boolean(checks?.length) && Boolean(selectable.length) && (
         <label className="project-browser-worktree">
           Run on a project worktree
-          <select value={selected} onChange={(event) => setSelected(event.target.value)}>
+          <select
+            value={selected}
+            disabled={running}
+            onChange={(event) => setSelected(event.target.value)}
+          >
             <option value="">Choose a session</option>
             {selectable.map((target) => (
               <option key={target.id} value={target.id}>
@@ -628,6 +736,21 @@ export function ProjectBrowserChecks({
             createHandoff={createHandoff}
             previewEnabled={previewEnabled}
             openBrowserSettings={openBrowserSettings}
+            running={running}
+            startRun={() => {
+              if (active.current) return false;
+              active.current = true;
+              setRunning(true);
+              return true;
+            }}
+            removed={() => {
+              setChecks((prior) => prior?.filter((entry) => entry.id !== check.id));
+              setRefresh((value) => value + 1);
+            }}
+            endRun={() => {
+              active.current = false;
+              setRunning(false);
+            }}
           />
         ))}
       </div>

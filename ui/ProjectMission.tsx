@@ -187,7 +187,12 @@ export function ProjectMission({
     turnId?: string,
     destination?: 'workspace' | DecisionTarget,
   ) => void;
-  sendFinding: (sessionId: string, turnId: string, note: string) => void;
+  sendFinding: (
+    sessionId: string,
+    turnId: string,
+    note: string,
+    source?: 'browser',
+  ) => string | undefined;
 }) {
   const [data, setData] = useState<Json>();
   const [edit, setEdit] = useState<{ goal: string; tasks: TaskSpec[] }>();
@@ -976,22 +981,6 @@ export function ProjectMission({
               </div>
             )}
           </section>
-          {browserChecksEnabled && assembled && state?.status === 'assembled' && (
-            <ProjectBrowserChecks
-              projectId={projectId}
-              targets={[{ id: assembled.sessionId, name: 'Integration', revision: assembled.head }]}
-              previewEnabled={browserPreviewEnabled}
-              openBrowserSettings={openBrowserSettings}
-              owners={currentTasks.flatMap((entry, index) => {
-                const owner = entry.spec.sessionId;
-                const turn = states[index]?.turnId;
-                return owner && turn
-                  ? [{ sessionId: owner, turnId: turn, label: entry.spec.title }]
-                  : [];
-              })}
-              createHandoff={(owner, note) => sendFinding(owner.sessionId, owner.turnId, note)}
-            />
-          )}
           <section className="mission-inspector" aria-label="Independent review">
             <h4>Independent review</h4>
             {state?.test ? (
@@ -1061,7 +1050,9 @@ export function ProjectMission({
                             {linked?.sessionId && turnId && (
                               <button
                                 disabled={busy}
-                                onClick={() => sendFinding(linked.sessionId!, turnId, f.note)}
+                                onClick={() =>
+                                  setError(sendFinding(linked.sessionId!, turnId, f.note) ?? '')
+                                }
                               >
                                 Add to task draft
                               </button>
@@ -1139,6 +1130,40 @@ export function ProjectMission({
               </>
             )}
           </section>
+          {browserChecksEnabled && assembled && state?.status === 'assembled' && (
+            <ProjectBrowserChecks
+              key={`${projectId}:${assembled.sessionId}`}
+              projectId={projectId}
+              targets={[{ id: assembled.sessionId, name: 'Integration', revision: assembled.head }]}
+              notice={
+                state.sourcesCurrent === false
+                  ? 'This rehearsal uses earlier task revisions.'
+                  : undefined
+              }
+              previewEnabled={browserPreviewEnabled}
+              openBrowserSettings={openBrowserSettings}
+              owners={
+                state.sourcesCurrent === false
+                  ? []
+                  : currentTasks.flatMap((entry, index) => {
+                      const owner = entry.spec.sessionId;
+                      const turn = states[index]?.turnId;
+                      const contributes = assembled.preview.sources.some(
+                        (source: Json) => source.taskId === entry.spec.id,
+                      );
+                      const session = sessions.find(
+                        (row) => row.id === owner && row.lifecycle !== 'archived',
+                      );
+                      return owner && turn && contributes && session
+                        ? [{ sessionId: owner, turnId: turn, label: entry.spec.title }]
+                        : [];
+                    })
+              }
+              createHandoff={(owner, note) =>
+                sendFinding(owner.sessionId, owner.turnId, note, 'browser')
+              }
+            />
+          )}
         </div>
       )}
       {newSession && (

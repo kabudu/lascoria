@@ -117,6 +117,13 @@ pub async fn export_project_browser_test(
     version: u32,
 ) -> Result<bool, String> {
     let permit = picker.acquire()?;
+    super::request(
+        "browser/projectCheckExportPreview",
+        serde_json::json!({"projectId":project_id,"checkId":check_id,"version":version}),
+        uuid::Uuid::new_v4().to_string(),
+    )
+    .await?;
+
     let (send, receive) = oneshot::channel();
     window
         .app_handle()
@@ -125,7 +132,7 @@ pub async fn export_project_browser_test(
         .set_parent(&window)
         .set_title("Save Playwright test")
         .set_file_name("lascoria-browser-check.spec.ts")
-        .add_filter("Playwright test", &["ts"])
+        .add_filter("Playwright test (.spec.ts)", &["ts"])
         .save_file(move |selection| {
             let _permit = permit;
             let result = selection

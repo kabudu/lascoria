@@ -39,6 +39,7 @@ const COMPANION_TIME: Duration = Duration::from_secs(6);
 const FRAME_TIME: Duration = Duration::from_secs(3);
 const RECORD_TIME: Duration = Duration::from_secs(60);
 const FOCUS_TIME: Duration = Duration::from_secs(4);
+static REPLAY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const EXPIRED: &str = "Browser tab link ended. Link the tab again.";
 
 #[derive(Default)]
@@ -624,10 +625,9 @@ pub(crate) async fn browser_reproduction_verify(
     session_id: String,
     folder: String,
 ) -> Result<serde_json::Value, String> {
-    static COMPARE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _permit = COMPARE
+    let _permit = REPLAY
         .try_lock()
-        .map_err(|_| "A revision comparison is already running.")?;
+        .map_err(|_| "A browser check is already running.")?;
     if !browser_preview_enabled() {
         return Err("Enable browser previews in Settings to compare these revisions.".into());
     }
@@ -666,10 +666,9 @@ pub(crate) async fn browser_project_check_run(
     check_id: Uuid,
     session_id: Uuid,
 ) -> Result<serde_json::Value, String> {
-    static PROJECT_RUN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _permit = PROJECT_RUN
+    let _permit = REPLAY
         .try_lock()
-        .map_err(|_| "A project browser check is already running.")?;
+        .map_err(|_| "A browser check is already running.")?;
     if !browser_preview_enabled() {
         return Err("Enable browser previews in Settings to run project checks.".into());
     }
@@ -701,6 +700,9 @@ async fn run_replay(
     recipe: &Recipe,
     still_allowed: impl Fn() -> bool,
 ) -> Result<ReplayResult, String> {
+    let _permit = REPLAY
+        .try_lock()
+        .map_err(|_| "A browser check is already running.")?;
     replay_message(
         app,
         serde_json::json!({"page":page,"replay":recipe}),
@@ -716,11 +718,6 @@ async fn replay_message(
     recipe: &Recipe,
     still_allowed: impl Fn() -> bool,
 ) -> Result<ReplayResult, String> {
-    // One clean browser per desktop at a time. A concurrent request fails fast.
-    static REPLAY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _permit = REPLAY
-        .try_lock()
-        .map_err(|_| "A browser check is already running.")?;
     if !still_allowed() {
         return Err("Browser preview permission changed.".into());
     }

@@ -34,6 +34,9 @@ Target versions are planned. Check a capability when its normal entry point work
 
 - Rust review found that the fix comparison could change while resolving the source and project Git directories. The supervisor now checks that proof again before saving. Five focused supervisor tests and strict Clippy passed after the fix.
 
+- 11 December 2026 · Antigravity completed its first v0.9.0 review. Fixes preserve checks after unrelated project edits, validate repository roots and current fix proof, keep alternative receipts visible when an approach is dirty, and route integration handoffs only to contributing tasks. The review also led to bounded concurrent run state, one browser admission lock per desktop, one Git blob read for a snapshot, explicit status refresh, saved-check removal and stricter export checks.
+- Focused Rust tests and strict Clippy passed. The focused browser UI workflow passed through replay, stale status, export and routing a failed integration check to the owning draft. The reviewed revisions still need exact-head native and full CI acceptance.
+
 ## Implementation boundaries
 
 1. Extend the existing local preview worker, desktop companion and task inspector. Keep record and replay grants separate. Scope both to one tab and one local origin. Use typed records and small fixed limits across the Node and Rust boundary. A fresh page starts with a clean profile, and ambiguous targets stop replay without guessing.

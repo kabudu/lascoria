@@ -76,6 +76,8 @@ struct Receipt {
     run_id: Uuid,
     commit: String,
     tree: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    checked_at_millis: Option<u128>,
     result: ReplayResult,
 }
 
@@ -87,15 +89,52 @@ struct Plan {
     created: Instant,
 }
 
-static RUN: Mutex<Option<Plan>> = Mutex::new(None);
+const RUN_LIMIT: usize = 4;
+const RUN_LIFETIME: Duration = Duration::from_secs(55);
+static RUNS: Mutex<Vec<Plan>> = Mutex::new(Vec::new());
 
-fn plans() -> Result<std::sync::MutexGuard<'static, Option<Plan>>> {
-    RUN.lock()
+fn lock_db(db: &SharedDb) -> Result<std::sync::MutexGuard<'_, Db>> {
+    db.lock()
+        .map_err(|_| anyhow::anyhow!("Project checks are unavailable"))
+}
+
+fn plans() -> Result<std::sync::MutexGuard<'static, Vec<Plan>>> {
+    RUNS.lock()
         .map_err(|_| anyhow::anyhow!("Project check is unavailable"))
 }
 
 fn prefix(project: Uuid) -> String {
     format!("project-browser-check:{project}:")
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Remove {
+    project_id: Uuid,
+    check_id: Uuid,
+    version: u32,
+}
+
+fn remove(db: &Db, input: Remove) -> Result<Value> {
+    let id = key(input.project_id, input.check_id);
+    let Some(saved) = db.get("presentation", &id)? else {
+        return Ok(json!({"removed":true}));
+    };
+    ensure!(
+        saved["version"] == input.version,
+        "The check changed. Refresh before removing it."
+    );
+    let prefix = format!(
+        "project-browser-receipt:{}:{}:",
+        input.project_id, input.check_id
+    );
+    let transaction = db.0.unchecked_transaction()?;
+    transaction.execute(
+        "DELETE FROM presentation WHERE id = ?1 OR (id >= ?2 AND id < ?3)",
+        rusqlite::params![id, prefix, format!("{prefix}~")],
+    )?;
+    transaction.commit()?;
+    Ok(json!({"removed":true}))
 }
 
 fn key(project: Uuid, check: Uuid) -> String {
@@ -130,12 +169,31 @@ fn project_folder(db: &Db, project_id: Uuid, folder_id: Uuid) -> Result<(Value, 
 }
 
 async fn git_directory(workspace: &Path) -> Result<PathBuf> {
-    let directory = workspace::git(
+    let canonical = dunce::canonicalize(workspace).context("The Git repository is unavailable")?;
+    ensure!(
+        canonical.is_dir() && canonical == workspace,
+        "The project folder changed"
+    );
+    let paths = workspace::git(
         workspace,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--show-toplevel",
+            "--git-common-dir",
+        ],
     )
     .await?;
-    dunce::canonicalize(directory.trim()).context("The Git repository is unavailable")
+    let mut paths = paths.lines();
+    let top = paths
+        .next()
+        .context("The Git repository root is unavailable")?;
+    let common = paths.next().context("The Git repository is unavailable")?;
+    ensure!(
+        dunce::canonicalize(top)? == canonical && paths.next().is_none(),
+        "Choose the Git repository root for this project folder"
+    );
+    dunce::canonicalize(common).context("The Git repository is unavailable")
 }
 
 fn require_passing_comparison(store: &Db, input: &Promote) -> Result<()> {
@@ -148,6 +206,8 @@ fn require_passing_comparison(store: &Db, input: &Promote) -> Result<()> {
         .context("Compare the committed previews before saving this check")?;
     ensure!(
         fixed["browserReproductionId"] == json!(input.reproduction_id)
+            && fixed["lifecycle"] != "archived"
+            && fixed["workspaceDiscarded"] != true
             && proof["id"] == json!(input.reproduction_id)
             && proof["after"]["result"]["outcome"] == "passed"
             && proof["folder"] == input.directory,
@@ -167,7 +227,7 @@ async fn promote(db: &SharedDb, input: Promote) -> Result<Value> {
         .filter(|version| *version <= VERSION_LIMIT)
         .context("This check has eight versions. Save the new definition as a separate check.")?;
     let (check, target, source) = {
-        let store = db.lock().unwrap();
+        let store = lock_db(db)?;
         let (project, folder) = project_folder(&store, input.project_id, input.folder_id)?;
         ensure!(
             project["revision"] == input.project_revision,
@@ -178,6 +238,7 @@ async fn promote(db: &SharedDb, input: Promote) -> Result<Value> {
         let session = store
             .get("sessions", &source.session_id)?
             .context("The recording's source session is unavailable")?;
+        workspace::check_trusted_root(&session)?;
         let source_root = PathBuf::from(
             session["workspace"]
                 .as_str()
@@ -207,7 +268,7 @@ async fn promote(db: &SharedDb, input: Promote) -> Result<Value> {
         git_directory(&source).await? == git_directory(&target).await?,
         "Choose the project folder that contains this check's repository"
     );
-    let store = db.lock().unwrap();
+    let store = lock_db(db)?;
     let (current, folder) = project_folder(&store, input.project_id, input.folder_id)?;
     ensure!(
         current["revision"] == input.project_revision && folder == target,
@@ -242,13 +303,12 @@ fn load_target(db: &Db, target: &Target) -> Result<(Check, Value)> {
             .context("Saved project check unavailable")?,
     )?;
     check.recipe.validate()?;
-    let (project, folder) = project_folder(db, target.project_id, check.folder_id)?;
+    let (_, folder) = project_folder(db, target.project_id, check.folder_id)?;
     let session = db
         .get("sessions", &target.session_id.to_string())?
         .context("Project session unavailable")?;
     ensure!(
         session["projectContext"]["id"] == json!(target.project_id)
-            && session["projectContext"]["revision"] == project["revision"]
             && session["lifecycle"] != "archived"
             && session["workspaceDiscarded"] != true,
         "Choose a current isolated session in this project"
@@ -274,11 +334,21 @@ async fn revision(root: &Path, directory: &str) -> Result<Revision> {
     } else {
         format!("{commit}:{directory}")
     };
-    let tree = workspace::git(root, &["rev-parse", "--verify", &reference])
-        .await
-        .context("The committed preview folder is unavailable")?
-        .trim()
-        .to_owned();
+    let tree = workspace::git(
+        root,
+        &["--no-replace-objects", "rev-parse", "--verify", &reference],
+    )
+    .await
+    .context("The committed preview folder is unavailable")?
+    .trim()
+    .to_owned();
+    ensure!(
+        workspace::git(root, &["--no-replace-objects", "cat-file", "-t", &tree])
+            .await?
+            .trim()
+            == "tree",
+        "Choose a committed preview folder"
+    );
     let paths = if directory.is_empty() { "." } else { directory };
     let options = crate::git::Options {
         read_only: true,
@@ -343,7 +413,10 @@ fn receipts(db: &Db, target: &Target) -> Result<Vec<Receipt>> {
 }
 
 async fn prepare_run(db: &SharedDb, target: Target) -> Result<Value> {
-    let (check, row) = load_target(&db.lock().unwrap(), &target)?;
+    let (check, row) = {
+        let store = lock_db(db)?;
+        load_target(&store, &target)?
+    };
     workspace::local_idle(db, &row)?;
     workspace::check_trusted_root(&row)?;
     let root = Path::new(
@@ -364,7 +437,13 @@ async fn prepare_run(db: &SharedDb, target: Target) -> Result<Value> {
     .await
     .context("The committed browser preview took too long to prepare")??;
     let id = Uuid::new_v4();
-    plans()?.replace(Plan {
+    let mut active = plans()?;
+    active.retain(|plan| plan.created.elapsed() < RUN_LIFETIME);
+    ensure!(
+        active.len() < RUN_LIMIT,
+        "Browser checks are busy. Try again shortly."
+    );
+    active.push(Plan {
         id,
         target,
         version: check.version,
@@ -376,14 +455,13 @@ async fn prepare_run(db: &SharedDb, target: Target) -> Result<Value> {
 
 fn finish_run(db: &Db, input: RunResult) -> Result<Value> {
     let plan = {
-        let mut slot = plans()?;
-        ensure!(
-            slot.as_ref().is_some_and(|plan| {
-                plan.id == input.run_id && plan.created.elapsed() < Duration::from_secs(55)
-            }),
-            "Project check expired. Run it again"
-        );
-        slot.take().context("Project check expired")?
+        let mut active = plans()?;
+        active.retain(|plan| plan.created.elapsed() < RUN_LIFETIME);
+        let index = active
+            .iter()
+            .position(|plan| plan.id == input.run_id)
+            .context("Project check expired. Run it again")?;
+        active.swap_remove(index)
     };
     let (check, _) = load_target(db, &plan.target)?;
     ensure!(
@@ -396,6 +474,7 @@ fn finish_run(db: &Db, input: RunResult) -> Result<Value> {
         run_id: plan.id,
         commit: plan.revision.commit,
         tree: plan.revision.tree,
+        checked_at_millis: Some(crate::db::now_ms()),
         result: input.result,
     };
     let value = serde_json::to_value(receipt)?;
@@ -421,7 +500,7 @@ fn freshness(check_version: u32, current: &Revision, prior: Option<&Receipt>) ->
 
 async fn inspect(db: &SharedDb, target: Target) -> Result<Value> {
     let (check, row, history) = {
-        let store = db.lock().unwrap();
+        let store = lock_db(db)?;
         let (check, row) = load_target(&store, &target)?;
         let history = receipts(&store, &target)?;
         (check, row, history)
@@ -476,7 +555,7 @@ fn playwright(check: &Check) -> Result<String> {
     writeln!(out, "  await page.goto(target.href);")?;
     writeln!(
         out,
-        "  const expected = page.getByText({}, {{ exact: true }});",
+        "  const expected = page.getByText({}, {{ exact: true }}).filter({{ visible: true }}).first();",
         serde_json::to_string(check.recipe.expected())?
     )?;
     writeln!(out, "  await expect(expected).toBeHidden();")?;
@@ -497,9 +576,10 @@ fn playwright(check: &Check) -> Result<String> {
         let name = format!("button{}", index + 1);
         writeln!(
             out,
-            "  const {name} = page.locator('button:visible:not([form]):not(form button)').filter({{ hasText: new RegExp({source}) }});"
+            "  const {name} = page.locator('button:visible:not([type=reset i]):not([form]):not(form button)').filter({{ hasText: new RegExp({source}) }});"
         )?;
         writeln!(out, "  await expect({name}).toHaveCount(1);")?;
+        writeln!(out, "  await expect({name}).toBeEnabled();")?;
         writeln!(out, "  await {name}.click();")?;
     }
     writeln!(out, "  await expect(expected).toBeVisible();\n}});")?;
@@ -528,7 +608,7 @@ fn export_file(content: String, params: &Value) -> Result<Value> {
         .as_str()
         .context("Choose where to save the test")?;
     ensure!(
-        path.ends_with(".spec.ts"),
+        path.to_ascii_lowercase().ends_with(".spec.ts"),
         "Save this test as a .spec.ts file"
     );
     let (parent, destination) = crate::data::destination(&lascoria_runtime::state_dir(), path)?;
@@ -538,7 +618,7 @@ fn export_file(content: String, params: &Value) -> Result<Value> {
         |output| Ok(output.write_all(content.as_bytes())?),
         |written| {
             ensure!(
-                std::fs::metadata(written)?.len() == content.len() as u64,
+                std::fs::read(written)? == content.as_bytes(),
                 "The test was not written completely"
             );
             Ok(())
@@ -550,24 +630,34 @@ fn export_file(content: String, params: &Value) -> Result<Value> {
 pub(crate) async fn handle(db: &SharedDb, operation: &str, params: &Value) -> Result<Value> {
     match operation {
         "browser/projectCheckExportPreview" => {
-            Ok(json!({"content":export_source(&db.lock().unwrap(), params)?}))
+            let store = lock_db(db)?;
+            Ok(json!({"content":export_source(&store, params)?}))
         }
         "browser/projectCheckExport" => {
-            let content = export_source(&db.lock().unwrap(), params)?;
+            let content = {
+                let store = lock_db(db)?;
+                export_source(&store, params)?
+            };
             let params = params.clone();
             tokio::task::spawn_blocking(move || export_file(content, &params)).await?
         }
         "browser/projectCheckList" => {
             let project: Uuid =
                 serde_json::from_value(params["projectId"].clone()).context("Project required")?;
-            Ok(json!({"checks":list(&db.lock().unwrap(), project)?}))
+            let store = lock_db(db)?;
+            Ok(json!({"checks":list(&store, project)?}))
+        }
+        "browser/projectCheckRemove" => {
+            let store = lock_db(db)?;
+            remove(&store, serde_json::from_value(params.clone())?)
         }
         "browser/projectCheckPromote" => promote(db, serde_json::from_value(params.clone())?).await,
         "browser/projectCheckPrepare" => {
             prepare_run(db, serde_json::from_value(params.clone())?).await
         }
         "browser/projectCheckResult" => {
-            finish_run(&db.lock().unwrap(), serde_json::from_value(params.clone())?)
+            let store = lock_db(db)?;
+            finish_run(&store, serde_json::from_value(params.clone())?)
         }
         "browser/projectCheckStatus" => inspect(db, serde_json::from_value(params.clone())?).await,
         _ => anyhow::bail!("Unsupported project browser check"),
@@ -586,6 +676,7 @@ mod tests {
             run_id: Uuid::new_v4(),
             commit: "original".into(),
             tree: "tree-a".into(),
+            checked_at_millis: None,
             result: ReplayResult::Passed { completed: 1 },
         };
         let mut revision = Revision {
@@ -658,6 +749,15 @@ mod tests {
             let status = inspect(&db, target.clone()).await?;
             assert_eq!(status["freshness"], "current");
             assert_eq!(status["receipt"]["result"]["outcome"], "failed");
+            {
+                let store = db.lock().unwrap();
+                store.put("presentation", &format!("project:{project_id}"), &json!({
+                    "revision":2,"name":"Renamed project","folders":[{"id":folder_id,"path":root}]
+                }))?;
+            }
+            assert_eq!(inspect(&db, target.clone()).await?["freshness"], "current");
+            assert!(git_directory(&root.join("public")).await.is_err());
+            assert!(revision(&root, "public/index.html").await.is_err());
             std::fs::write(root.join("public/index.html"), "<button>Fix</button>")?;
             assert_eq!(inspect(&db, target.clone()).await?["freshness"], "uncommitted");
             assert!(prepare_run(&db, target).await.is_err());
@@ -742,7 +842,45 @@ mod tests {
             &serde_json::to_value(&check)?,
         )?;
         assert_eq!(list(&db, project_id)?[0].recipe, check.recipe);
-        assert!(list(&db, Uuid::new_v4())?.is_empty());
+        let receipt_target = Target {
+            project_id,
+            check_id: check.id,
+            session_id: Uuid::new_v4(),
+        };
+        let receipt_id = receipt_key(&receipt_target, check.version);
+        db.put("presentation", &receipt_id, &json!({"fixture":true}))?;
+        let other_project = Uuid::new_v4();
+        assert!(list(&db, other_project)?.is_empty());
+        remove(
+            &db,
+            Remove {
+                project_id: other_project,
+                check_id: check.id,
+                version: 1,
+            },
+        )?;
+        assert!(db.get("presentation", &receipt_id)?.is_some());
+        assert!(
+            remove(
+                &db,
+                Remove {
+                    project_id,
+                    check_id: check.id,
+                    version: 2
+                }
+            )
+            .is_err()
+        );
+        remove(
+            &db,
+            Remove {
+                project_id,
+                check_id: check.id,
+                version: 1,
+            },
+        )?;
+        assert!(db.get("presentation", &receipt_id)?.is_none());
+        assert!(list(&db, project_id)?.is_empty());
         Ok(())
     }
 }

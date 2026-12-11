@@ -1640,15 +1640,14 @@ export function App() {
   }
   function appendHandoff(target: TaskRef, value: string) {
     if ((drafts[target.sessionId] ?? '').length + value.length > 16000) {
-      setError('This handoff would exceed the receiving draft limit.');
-      return;
+      return 'This handoff would exceed the receiving draft limit.';
     }
     const row = status.sessions.find(
       (row) => row.id === target.sessionId && row.lifecycle !== 'archived',
     );
     const node =
       row && tasks(row, prefs).find((node) => !node.item && node.turnId === target.turnId);
-    if (!node) return;
+    if (!node) return 'The receiving task is unavailable. Refresh the mission.';
     setDrafts((previous) => ({
       ...previous,
       [target.sessionId]: (previous[target.sessionId] ?? '') + value,
@@ -3702,7 +3701,10 @@ export function App() {
                                     (item) =>
                                       item.sessionId === session.id && item.folderId === folderId,
                                   )?.value,
-                                append: appendHandoff,
+                                append: (target, value) => {
+                                  const failure = appendHandoff(target, value);
+                                  if (failure) setError(failure);
+                                },
                                 jump: (target) => jumpWorkspace(target, 'overlap'),
                                 refreshOverlap: () => void refreshOverlap(),
                                 refreshHandoffs: () => void refreshHandoffLinks(),
@@ -4741,9 +4743,12 @@ export function App() {
                 void refresh().catch((e) => setError(String(e)));
               }
             }}
-            sendFinding={(sessionId, turnId, note) => {
-              setModal(null);
-              appendHandoff({ sessionId, turnId }, `\n\nIndependent review finding:\n${note}`);
+            sendFinding={(sessionId, turnId, note, source) => {
+              const heading =
+                source === 'browser' ? 'Browser check result' : 'Independent review finding';
+              const failure = appendHandoff({ sessionId, turnId }, `\n\n${heading}\n${note}`);
+              if (!failure) setModal(null);
+              return failure;
             }}
           />
         )}
