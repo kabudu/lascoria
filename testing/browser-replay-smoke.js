@@ -32,6 +32,11 @@ const preview = await serve(async (request, response) => {
       setTimeout(() => { button.disabled = false; }, 200);
       if (location.pathname === '/already') document.querySelector('#result').textContent = 'Saved';
       button.onclick = () => {
+        for (let index = 0; index < 12; index++) {
+          const controller = new AbortController();
+          void fetch('/image-abort-' + index, { signal: controller.signal }).catch(() => {});
+          setTimeout(() => controller.abort(), 0);
+        }
         window.open(${JSON.stringify(outside.origin)}, '_blank');
         const frame = document.createElement('iframe');
         frame.src = ${JSON.stringify(outside.origin)};

@@ -92,6 +92,8 @@ async function verifyButton(page, buttonLabel, expectedText, expiresAtMillis) {
   }
   return 'notMatched';
 }
+class PreviewRequestGone extends Error {}
+
 function browserPipe(process, onEvent) {
   const socket = process.stdio[3];
   const pending = new Map();
@@ -136,6 +138,11 @@ function browserPipe(process, onEvent) {
         clearTimeout(timer);
         pending.delete(id);
         if (message.timedOut) reject(new Error(`The preview browser timed out during ${method}.`));
+        else if (
+          method.startsWith('Fetch.') &&
+          /^Invalid InterceptionId\.?$/i.test(message.error?.message ?? '')
+        )
+          reject(new PreviewRequestGone());
         else if (message.error)
           reject(new Error(`The preview browser could not complete ${method}.`));
         else resolve(message.result);
@@ -163,6 +170,10 @@ async function denyProxy() {
 }
 
 async function run({ port, token, page, replay, snapshotToken, proxy }, lifetime) {
+  const target = new URL(page);
+  const origin = target.origin;
+  const targetPort = target.port || (target.protocol === 'https:' ? '443' : '80');
+  const bypass = `${target.protocol}//${target.hostname}:${targetPort}`;
   const browser = await findBrowser();
   const profile = await mkdtemp(
     join(process.env.LASCORIA_PREVIEW_TEMP || tmpdir(), 'lascoria-preview-'),
@@ -175,7 +186,7 @@ async function run({ port, token, page, replay, snapshotToken, proxy }, lifetime
         ? [
             '--headless',
             `--proxy-server=http://127.0.0.1:${proxy}`,
-            `--proxy-bypass-list=<-loopback>;${new URL(page).origin}`,
+            `--proxy-bypass-list=<-loopback>;${bypass}`,
             '--disable-quic',
             '--dns-prefetch-disable',
             '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
@@ -198,7 +209,6 @@ async function run({ port, token, page, replay, snapshotToken, proxy }, lifetime
     child.once('close', resolve);
     child.once('error', resolve);
   });
-  const origin = new URL(page).origin;
   let sessionId;
   let frameId;
   let navigations = 0;
@@ -211,7 +221,9 @@ async function run({ port, token, page, replay, snapshotToken, proxy }, lifetime
       const [method, params] = queue.shift();
       inFlight++;
       void cdp(method, params, sessionId)
-        .catch(() => child.kill())
+        .catch((error) => {
+          if (!(error instanceof PreviewRequestGone)) child.kill();
+        })
         .finally(() => {
           inFlight--;
           drain();
@@ -234,7 +246,7 @@ async function run({ port, token, page, replay, snapshotToken, proxy }, lifetime
         return;
       }
       const { requestId, request } = event.params;
-      const allowed = new URL(request.url).origin === origin;
+      const allowed = URL.canParse(request.url) && new URL(request.url).origin === origin;
       queue.push([
         allowed ? 'Fetch.continueRequest' : 'Fetch.failRequest',
         allowed
@@ -243,7 +255,9 @@ async function run({ port, token, page, replay, snapshotToken, proxy }, lifetime
               ...(snapshotToken
                 ? {
                     headers: [
-                      ...Object.entries(request.headers).map(([name, value]) => ({ name, value })),
+                      ...Object.entries(request.headers)
+                        .filter(([name]) => name.toLowerCase() !== 'x-lascoria-preview')
+                        .map(([name, value]) => ({ name, value })),
                       { name: 'X-Lascoria-Preview', value: snapshotToken },
                     ],
                   }
@@ -474,9 +488,16 @@ async function run({ port, token, page, replay, snapshotToken, proxy }, lifetime
     }
   } finally {
     lifetime.removeEventListener('abort', cancel);
-    await cdp('Browser.close').catch(() => {});
+    if (!lifetime.aborted) await cdp('Browser.close', {}, undefined, 700).catch(() => {});
     child.kill();
-    await Promise.race([closed, delay(2000, undefined, { ref: false })]);
+    const stopped = await Promise.race([
+      closed.then(() => true),
+      delay(1000, false, { ref: false }),
+    ]);
+    if (!stopped) {
+      child.kill('SIGKILL');
+      await Promise.race([closed, delay(700, undefined, { ref: false })]);
+    }
     await rm(profile, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 }).catch(
       () => {},
     );

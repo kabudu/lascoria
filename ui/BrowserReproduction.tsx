@@ -1,5 +1,5 @@
 import { PromoteBrowserCheck } from './ProjectBrowserChecks';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { request } from './api';
 
@@ -169,7 +169,7 @@ export function SavedBrowserCheck({
               ) : (
                 <p>Choose the same static site folder in both commits.</p>
               )}
-              {previewEnabled && (
+              {previewEnabled ? (
                 <form
                   className="preview-recording-review"
                   onSubmit={(event) => {
@@ -197,6 +197,10 @@ export function SavedBrowserCheck({
                     {busy === 'commits' ? 'Comparing…' : 'Compare commits'}
                   </button>
                 </form>
+              ) : (
+                <button type="button" onClick={openBrowserSettings}>
+                  Enable browser previews…
+                </button>
               )}
             </details>
             {projectChecksEnabled && comparison.verified?.after.result.outcome === 'passed' && (
@@ -215,30 +219,30 @@ export function SavedBrowserCheck({
               </ol>
               <p>Expected text · {comparison.check.recipe.expected}</p>
             </details>
-            {previewEnabled ? (
-              <details className="saved-browser-steps">
-                <summary>Replay on a local server</summary>
-                <div className="saved-browser-results" aria-live="polite">
-                  <section className="preview-recording-result" aria-label="Before the fix">
-                    <strong>Before</strong>
-                    <p>Expected text missing</p>
-                  </section>
-                  <section className="preview-recording-result" aria-label="After the fix">
-                    <strong>After</strong>
-                    {comparison.after ? (
-                      <>
-                        <code>{comparison.after.url}</code>
-                        <p>
-                          <b>{replayOutcome(comparison.after.result)}</b>
-                        </p>
-                        <p>{replaySummary(comparison.after.result)}</p>
-                      </>
-                    ) : (
-                      <p>Awaiting replay</p>
-                    )}
-                  </section>
-                </div>
-                <small>This replay uses your local server. Its Git revision is unverified.</small>
+            <details className="saved-browser-steps">
+              <summary>Replay on a local server</summary>
+              <div className="saved-browser-results" aria-live="polite">
+                <section className="preview-recording-result" aria-label="Before the fix">
+                  <strong>Before</strong>
+                  <p>Expected text missing</p>
+                </section>
+                <section className="preview-recording-result" aria-label="After the fix">
+                  <strong>After</strong>
+                  {comparison.after ? (
+                    <>
+                      <code>{comparison.after.url}</code>
+                      <p>
+                        <b>{replayOutcome(comparison.after.result)}</b>
+                      </p>
+                      <p>{replaySummary(comparison.after.result)}</p>
+                    </>
+                  ) : (
+                    <p>Awaiting replay</p>
+                  )}
+                </section>
+              </div>
+              <small>This replay uses your local server. Its Git revision is unverified.</small>
+              {previewEnabled ? (
                 <form
                   className="preview-recording-review"
                   onSubmit={(event) => {
@@ -269,12 +273,12 @@ export function SavedBrowserCheck({
                         : 'Replay after fix'}
                   </button>
                 </form>
-              </details>
-            ) : (
-              <button type="button" onClick={openBrowserSettings}>
-                Enable browser previews…
-              </button>
-            )}
+              ) : (
+                <button type="button" onClick={openBrowserSettings}>
+                  Enable browser previews…
+                </button>
+              )}
+            </details>
           </>
         ) : (
           !error && <p role="status">Loading the saved check…</p>
@@ -303,6 +307,8 @@ export function PreviewRecording({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [removed, setRemoved] = useState<number[]>([]);
+  const stepList = useRef<HTMLOListElement>(null);
+  const discardButton = useRef<HTMLButtonElement>(null);
   const [expected, setExpected] = useState('');
   const [problem, setProblem] = useState('');
   const [result, setResult] = useState<ReplayResult>();
@@ -402,17 +408,26 @@ export function PreviewRecording({
           {recording.steps.length === removed.length ? (
             <p>No button presses to review.</p>
           ) : (
-            <ol className="preview-recording-steps">
-              {recording.steps.map((step, index) =>
-                removed.includes(index) ? null : (
+            <ol className="preview-recording-steps" ref={stepList}>
+              {selected.map((index, position) => {
+                const step = recording.steps[index];
+                return (
                   <li key={index}>
                     <span>{step}</span>
                     <button
                       className="quiet-button"
                       type="button"
-                      aria-label={`Remove press ${index + 1}: ${step}`}
+                      aria-label={`Remove press ${position + 1}: ${step}`}
                       disabled={busy}
-                      onClick={() => {
+                      onClick={(event) => {
+                        if (event.currentTarget === document.activeElement) {
+                          const buttons = stepList.current?.querySelectorAll('button');
+                          (
+                            buttons?.[position + 1] ??
+                            buttons?.[position - 1] ??
+                            discardButton.current
+                          )?.focus();
+                        }
                         setResult(undefined);
                         setRemoved((current) => [...current, index]);
                       }}
@@ -420,8 +435,8 @@ export function PreviewRecording({
                       Remove
                     </button>
                   </li>
-                ),
-              )}
+                );
+              })}
             </ol>
           )}
           {selected.length > 0 && (
@@ -477,6 +492,7 @@ export function PreviewRecording({
                   maxLength={800}
                   required
                   value={problem}
+                  disabled={busy}
                   onChange={(event) => setProblem(event.target.value)}
                 />
               </label>
@@ -508,6 +524,7 @@ export function PreviewRecording({
             className="quiet-button"
             type="button"
             disabled={busy}
+            ref={discardButton}
             onClick={() => void control('discard')}
           >
             Discard recording
