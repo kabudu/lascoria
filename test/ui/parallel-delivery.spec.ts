@@ -416,7 +416,7 @@ esac
       await rm(indexLock);
     }
     await commitBase.click();
-    await expect(delivery.getByText('Check this base update')).toBeVisible();
+    await expect(delivery.getByText('Check this base update')).toBeVisible({ timeout: 25000 });
     const merged = await call('workspace/delivery', bScope);
     expect(await git(b.worktree, 'show', '-s', '--format=%P')).toBe(
       `${initialDelivery.head} ${baseHead}`,

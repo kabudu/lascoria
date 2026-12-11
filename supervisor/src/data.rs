@@ -823,11 +823,6 @@ pub fn remove_archived(
              AND json_extract(value,'$.sessionId')=?1",
             [id],
         )?;
-        transaction.execute(
-            "DELETE FROM presentation WHERE id LIKE 'project-browser-receipt:%'
-             AND json_extract(value,'$.sessionId')=?1",
-            [id],
-        )?;
         for key in [format!("draft:{id}"), format!("session-name:{id}")] {
             transaction.execute("DELETE FROM presentation WHERE id=?1", [key])?;
         }
@@ -841,6 +836,11 @@ pub fn remove_archived(
         if let Some(project) = row["projectContext"]["id"].as_str() {
             crate::mission::forget_session(&transaction, project, id)?;
         }
+        transaction.execute(
+            "DELETE FROM presentation WHERE id LIKE 'project-browser-receipt:%'
+             AND json_extract(value,'$.sessionId')=?1",
+            [id],
+        )?;
         transaction.execute("DELETE FROM sessions WHERE id=?1", [id])?;
         crate::attachments::remove_session(root, id);
     }

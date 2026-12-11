@@ -40,6 +40,8 @@ Target versions are planned. Check a capability when its normal entry point work
 - Native macOS QA at `ae33477` saved the check from an isolated, live Muse repair. A third worktree reproduced the failure. Applying the repair made the old result stale, and a native rerun passed. The test exported through the native save dialog also passed against the repaired preview.
 - Antigravity's follow-up identified failed-run slot retention, Git refresh overhead, hidden check polling and narrow-layout issues. Failed replay tickets now clear on error, Git resolves and checks folder objects in one read-only batch, the collapsed library defers refresh, and the result cards and controls allow narrower layouts. Promotion no longer requires the original session to exist if the retained fix and comparison can still prove the source.
 
+- Debian arm64 QA on the Lima guest passed the native Chromium companion smoke and the clean replay smoke. This covered linking, thumbnail, focus, an approved click, delayed readiness and isolation from a second local origin. Native Linux workspace layout and live model use are separate checks.
+
 ## Implementation boundaries
 
 1. Extend the existing local preview worker, desktop companion and task inspector. Keep record and replay grants separate. Scope both to one tab and one local origin. Use typed records and small fixed limits across the Node and Rust boundary. A fresh page starts with a clean profile, and ambiguous targets stop replay without guessing.
