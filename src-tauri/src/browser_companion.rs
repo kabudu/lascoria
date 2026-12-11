@@ -474,12 +474,20 @@ pub(crate) fn browser_tab_record(
     state.with_link(id, |current| {
         match control {
             RecordControl::Start => {
+                if let Some(recording) = current.recording.as_mut() {
+                    recording.expire();
+                }
                 if current.client.is_none()
-                    || current.recording.is_some()
+                    || current
+                        .recording
+                        .as_ref()
+                        .is_some_and(|recording| recording.phase != RecordPhase::Interrupted)
                     || current.check.is_some()
+                    || current.replay_run.is_some()
                 {
                     return Err("Finish or discard the current browser action first.".into());
                 }
+                current.failed_replay = None;
                 current.recording = Some(Recording {
                     id: Uuid::new_v4(),
                     deadline: Instant::now() + RECORD_TIME,

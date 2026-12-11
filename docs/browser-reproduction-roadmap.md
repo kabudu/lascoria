@@ -31,6 +31,9 @@ Target versions are planned. Check a capability when its normal entry point work
 - The first full local run at `0e09e87` passed Rust static checks, 121 Node tests and 68 of 70 UI tests. The Linux-only full-disk test was skipped on macOS. The large-map and parallel-delivery failures were in existing paths; focused reruns and final candidate CI are tracked separately.
 - An isolated Chromium replay was also able to exercise the committed static fixture without reaching the extra loopback origin opened by the test. Static verification disables popups and workers for this scope. Dynamic test servers remain available as local observations.
 
+- 11 December 2026 · In the exact v0.8.1 macOS QA candidate at `202a254`, Muse Wonder repaired a synthetic checkout in an isolated task worktree. Native staging and commit succeeded. Lascoria replayed the saved check against both Git commits, reproduced the missing confirmation on the original and observed it on the fix. The check was seeded from an actual clean Chromium replay for this trial. The native capture of a user press is a separate acceptance step.
+- The subsequent local run at `202a254` reproduced a stall in the existing long-running Muse saturation fixture. A separately run exact-head UI suite passed Show Muse and the large-map test. Parallel delivery reached a later existing wait while the native bridge was still checking the base.
+
 ## Implementation boundaries
 
 1. Extend the existing local preview worker, desktop companion and task inspector. Keep record and replay grants separate. Scope both to one tab and one local origin. Use typed records and small fixed limits across the Node and Rust boundary. A fresh page starts with a clean profile, and ambiguous targets stop replay without guessing.
