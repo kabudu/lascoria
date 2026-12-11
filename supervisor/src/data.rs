@@ -819,12 +819,8 @@ pub fn remove_archived(
         }
         transaction.execute("DELETE FROM browser_screenshots WHERE session=?1", [id])?;
         transaction.execute(
-            "DELETE FROM presentation WHERE id LIKE 'browser-reproduction:%' AND json_extract(value,'$.sessionId')=?1",
-            [id],
-        )?;
-        transaction.execute(
             "DELETE FROM presentation WHERE (id LIKE 'browser-reproduction-result:%' OR id LIKE 'browser-reproduction-verified:%')
-             AND (json_extract(value,'$.sessionId')=?1 OR json_extract(value,'$.ownerSessionId')=?1)",
+             AND json_extract(value,'$.sessionId')=?1",
             [id],
         )?;
         for key in [format!("draft:{id}"), format!("session-name:{id}")] {
@@ -843,6 +839,14 @@ pub fn remove_archived(
         transaction.execute("DELETE FROM sessions WHERE id=?1", [id])?;
         crate::attachments::remove_session(root, id);
     }
+    // A fix session owns its link and its receipts after its source session is removed.
+    // Check after all selected deletions so removing both sessions in one batch also cleans up.
+    transaction.execute(
+        "DELETE FROM presentation AS check_row WHERE id LIKE 'browser-reproduction:%'
+         AND NOT EXISTS (SELECT 1 FROM sessions WHERE id = json_extract(check_row.value, '$.sessionId'))
+         AND NOT EXISTS (SELECT 1 FROM sessions WHERE json_extract(value, '$.browserReproductionId') = json_extract(check_row.value, '$.id'))",
+        [],
+    )?;
     let receipt = json!({"requestId":request_id,"sessions":sessions,"backupId":backup["id"],"tombstoned":tombstoned,"retainedWorktrees":retained,"atMillis":now_ms() as u64});
     transaction.execute(
         "INSERT INTO presentation VALUES (?1,?2) ON CONFLICT(id) DO UPDATE SET value=excluded.value",
@@ -1297,6 +1301,51 @@ mod tests {
                 .iter()
                 .any(|b| b["id"] == receipt["backupId"] && b["sessions"] == 2)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn removing_browser_source_keeps_live_fix_evidence_until_the_fix_is_removed() -> Result<()> {
+        let root = Root::new();
+        let db = seeded(&root.0)?;
+        let mut live = db
+            .get("sessions", "live")?
+            .context("Live fixture missing")?;
+        live["browserReproductionId"] = json!("fixture");
+        db.put("sessions", "live", &live)?;
+        db.put(
+            "presentation",
+            "browser-reproduction:fixture",
+            &json!({"id":"fixture","sessionId":"old"}),
+        )?;
+        for key in [
+            "browser-reproduction-result:live",
+            "browser-reproduction-verified:live",
+        ] {
+            db.put(
+                "presentation",
+                key,
+                &json!({"sessionId":"live","ownerSessionId":"old"}),
+            )?;
+        }
+        remove_archived(&db, &root.0, "discard-source", &["old".into()])?;
+        for key in [
+            "browser-reproduction:fixture",
+            "browser-reproduction-result:live",
+            "browser-reproduction-verified:live",
+        ] {
+            assert!(db.get("presentation", key)?.is_some(), "missing {key}");
+        }
+        live["lifecycle"] = json!("archived");
+        db.put("sessions", "live", &live)?;
+        remove_archived(&db, &root.0, "discard-fix", &["live".into()])?;
+        for key in [
+            "browser-reproduction:fixture",
+            "browser-reproduction-result:live",
+            "browser-reproduction-verified:live",
+        ] {
+            assert!(db.get("presentation", key)?.is_none(), "retained {key}");
+        }
         Ok(())
     }
 

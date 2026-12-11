@@ -79,6 +79,7 @@ export async function serveSnapshot(assets) {
           'Content-Security-Policy':
             "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; worker-src 'none'; sandbox allow-scripts allow-same-origin; form-action 'none'; object-src 'none'; base-uri 'self'",
           'X-Content-Type-Options': 'nosniff',
+          'X-DNS-Prefetch-Control': 'off',
           'Referrer-Policy': 'no-referrer',
         })
         .end(content);

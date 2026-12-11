@@ -56,6 +56,44 @@ pub fn workspace_helper() -> std::io::Result<bool> {
         .status()?;
     std::process::exit(status.code().unwrap_or(1));
 }
+/// Own a newly started helper and its descendants. The helper must wait for its
+/// input before spawning children so it cannot race assignment to this private job.
+#[cfg(windows)]
+pub fn attach_kill_on_close_job(
+    child: &tokio::process::Child,
+) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+    use std::{
+        mem::{size_of, zeroed},
+        os::windows::io::FromRawHandle,
+        ptr::null,
+    };
+    use windows_sys::Win32::System::JobObjects::*;
+    let process = child
+        .raw_handle()
+        .ok_or_else(|| std::io::Error::other("Helper process missing"))?;
+    // The returned job handle is owned and non-inheritable. Only this child is assigned.
+    unsafe {
+        let job = CreateJobObjectW(null(), null());
+        if job.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        let owner = std::os::windows::io::OwnedHandle::from_raw_handle(job);
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        ) == 0
+            || AssignProcessToJobObject(job, process) == 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(owner)
+    }
+}
+
 #[cfg(windows)]
 pub struct ProcessTree {
     handle: std::os::windows::io::OwnedHandle,

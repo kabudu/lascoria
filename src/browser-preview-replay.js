@@ -20,11 +20,12 @@ export async function replayButtons({ page, steps, expected, expiresAtMillis }) 
     let button;
     let targetVisible = false;
     for (let count = 0, element; (element = walker.nextNode()); count++) {
-      if (count >= 2048) return null;
+      if (count >= 2048) return { reason: 'pageTooComplex' };
       if (['SCRIPT', 'STYLE', 'TEMPLATE'].includes(element.tagName)) continue;
       if (element.tagName === 'BUTTON' && buttonLabel && visible(element)) {
         if (normalizedText(element) === buttonLabel) {
-          if (button || element.disabled || element.form || element.type === 'reset') return null;
+          if (button || element.form || element.type === 'reset')
+            return { reason: 'buttonUnavailable' };
           button = element;
         }
       }
@@ -41,15 +42,15 @@ export async function replayButtons({ page, steps, expected, expiresAtMillis }) 
     return blocked(0, 'invalidCheck');
   }
   const before = scan();
-  if (!before) return blocked(0, 'pageTooComplex');
+  if (before.reason) return blocked(0, before.reason);
   if (before.targetVisible) return blocked(0, 'resultAlreadyVisible');
   let completed = 0;
   for (const label of steps) {
     let clicked = false;
     for (let attempt = 0; attempt <= 12 && viable(); attempt++) {
       const state = scan(label);
-      if (!state) return blocked(completed, 'buttonUnavailable');
-      if (state.button) {
+      if (state.reason) return blocked(completed, state.reason);
+      if (state.button && !state.button.disabled) {
         if (!viable()) break;
         state.button.click();
         clicked = true;
@@ -62,7 +63,7 @@ export async function replayButtons({ page, steps, expected, expiresAtMillis }) 
   }
   for (let attempt = 0; attempt <= 18 && viable(); attempt++) {
     const after = scan();
-    if (!after) return blocked(completed, 'pageTooComplex');
+    if (after.reason) return blocked(completed, after.reason);
     if (after.targetVisible) return { outcome: 'passed', completed };
     await delay();
   }

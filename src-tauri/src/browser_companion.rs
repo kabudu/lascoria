@@ -49,11 +49,15 @@ struct Link {
     inner: Arc<Mutex<Session>>,
     server: JoinHandle<()>,
     _preview_lifetime: ChildStdin,
+    stop: Option<oneshot::Sender<()>>,
 }
 
 impl Drop for Link {
     fn drop(&mut self) {
         self.server.abort();
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
     }
 }
 
@@ -344,13 +348,7 @@ pub(crate) async fn browser_tab_begin(
         replay_run: None,
         failed_replay: None,
     }));
-    let mut command = preview_worker(&app)?;
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "The browser preview helper could not start.")?;
+    let (mut child, group) = spawn_preview(&app)?;
     let mut input = child.stdin.take().ok_or("Browser preview unavailable.")?;
     let mut output = BufReader::new(child.stdout.take().ok_or("Browser preview unavailable.")?);
     let message =
@@ -364,10 +362,21 @@ pub(crate) async fn browser_tab_begin(
         return Err("Browser preview permission was turned off.".into());
     }
     let process_state = inner.clone();
+    let (stop, stopped) = oneshot::channel();
     tokio::spawn(async move {
         let mut line = String::new();
-        let _ = output.read_line(&mut line).await;
-        let _ = child.wait().await;
+        tokio::select! {
+            _ = async {
+                let _ = output.read_line(&mut line).await;
+                let _ = child.wait().await;
+            } => {}
+            _ = stopped => {
+                // Link drop closes stdin, giving the worker a bounded chance to tear down
+                // the browser and its profile before the process group is terminated.
+                let _ = timeout(Duration::from_secs(4), child.wait()).await;
+            }
+        }
+        drop(group);
         if let Ok(mut current) = process_state.lock() {
             let missing = line.contains("Install Chrome, Edge or Chromium");
             current.startup_error = Some(
@@ -388,8 +397,105 @@ pub(crate) async fn browser_tab_begin(
         inner,
         server,
         _preview_lifetime: input,
+        stop: Some(stop),
     });
     Ok(Pairing { id })
+}
+
+#[cfg(unix)]
+struct PreviewGroup(i32);
+
+#[cfg(unix)]
+impl Drop for PreviewGroup {
+    fn drop(&mut self) {
+        // The positive ID comes from the child we placed in its own process group.
+        unsafe {
+            libc::kill(-self.0, libc::SIGKILL);
+        }
+    }
+}
+
+#[cfg(windows)]
+type PreviewGroup = std::os::windows::io::OwnedHandle;
+
+struct PreviewProfile(PathBuf);
+
+impl PreviewProfile {
+    fn new() -> std::io::Result<Self> {
+        let path = std::env::temp_dir().join(format!("lascoria-browser-{}", Uuid::new_v4()));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new().mode(0o700).create(&path)?;
+        }
+        #[cfg(windows)]
+        std::fs::create_dir(&path)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for PreviewProfile {
+    fn drop(&mut self) {
+        if std::fs::remove_dir_all(&self.0).is_ok() {
+            return;
+        }
+        // Windows can retain open file handles briefly after terminating the job.
+        let path = self.0.clone();
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                for _ in 0..6 {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    match tokio::fs::remove_dir_all(&path).await {
+                        Ok(()) => break,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+                        Err(_) => {}
+                    }
+                }
+            });
+        }
+    }
+}
+
+// Field order terminates the process tree before releasing the private profile.
+struct PreviewResources {
+    _group: PreviewGroup,
+    _profile: PreviewProfile,
+}
+
+fn spawn_preview(
+    app: &tauri::AppHandle,
+) -> Result<(tokio::process::Child, PreviewResources), String> {
+    let mut command = preview_worker(app)?;
+    let profile =
+        PreviewProfile::new().map_err(|_| "Could not create a private browser profile.")?;
+    command.env("LASCORIA_PREVIEW_TEMP", &profile.0);
+    #[cfg(unix)]
+    command.process_group(0);
+    let child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| "The browser preview helper could not start.")?;
+    #[cfg(unix)]
+    let group = PreviewGroup(
+        child
+            .id()
+            .and_then(|pid| i32::try_from(pid).ok())
+            .filter(|pid| *pid > 0)
+            .ok_or("The browser preview process was unavailable.")?,
+    );
+    #[cfg(windows)]
+    let group = lascoria_runtime::process::attach_kill_on_close_job(&child)
+        .map_err(|_| "Could not isolate the browser preview process.")?;
+    Ok((
+        child,
+        PreviewResources {
+            _group: group,
+            _profile: profile,
+        },
+    ))
 }
 
 fn preview_worker(app: &tauri::AppHandle) -> Result<Command, String> {
@@ -696,13 +802,7 @@ async fn replay_message(
     if !still_allowed() {
         return Err("Browser preview permission changed.".into());
     }
-    let mut child = preview_worker(app)?
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|_| "The browser replay helper could not start.")?;
+    let (mut child, _group) = spawn_preview(app)?;
     let mut input = child.stdin.take().ok_or("Browser replay unavailable.")?;
     let output = child.stdout.take().ok_or("Browser replay unavailable.")?;
     let work = async {
