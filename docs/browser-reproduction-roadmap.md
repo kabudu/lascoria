@@ -2,9 +2,9 @@
 
 Lascoria should let a developer show a browser problem once and follow the evidence from reproduction to delivery. The owning task is the entry point. Show the next useful action there and keep recording details, run history and setup available on demand.
 
-Target versions are planned. Check a capability when its normal entry point works and it has focused regression coverage. Record native and live acceptance separately, with platform, revision, and actual result. Use synthetic data in committed evidence.
+Both milestones are included in the v0.9.0 candidate. Check a capability when its normal entry point works and it has focused regression coverage. Record native and live acceptance separately, with platform, revision, and actual result. Use synthetic data in committed evidence.
 
-## v0.8.1 · Show Muse
+## Show Muse
 
 - [x] **Show an interaction.** Open a dedicated local preview from a task, start recording explicitly and capture a short series of named button presses. Show the recording state and stop immediately on cancel, invalid navigation or expiry.
 - [x] **Review what Muse will see.** Present the steps and let the developer remove irrelevant ones, describe the problem and confirm the expected visible result. Carry only those confirmed steps and text into the work. Skip typing, clipboard, screenshots and incidental browser activity in recording.
@@ -12,7 +12,7 @@ Target versions are planned. Check a capability when its normal entry point work
 - [x] **Send the reproduction to Muse.** Use the existing task and isolated worktree flow, with the confirmed reproduction as context. Keep action approvals and the selected session's access mode intact.
 - [x] **Verify the fix and compare.** Run the same check after the fix and show both outcomes beside the task, with the first failed step, observed revision and a clear rerun action.
 
-## v0.9.0 · Project checks
+## Project checks
 
 - [x] **Save a working check for the project.** Promote a confirmed journey into a named, reusable check scoped to a project folder.
 - [x] **Run one check across alternatives.** Choose proposals in Explore alternatives and compare the same check on each eligible revision without changing the active workspace.
@@ -47,6 +47,8 @@ Target versions are planned. Check a capability when its normal entry point work
 
 - On the Windows laptop at `4cdd99c`, the native app and loopback Muse echo session built and ran. Show Muse focused the linked Chrome window, captured one real press, displayed the selected step, reproduced the missing confirmation in a clean browser and opened the fix prompt. The replay isolation smoke also passed on that laptop.
 - Follow-up hardening checks the verified fix worktree’s Git identity against the saved project folder and avoids reusing reaped Unix process IDs during cleanup. The project browser Rust regressions and strict Clippy passed.
+
+- The v0.8.1 draft passed local CI at `8a5abdc` with 121 Node and 70 UI passes. Its native Mac trial at `202a254` used a check seeded from a real Chromium replay. The Windows trial separately verified direct recording. [Draft evidence](https://github.com/kabudu/lascoria/pull/51)
 
 ## Implementation boundaries
 

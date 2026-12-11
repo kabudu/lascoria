@@ -10,8 +10,6 @@ User-visible changes in Lascoria. Detailed development and validation records li
 - Compare the same journey across Explore alternatives and the Project Mission integration worktree. See the first differing step and see when changes call for another run.
 - Prepare a reviewed handoff from a failing check or export the journey as a Playwright test.
 
-## 0.8.1 - 2026-12-10
-
 - Record a short sequence of named button presses in a local browser preview. Review the recorded steps and replay them against the visible result you expect.
 - Turn a reproduced issue into a reviewed prompt for Muse in an isolated Git worktree, then rerun the saved check after the fix.
 - Compare a committed static site at the original and fix commits, with each result labelled by the commit served.
