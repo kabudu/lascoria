@@ -8,8 +8,14 @@ type Item = {
   path: string;
   bytes: number;
 };
-type Scan = { items: Item[]; keptWorktrees: number };
-type Receipt = { removed: Item[]; skipped: number };
+type Scan = {
+  items: Item[];
+  keptWorktrees: number;
+  offset: number;
+  nextOffset?: number | null;
+  restorePending?: boolean;
+};
+type Receipt = { removed: Item[]; skipped: number; recordUpdatePending?: boolean };
 
 const groups: [Item['kind'], string][] = [
   ['worktrees', 'Retired worktrees'],
@@ -28,8 +34,14 @@ function total(items: Item[]) {
   return items.reduce((sum, item) => sum + item.bytes, 0);
 }
 
-export function StorageCleanup({ close }: { close: () => void }) {
-  const [revision, setRevision] = useState(0);
+export function StorageCleanup({
+  close,
+  onCleaning,
+}: {
+  close: () => void;
+  onCleaning: (busy: boolean) => void;
+}) {
+  const [revision, setRevision] = useState({ attempt: 0, offset: 0 });
   const [scan, setScan] = useState<Scan>();
   const [selected, setSelected] = useState<string[]>([]);
   const [receipt, setReceipt] = useState<Receipt>();
@@ -38,7 +50,7 @@ export function StorageCleanup({ close }: { close: () => void }) {
 
   useEffect(() => {
     let current = true;
-    void request<Scan>('storage/scan').then(
+    void request<Scan>('storage/scan', { offset: revision.offset }).then(
       (result) => {
         if (!current) return;
         setScan(result);
@@ -53,25 +65,29 @@ export function StorageCleanup({ close }: { close: () => void }) {
     };
   }, [revision]);
 
-  function refresh() {
+  function refresh(offset = 0) {
     setError('');
     setScan(undefined);
     setReceipt(undefined);
     setSelected([]);
-    setRevision((value) => value + 1);
+    setRevision(({ attempt }) => ({ attempt: attempt + 1, offset }));
   }
 
   async function clean() {
     setCleaning(true);
+    onCleaning(true);
     setError('');
     try {
-      setReceipt(await request<Receipt>('storage/clean', { ids: selected }));
+      setReceipt(
+        await request<Receipt>('storage/clean', { ids: selected, offset: scan?.offset ?? 0 }),
+      );
     } catch {
       setError('Cleanup could not confirm the result. Scan again to see what is still on disk.');
       setScan(undefined);
       setSelected([]);
     } finally {
       setCleaning(false);
+      onCleaning(false);
     }
   }
 
@@ -91,6 +107,20 @@ export function StorageCleanup({ close }: { close: () => void }) {
               ? ` ${receipt.skipped} skipped because they changed, were in use or could not be removed.`
               : ''}
           </span>
+          {receipt.recordUpdatePending && (
+            <span>Restart Lascoria to refresh the archived workspace reference.</span>
+          )}
+          <details>
+            <summary>View cleanup details</summary>
+            <ul>
+              {chosen.map((item) => (
+                <li key={item.id}>
+                  {receipt.removed.some(({ id }) => id === item.id) ? 'Removed' : 'Kept'} ·{' '}
+                  {item.label}
+                </li>
+              ))}
+            </ul>
+          </details>
         </div>
       ) : !scan ? (
         <p className="storage-summary" role="status">
@@ -136,6 +166,9 @@ export function StorageCleanup({ close }: { close: () => void }) {
               </fieldset>
             );
           })}
+          {scan.restorePending && (
+            <p className="muted">Worktrees are kept while a backup restore is pending.</p>
+          )}
           {scan.keptWorktrees > 0 && (
             <p className="muted">
               {scan.keptWorktrees === 1 ? '1 worktree was' : `${scan.keptWorktrees} worktrees were`}{' '}
@@ -147,8 +180,13 @@ export function StorageCleanup({ close }: { close: () => void }) {
       <div className="storage-actions">
         {receipt && <button onClick={close}>Done</button>}
         {(scan || error || receipt) && (
-          <button onClick={refresh} disabled={cleaning}>
+          <button onClick={() => refresh()} disabled={cleaning}>
             Scan again
+          </button>
+        )}
+        {scan?.nextOffset != null && !receipt && (
+          <button onClick={() => refresh(scan.nextOffset ?? 0)} disabled={cleaning}>
+            Check more worktrees
           </button>
         )}
         {scan && !receipt && scan.items.length > 0 && (

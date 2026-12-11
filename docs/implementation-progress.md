@@ -1076,4 +1076,5 @@ The [two-milestone checklist](browser-reproduction-roadmap.md) records feature a
 - [x] Limit browser scratch to retired profiles with a released lease, and Muse cleanup to interrupted Lascoria-owned downloads under the installer lock. Shared Muse Code data, installed runtimes and retained QA evidence remain outside the scan.
 - [x] The focused macOS bridge workflow passed menu and palette discovery, preview, keyboard-compatible selection, a changed-file refusal, cleanup and Axe at 520 px.
 - [x] The isolated macOS Tauri app opened the review from the workspace menu, removed an 8 MB fixture and showed the empty rescan from the command palette.
-- [ ] Complete the full local suite and the hosted macOS, Windows and Linux matrix.
+- [x] Addressed the Antigravity Neon High review. Cleanup protects staged restores, paginates past obsolete receipts, limits lock contention across storage types, and can recover browser scratch marked after its process exits. The review stays open during removal and the receipt can show the selected items.
+- [ ] Revalidate the reviewed head through the full local suite and the hosted macOS, Windows and Linux matrix.

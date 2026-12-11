@@ -787,6 +787,11 @@ impl Actor {
                     "Wait for the current delivery action to finish"
                 );
             }
+            let _workspace_reference = if operation == "workspace/discard" {
+                Some(storage_cleanup::workspace_reference()?)
+            } else {
+                None
+            };
             if let Some(previous) = workspace::begin(&self.db, id, operation, &params, session)? {
                 return Ok(previous);
             }
@@ -827,11 +832,6 @@ impl Actor {
                 };
                 return workspace::finish(&self.db, id, result);
             }
-            let _workspace_reference = if operation == "workspace/discard" {
-                Some(storage_cleanup::workspace_reference()?)
-            } else {
-                None
-            };
             if operation == "workspace/discard" {
                 // Validate the exact content before stopping the worker, then check again before removal.
                 workspace::confirm_discard(&row, &params).await?;
@@ -1243,6 +1243,11 @@ impl Actor {
             "Unsupported task field"
         );
         let mut replacement = None;
+        let project_reference = if operation == "turn" && params.get("projectRevision").is_some() {
+            Some(storage_cleanup::workspace_reference()?)
+        } else {
+            None
+        };
         if operation == "turn" {
             ensure!(
                 !mission::integration_session(&self.db, &row)?,
@@ -1415,6 +1420,8 @@ impl Actor {
         } else if let Some(brief) = &brief {
             wire["projectNote"] = json!(brief);
         }
+        // Once the pending context is saved, the cleanup reference scan protects it.
+        drop(project_reference);
         let result = self
             .dispatch(id, operation, params.clone(), session, Some(wire))
             .await;
@@ -1658,6 +1665,11 @@ async fn connection(
                 Duration::from_secs(280),
                 tokio::task::spawn_blocking(move || {
                     let root = lascoria_runtime::state_dir();
+                    let _workspace_reference = if operation == "data/restore" {
+                        Some(storage_cleanup::workspace_reference()?)
+                    } else {
+                        None
+                    };
                     data::handle(&db.lock().unwrap(), &root, &operation, &params, &id)
                 }),
             )
@@ -1839,6 +1851,14 @@ async fn supervisor_main() -> Result<()> {
         }
         for mut row in db.all("sessions")? {
             if row["lifecycle"] == "archived" {
+                if storage_cleanup::missing_archived_checkout(&directory, &row) {
+                    row["workspaceDiscarded"] = json!(true);
+                    db.put(
+                        "sessions",
+                        row["id"].as_str().context("Session ID missing")?,
+                        &row,
+                    )?;
+                }
                 continue;
             }
             let id = row["id"].as_str().unwrap().to_string();

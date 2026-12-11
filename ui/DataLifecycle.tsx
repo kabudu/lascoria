@@ -202,7 +202,11 @@ export function DataLifecycle({
 
       <div className="data-storage-heading">
         <h3>Storage</h3>
-        {openCleanup && <button onClick={openCleanup}>Clean up storage…</button>}
+        {openCleanup && (
+          <button onClick={openCleanup} disabled={Boolean(busy)}>
+            Clean up storage…
+          </button>
+        )}
       </div>
       <dl className="data-usage">
         <div>

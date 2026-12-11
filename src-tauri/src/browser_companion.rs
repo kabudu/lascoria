@@ -376,9 +376,7 @@ pub(crate) async fn browser_tab_begin(
                 matches!(timeout(Duration::from_secs(4), child.wait()).await, Ok(Ok(_)))
             }
         };
-        if waited {
-            resources.worker_reaped();
-        }
+        resources.finish_worker(&mut child, waited).await;
         drop(resources);
         if let Ok(mut current) = process_state.lock() {
             let missing = line.contains("Install Chrome, Edge or Chromium");
@@ -466,9 +464,12 @@ impl Drop for PreviewProfile {
                     }
                 }
                 if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
-                    let _ =
-                        tokio::fs::rename(&path, path.with_file_name(format!("retired-{name}")))
-                            .await;
+                    let marker = path.with_file_name(format!("retired-{name}.marker"));
+                    let _ = tokio::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(marker)
+                        .await;
                 }
             });
         }
@@ -477,19 +478,30 @@ impl Drop for PreviewProfile {
 
 // Field order terminates the process tree before releasing the private profile.
 struct PreviewResources {
-    _group: PreviewGroup,
+    group: Option<PreviewGroup>,
     _profile: PreviewProfile,
 }
 
 impl PreviewResources {
-    fn worker_reaped(&mut self) {
-        self._profile.retired = true;
-        // Unix can reuse the group ID once the leader has been reaped. Windows still
-        // holds an owned job handle, so that cleanup does not depend on a numeric ID.
-        #[cfg(unix)]
-        {
-            self._group.0 = None;
-        }
+    async fn finish_worker(&mut self, child: &mut tokio::process::Child, reaped: bool) {
+        let settled = if reaped {
+            // On Unix the reaped process group ID can already be reused.
+            #[cfg(unix)]
+            if let Some(group) = &mut self.group {
+                group.0 = None;
+            }
+            true
+        } else {
+            // Terminate the tree before reaping the worker. An uncertain outcome
+            // still leaves the profile ineligible for later deletion.
+            drop(self.group.take());
+            let _ = child.start_kill();
+            matches!(
+                timeout(Duration::from_secs(2), child.wait()).await,
+                Ok(Ok(_))
+            )
+        };
+        self._profile.retired = settled;
     }
 }
 
@@ -523,7 +535,7 @@ fn spawn_preview(
     Ok((
         child,
         PreviewResources {
-            _group: group,
+            group: Some(group),
             _profile: profile,
         },
     ))
@@ -899,12 +911,11 @@ async fn replay_message(
         () = revoked => Err("The preview closed before replay finished."),
     };
     drop(input);
-    if matches!(
+    let reaped = matches!(
         timeout(Duration::from_secs(4), child.wait()).await,
         Ok(Ok(_))
-    ) {
-        resources.worker_reaped();
-    }
+    );
+    resources.finish_worker(&mut child, reaped).await;
     let response = result?;
     if !still_allowed() {
         return Err("The preview closed before replay finished.".into());

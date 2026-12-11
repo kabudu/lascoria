@@ -36,12 +36,20 @@ test('storage cleanup opens from both shortcuts and removes only the reviewed pa
     await writeFile(join(runtime, 'install.lock'), '');
     await writeFile(installed, 'installed fixture');
     await writeFile(partial, Buffer.alloc(4096));
+    let finishCleanup: (() => void) | undefined;
+    let pauseCleanup = true;
     await page.exposeFunction('cleanupBridge', async (command: string, args: any) => {
       if (command !== 'connect_supervisor' && command !== 'supervisor_request') return null;
       const input =
         command === 'connect_supervisor'
           ? { operation: 'status', params: {}, id: 'connect' }
           : args;
+      if (input.operation === 'storage/clean' && pauseCleanup) {
+        pauseCleanup = false;
+        await new Promise<void>((done) => {
+          finishCleanup = done;
+        });
+      }
       const { stdout } = await exec(
         resolve('src-tauri/target/debug/spatial-constellation-desktop' + suffix),
         ['--bridge-json', JSON.stringify(input)],
@@ -81,6 +89,10 @@ test('storage cleanup opens from both shortcuts and removes only the reviewed pa
 
     await writeFile(partial, Buffer.alloc(8192));
     await modal.getByRole('button', { name: 'Clean selected' }).click();
+    await expect(modal.getByRole('button', { name: 'Close dialog' })).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(modal).toBeVisible();
+    finishCleanup?.();
     await expect(modal.getByRole('status')).toContainText('1 skipped');
     await expect(stat(partial)).resolves.toHaveProperty('size', 8192);
     await modal.getByRole('button', { name: 'Done' }).click();

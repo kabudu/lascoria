@@ -70,6 +70,14 @@ fn plain_dir(path: &Path) -> Result<PathBuf> {
 
 fn direct_child(parent: &Path, path: &Path) -> Result<PathBuf> {
     let path = plain_dir(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        ensure!(
+            fs::symlink_metadata(&path)?.uid() == fs::symlink_metadata(parent)?.uid(),
+            "Folder belongs to another user"
+        );
+    }
     ensure!(
         path.parent() == Some(parent),
         "Folder is outside Lascoria storage"
@@ -77,16 +85,21 @@ fn direct_child(parent: &Path, path: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn size_and_stamp(path: &Path, directory: bool) -> Result<(u64, String, SystemTime)> {
+fn size_and_stamp(
+    path: &Path,
+    directory: bool,
+    _browser: bool,
+) -> Result<(u64, String, SystemTime)> {
     let mut entries = BTreeMap::new();
     let mut pending = vec![path.to_path_buf()];
     let mut total = 0_u64;
     let mut latest = SystemTime::UNIX_EPOCH;
     let deadline = Instant::now() + Duration::from_millis(900);
     #[cfg(unix)]
-    let device = {
+    let (device, owner) = {
         use std::os::unix::fs::MetadataExt;
-        fs::symlink_metadata(path)?.dev()
+        let meta = fs::symlink_metadata(path)?;
+        (meta.dev(), meta.uid())
     };
     while let Some(item) = pending.pop() {
         ensure!(Instant::now() < deadline, "File listing timed out");
@@ -95,9 +108,26 @@ fn size_and_stamp(path: &Path, directory: bool) -> Result<(u64, String, SystemTi
             "File listing exceeds the cleanup budget"
         );
         let meta = fs::symlink_metadata(&item)?;
-        ensure!(!linked(&meta), "A file or folder is linked");
         let modified = meta.modified()?;
         latest = latest.max(modified);
+        if linked(&meta) {
+            #[cfg(unix)]
+            if _browser
+                && item != path
+                && meta.is_symlink()
+                && matches!(
+                    item.file_name().and_then(|name| name.to_str()),
+                    Some("SingletonLock" | "SingletonCookie" | "SingletonSocket")
+                )
+            {
+                entries.insert(
+                    item.strip_prefix(path)?.to_path_buf(),
+                    format!("link {:?} {modified:?}", fs::read_link(&item)?),
+                );
+                continue;
+            }
+            return Err(anyhow::anyhow!("A file or folder is linked"));
+        }
         let name = item.strip_prefix(path)?;
         if meta.is_dir() && directory {
             for child in fs::read_dir(&item)? {
@@ -116,7 +146,10 @@ fn size_and_stamp(path: &Path, directory: bool) -> Result<(u64, String, SystemTi
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            ensure!(meta.dev() == device, "Mounted data is retained");
+            ensure!(
+                meta.dev() == device && meta.uid() == owner,
+                "Mounted or differently owned data is retained"
+            );
             ensure!(
                 !meta.is_file() || meta.nlink() == 1,
                 "Hard-linked data is retained"
@@ -132,7 +165,10 @@ fn size_and_stamp(path: &Path, directory: bool) -> Result<(u64, String, SystemTi
         let identity = ();
         entries.insert(
             name.to_path_buf(),
-            (meta.is_dir(), meta.len(), modified, created, identity),
+            format!(
+                "{:?}",
+                (meta.is_dir(), meta.len(), modified, created, identity)
+            ),
         );
     }
     let mut digest = Sha256::new();
@@ -148,7 +184,7 @@ fn hex(bytes: &[u8]) -> String {
 
 fn candidate(path: PathBuf, kind: Kind, fingerprint: &str) -> Result<Candidate> {
     let directory = !matches!(kind, Kind::Muse);
-    let (bytes, stamp, latest) = size_and_stamp(&path, directory)?;
+    let (bytes, stamp, latest) = size_and_stamp(&path, directory, matches!(kind, Kind::Browser))?;
     if matches!(kind, Kind::Browser) {
         ensure!(
             latest.elapsed().is_ok_and(|age| age >= DAY),
@@ -164,13 +200,26 @@ fn candidate(path: PathBuf, kind: Kind, fingerprint: &str) -> Result<Candidate> 
     })
 }
 
+#[cfg(test)]
 async fn read_git(root: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8(
         git::run(root, args, Duration::from_secs(2), true).await?,
     )?)
 }
 
-async fn worktree(parent: &Path, original: &Path, session: &str) -> Result<Candidate> {
+async fn worktree(
+    parent: &Path,
+    original: &Path,
+    session: &str,
+    deadline: Instant,
+) -> Result<Candidate> {
+    async fn probe(path: &Path, args: &[&str], deadline: Instant) -> Result<String> {
+        let budget = deadline.saturating_duration_since(Instant::now());
+        ensure!(!budget.is_zero(), "Worktree scan time ran out");
+        Ok(String::from_utf8(
+            git::run(path, args, budget.min(Duration::from_secs(2)), true).await?,
+        )?)
+    }
     let path = direct_child(parent, original)?;
     let dot_git = path.join(".git");
     let pointer = fs::symlink_metadata(&dot_git)?;
@@ -178,12 +227,29 @@ async fn worktree(parent: &Path, original: &Path, session: &str) -> Result<Candi
         pointer.is_file() && !linked(&pointer) && pointer.len() < 4096,
         "Not a linked Git worktree"
     );
-    let common = read_git(
+    let context = probe(
         &path,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--show-toplevel",
+            "--git-common-dir",
+            "HEAD",
+        ],
+        deadline,
     )
     .await?;
-    let common = Path::new(common.trim());
+    let mut parts = context.lines();
+    let (Some(top), Some(common), Some(head), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        anyhow::bail!("Git worktree identity is unavailable")
+    };
+    ensure!(
+        dunce::canonicalize(top)? == path,
+        "Git working directory changed"
+    );
+    let common = Path::new(common);
     ensure!(
         common.file_name().is_some_and(|name| name == ".git"),
         "Unrecognised source repository"
@@ -193,20 +259,19 @@ async fn worktree(parent: &Path, original: &Path, session: &str) -> Result<Candi
         !source.starts_with(parent),
         "Source repository is inside the managed worktrees"
     );
-
-    let top = read_git(&path, &["rev-parse", "--show-toplevel"]).await?;
-    ensure!(
-        dunce::canonicalize(top.trim())? == path,
-        "Git working directory changed"
-    );
-    let branch = read_git(&path, &["symbolic-ref", "--short", "HEAD"]).await?;
+    let branch = probe(&path, &["symbolic-ref", "--short", "HEAD"], deadline).await?;
     let branch = branch.trim();
     ensure!(
         branch == format!("lascoria/{session}"),
         "Not a Lascoria task branch"
     );
 
-    let registration = read_git(&source, &["worktree", "list", "--porcelain", "-z"]).await?;
+    let registration = probe(
+        &source,
+        &["worktree", "list", "--porcelain", "-z"],
+        deadline,
+    )
+    .await?;
     let branch_field = format!("branch refs/heads/{branch}");
     let registered = registration.split("\0\0").any(|entry| {
         let mut fields = entry.split('\0');
@@ -226,22 +291,18 @@ async fn worktree(parent: &Path, original: &Path, session: &str) -> Result<Candi
         "Git no longer registers this worktree, or it is locked"
     );
 
-    let flags = read_git(&path, &["ls-files", "-v", "-z"]).await?;
-    ensure!(
-        flags
-            .split_terminator('\0')
-            .all(|entry| entry.starts_with("H ")),
-        "Git is skipping files in this worktree"
-    );
-    let index = read_git(&path, &["ls-files", "--stage", "-z"]).await?;
-    ensure!(
-        !index
-            .split_terminator('\0')
-            .any(|entry| entry.starts_with("160000 ")),
-        "Worktree contains submodules"
-    );
-
-    let status = read_git(
+    let index = probe(&path, &["ls-files", "--stage", "-v", "-z"], deadline).await?;
+    for entry in index.split_terminator('\0') {
+        ensure!(
+            entry.starts_with("H "),
+            "Git is skipping files in this worktree"
+        );
+        ensure!(
+            !entry.starts_with("H 160000 "),
+            "Worktree contains submodules"
+        );
+    }
+    let status = probe(
         &path,
         &[
             "status",
@@ -251,23 +312,24 @@ async fn worktree(parent: &Path, original: &Path, session: &str) -> Result<Candi
             "--ignored=matching",
             "--ignore-submodules=none",
         ],
+        deadline,
     )
     .await?;
     ensure!(
         status.is_empty(),
         "The worktree contains changed, untracked or ignored files"
     );
-    let head = read_git(&path, &["rev-parse", "HEAD"]).await?;
-    let published = read_git(
+    let published = probe(
         &source,
         &[
             "for-each-ref",
             "--count=1",
             "--format=%(refname)",
             "--contains",
-            head.trim(),
+            head,
             "refs/remotes/",
         ],
+        deadline,
     )
     .await?;
     ensure!(
@@ -289,7 +351,33 @@ struct WorktreeRecord {
     archived: bool,
 }
 
-fn retained(db: &Db) -> Result<Vec<WorktreeRecord>> {
+/// A database restore or interruption can bring back an archived checkout pointer
+/// after the directory has gone. Continuation can use the retained source instead.
+pub fn missing_archived_checkout(root: &Path, row: &Value) -> bool {
+    if row["lifecycle"] != "archived"
+        || row["workspaceDiscarded"] == true
+        || !row["managedWorkspaces"].is_null()
+    {
+        return false;
+    }
+    let (Some(path), Some(id)) = (row["managedWorkspace"]["path"].as_str(), row["id"].as_str())
+    else {
+        return false;
+    };
+    let path = Path::new(path);
+    let parent = root.join("worktrees");
+    row["managedWorkspace"]["branch"] == format!("lascoria/{id}")
+        && path.parent().is_some_and(|directory| {
+            plain_dir(directory)
+                .ok()
+                .zip(plain_dir(&parent).ok())
+                .is_some_and(|(directory, parent)| directory == parent)
+        })
+        && fs::symlink_metadata(path)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
+
+fn retained(db: &Db, offset: i64) -> Result<Vec<WorktreeRecord>> {
     // Archived single-folder sessions keep their transcript and can continue from
     // the source repository after their checkout is reclaimed. Removed-session
     // receipts also cover former multi-folder sessions.
@@ -304,12 +392,11 @@ fn retained(db: &Db) -> Result<Vec<WorktreeRecord>> {
            SELECT json_extract(s.value,'$.managedWorkspace.path'), s.id, 1, s.rowid
            FROM sessions s WHERE json_extract(s.value,'$.lifecycle') = 'archived'
              AND COALESCE(json_type(s.value,'$.managedWorkspaces'), 'null') = 'null'
-             AND COALESCE(json_extract(s.value,'$.workspaceDiscarded'),0) = 0
          ) WHERE typeof(path) = 'text' AND typeof(session) = 'text'
-         ORDER BY archived DESC, sequence DESC LIMIT 96",
+         GROUP BY path, session, archived ORDER BY max(sequence) DESC, path, session LIMIT 96 OFFSET ?1",
     )?;
     Ok(stmt
-        .query_map([], |row| {
+        .query_map([offset], |row| {
             Ok(WorktreeRecord {
                 path: PathBuf::from(row.get::<_, String>(0)?),
                 session: row.get(1)?,
@@ -329,6 +416,7 @@ fn protected_paths(db: &Db, owner: Option<&str>) -> Result<Vec<String>> {
         UNION SELECT json_extract(w.value,'$.path') FROM others s, json_each(s.value,'$.managedWorkspaces') w
         UNION SELECT json_extract(w.value,'$.source') FROM others s, json_each(s.value,'$.managedWorkspaces') w
         UNION SELECT json_extract(w.value,'$.path') FROM others s, json_each(s.value,'$.projectContext.folders') w
+        UNION SELECT json_extract(w.value,'$.path') FROM others s, json_each(s.value,'$.projectContextPending.project.folders') w
         UNION SELECT json_extract(w.value,'$.path') FROM presentation p, json_each(p.value,'$.folders') w
           WHERE p.id LIKE 'project:%'",
     )?;
@@ -362,68 +450,62 @@ async fn unused(db: &Arc<Mutex<Db>>, item: &Candidate, record: &WorktreeRecord) 
 
 fn references(value: &str, path: &Path) -> bool {
     let value = Path::new(value);
-    value.starts_with(path) || dunce::canonicalize(value).is_ok_and(|value| value.starts_with(path))
+    // Keep the unresolved suffix when a referenced child has not been created yet.
+    let canonical = value.ancestors().find_map(|ancestor| {
+        let parent = dunce::canonicalize(ancestor).ok()?;
+        Some(parent.join(value.strip_prefix(ancestor).ok()?))
+    });
+    fn contains(parent: &Path, child: &Path) -> bool {
+        if child.starts_with(parent) {
+            return true;
+        }
+        #[cfg(any(windows, target_os = "macos"))]
+        {
+            let mut child = child.components();
+            parent.components().all(|component| {
+                child.next().is_some_and(|actual| {
+                    component.as_os_str().to_string_lossy().to_lowercase()
+                        == actual.as_os_str().to_string_lossy().to_lowercase()
+                })
+            })
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        {
+            false
+        }
+    }
+    [Some(value), canonical.as_deref()]
+        .into_iter()
+        .flatten()
+        .any(|value| contains(value, path) || contains(path, value))
 }
 
-fn lock_existing(path: &Path) -> Result<File> {
+fn lock_existing(path: &Path, shared: bool) -> Result<File> {
     let meta = fs::symlink_metadata(path)?;
     ensure!(
         meta.is_file() && !linked(&meta),
         "Storage lock is unavailable"
     );
     let lock = lascoria_runtime::platform::private_file(path, false)?;
-    lock.try_lock()
-        .map_err(|_| anyhow::anyhow!("Files are in use"))?;
+    if shared {
+        lock.try_lock_shared()
+    } else {
+        lock.try_lock()
+    }
+    .map_err(|_| anyhow::anyhow!("Files are in use"))?;
     Ok(lock)
 }
 
-fn cache_candidates(root: &Path) -> (Vec<Candidate>, Vec<File>) {
-    let mut result = Vec::new();
-    let mut locks = Vec::new();
-    let started = Instant::now();
-    if let Ok(parent) = plain_dir(&root.join("browser-qa"))
-        && let Ok(lock) = lock_existing(&parent.join("profiles.lock"))
-        && let Ok(entries) = fs::read_dir(&parent)
-    {
-        for entry in entries.take(64).flatten() {
-            if started.elapsed() >= Duration::from_secs(4) {
-                break;
-            }
-            let name = entry.file_name();
-            let known = name
-                .to_str()
-                .and_then(|name| name.strip_prefix("retired-"))
-                .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok());
-            if known
-                && let Ok(path) = direct_child(&parent, &entry.path())
-                && let Ok(item) = candidate(path, Kind::Browser, "browser")
-            {
-                result.push(item);
-                if result.len() >= LIMIT / 2 {
-                    break;
-                }
-            }
-        }
-        locks.push(lock);
-    }
-    if let Ok(runtime) = plain_dir(&root.join("runtime"))
-        && let Ok(bundle) = direct_child(&runtime, &runtime.join(lascoria_runtime::MUSE_BUILD))
-        && let Ok(lock) = lock_existing(&bundle.join("install.lock"))
-        && let Ok(item) = candidate(bundle.join("muse.partial"), Kind::Muse, "muse")
-    {
-        result.push(item);
-        locks.push(lock);
-    }
-    (result, locks)
-}
-
-fn local_cache(root: &Path, selected: Option<&BTreeSet<String>>) -> (Vec<Value>, Vec<Value>) {
+fn local_cache(
+    root: &Path,
+    selected: Option<&BTreeSet<String>>,
+    deadline: Instant,
+) -> (Vec<Value>, Vec<Value>) {
     let mut previews = Vec::new();
     let mut removed = Vec::new();
-    let (items, locks) = cache_candidates(root);
-    for item in items {
+    let mut visit = |item: Candidate| {
         if let Some(ids) = selected {
-            if ids.contains(&item.id) {
+            if ids.contains(&item.id) && Instant::now() < deadline {
                 let deletion = match item.kind {
                     Kind::Browser => fs::remove_dir_all(&item.path),
                     Kind::Muse => fs::remove_file(&item.path),
@@ -436,11 +518,74 @@ fn local_cache(root: &Path, selected: Option<&BTreeSet<String>>) -> (Vec<Value>,
         } else {
             previews.push(item.preview());
         }
+    };
+    // The installer lock never spans browser I/O, and is needed only for a partial file.
+    if let Ok(runtime) = plain_dir(&root.join("runtime"))
+        && let Ok(bundle) = direct_child(&runtime, &runtime.join(lascoria_runtime::MUSE_BUILD))
+    {
+        let path = bundle.join("muse.partial");
+        if path.exists()
+            && let Ok(lock) = lock_existing(&bundle.join("install.lock"), selected.is_none())
+        {
+            if let Ok(item) = candidate(path, Kind::Muse, "muse") {
+                visit(item);
+            }
+            let _ = lock.unlock();
+        }
     }
-    // Release at the end of the operation, even if a concurrently spawned
-    // process briefly inherited a descriptor before exec.
-    for lock in locks {
-        let _ = lock.unlock();
+    let browser_deadline = deadline.min(Instant::now() + Duration::from_secs(5));
+    if let Ok(parent) = plain_dir(&root.join("browser-qa"))
+        && let Ok(entries) = fs::read_dir(&parent)
+    {
+        // Retirement is published by a sibling marker only once the worker is reaped.
+        // The desktop keeps its shared lease until retirement is recorded.
+        for entry in entries.take(4096).flatten() {
+            if Instant::now() >= browser_deadline || previews.len() + removed.len() >= LIMIT / 2 {
+                break;
+            }
+            let name = entry.file_name();
+            let Some(name) = name.to_str().and_then(|name| name.strip_prefix("retired-")) else {
+                continue;
+            };
+            let (profile, marker) = if let Some(id) = name.strip_suffix(".marker") {
+                if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                    continue;
+                }
+                (id, Some(entry.path()))
+            } else {
+                (name, None)
+            };
+            if uuid::Uuid::parse_str(profile).is_err() {
+                continue;
+            }
+            let profile = marker
+                .as_ref()
+                .map_or_else(|| entry.path(), |_| parent.join(profile));
+            let Ok(path) = direct_child(&parent, &profile) else {
+                continue;
+            };
+            let Ok(item) = candidate(path, Kind::Browser, "browser") else {
+                continue;
+            };
+            let Ok(lock) = lock_existing(&parent.join("profiles.lock"), true) else {
+                continue;
+            };
+            // Inspect before taking the lease, then recheck a selected candidate under it.
+            if selected.is_none() {
+                previews.push(item.preview());
+            } else if selected.is_some_and(|ids| ids.contains(&item.id))
+                && let Ok(fresh) = candidate(item.path.clone(), Kind::Browser, "browser")
+                && fresh.id == item.id
+                && Instant::now() < deadline
+                && fs::remove_dir_all(&item.path).is_ok()
+            {
+                if let Some(marker) = marker {
+                    let _ = fs::remove_file(marker);
+                }
+                removed.push(item.preview());
+            }
+            let _ = lock.unlock();
+        }
     }
     (previews, removed)
 }
@@ -474,70 +619,118 @@ pub async fn handle(
                 .collect::<Result<BTreeSet<_>>>()?,
         )
     };
+    let deadline = Instant::now() + Duration::from_secs(42);
     let local_root = root.clone();
     let local_selected = selected.clone();
     let (mut preview, mut removed) =
-        spawn_blocking(move || local_cache(&local_root, local_selected.as_ref())).await?;
+        spawn_blocking(move || local_cache(&local_root, local_selected.as_ref(), deadline)).await?;
     let mut kept = 0;
-    let started = Instant::now();
-    if let Ok(parent) = plain_dir(&root.join("worktrees")) {
-        let paths = retained(&db.lock().unwrap())?;
-        for record in paths.into_iter().filter(|record| record.path.exists()) {
-            if started.elapsed() >= Duration::from_secs(22) || preview.len() >= LIMIT {
+    let mut record_update_pending = false;
+    let restore_pending = crate::data::pending(&root)?.is_some();
+    let mut offset = params["offset"].as_i64().unwrap_or(0).clamp(0, 20_000);
+    let start_offset = offset;
+    let mut next_offset = None;
+    if !restore_pending && let Ok(parent) = plain_dir(&root.join("worktrees")) {
+        'scan: loop {
+            let paths = retained(&db.lock().unwrap(), offset)?;
+            if paths.is_empty() {
                 break;
             }
-            let item = worktree(&parent, &record.path, &record.session).await;
-            let Ok(item) = item else {
-                kept += 1;
-                continue;
-            };
-            if let Some(ids) = &selected {
-                if !ids.contains(&item.id) {
+            for record in paths {
+                if Instant::now() >= deadline || preview.len() >= LIMIT || offset >= 20_000 {
+                    next_offset = (offset < 20_000).then_some(offset);
+                    break 'scan;
+                }
+                offset += 1;
+                if !record.path.exists() {
                     continue;
                 }
-                let Ok(_worktree_guard) = WORKTREE_REFERENCES.try_write() else {
+                let item = worktree(&parent, &record.path, &record.session, deadline).await;
+                let Ok(item) = item else {
+                    kept += 1;
                     continue;
                 };
-                if !unused(&db, &item, &record).await? {
-                    continue;
-                }
-                let Kind::Worktree { source, .. } = &item.kind else {
-                    unreachable!()
-                };
-                let target = item.path.to_str().context("Worktree path is not UTF-8")?;
-                // Git holds its own worktree lock and checks again for tracked and untracked work.
-                // The branch is deliberately retained, and removal is never forced.
-                if crate::workspace::git(source, &["worktree", "remove", "--", target])
+                if let Some(ids) = &selected {
+                    if !ids.contains(&item.id) {
+                        continue;
+                    }
+                    let Ok(_worktree_guard) = WORKTREE_REFERENCES.try_write() else {
+                        continue;
+                    };
+                    if crate::data::pending(&root)?.is_some()
+                        || !unused(&db, &item, &record).await?
+                    {
+                        continue;
+                    }
+                    if Instant::now() >= deadline {
+                        continue;
+                    }
+                    let Ok(item) = worktree(&parent, &record.path, &record.session, deadline).await
+                    else {
+                        continue;
+                    };
+                    if !ids.contains(&item.id)
+                        || deadline.saturating_duration_since(Instant::now())
+                            < Duration::from_secs(8)
+                    {
+                        continue;
+                    }
+                    let Kind::Worktree { source, .. } = &item.kind else {
+                        unreachable!()
+                    };
+                    let target = item.path.to_str().context("Worktree path is not UTF-8")?;
+                    // Keep branch refs. Git provides a last non-forced check for tracked and
+                    // non-ignored untracked changes. The preceding scan also checks ignored files.
+                    if git::run(
+                        source,
+                        &["worktree", "remove", "--", target],
+                        deadline
+                            .saturating_duration_since(Instant::now())
+                            .min(Duration::from_secs(8)),
+                        false,
+                    )
                     .await
                     .is_ok()
-                {
-                    if record.archived {
-                        // Keep the session row, including retained transcript, evidence and
-                        // source repository for a later continuation.
-                        db.lock().unwrap().0.execute(
+                    {
+                        if record.archived {
+                            // Keep the session row, including retained transcript, evidence and
+                            // source repository for a later continuation.
+                            record_update_pending |= db.lock().unwrap().0.execute(
                             "UPDATE sessions SET value=json_set(value,'$.workspaceDiscarded',json('true'))
                              WHERE id=?1 AND json_extract(value,'$.lifecycle')='archived'",
                             [&record.session],
-                        )?;
+                        ).is_err();
+                        }
+                        removed.push(item.preview());
+                        if removed.len() == ids.len() {
+                            break 'scan;
+                        }
                     }
-                    removed.push(item.preview());
+                } else if unused(&db, &item, &record).await? {
+                    preview.push(item.preview());
+                } else {
+                    kept += 1;
                 }
-            } else if unused(&db, &item, &record).await? {
-                preview.push(item.preview());
-            } else {
-                kept += 1;
             }
         }
     }
     Ok(match selected {
-        None => json!({"items":preview,"keptWorktrees":kept}),
-        Some(ids) => json!({"skipped":ids.len().saturating_sub(removed.len()),"removed":removed}),
+        None => {
+            json!({"items":preview,"keptWorktrees":kept,"restorePending":restore_pending,"offset":start_offset,"nextOffset":next_offset})
+        }
+        Some(ids) => {
+            json!({"skipped":ids.len().saturating_sub(removed.len()),"removed":removed,"recordUpdatePending":record_update_pending})
+        }
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn local_cache(root: &Path, selected: Option<&BTreeSet<String>>) -> (Vec<Value>, Vec<Value>) {
+        super::local_cache(root, selected, Instant::now() + Duration::from_secs(10))
+    }
 
     struct Fixture(PathBuf);
 
@@ -617,7 +810,24 @@ mod tests {
                     .set_times(times)?;
             }
         }
-        lease.try_lock_shared()?;
+        let recovered_id = uuid::Uuid::new_v4();
+        let recovered = root.join(recovered_id.to_string());
+        fs::rename(&retired, &recovered)?;
+        let marker = root.join(format!("retired-{recovered_id}.marker"));
+        fs::write(&marker, b"")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let retained = fixture.0.join("outside");
+            fs::write(&retained, b"leave this file alone")?;
+            symlink(&retained, recovered.join("SingletonLock"))?;
+            // A new link is recent, so test the non-followed inventory path directly.
+            assert!(size_and_stamp(&recovered, true, true).is_ok());
+            fs::remove_file(recovered.join("SingletonLock"))?;
+            let times = fs::FileTimes::new().set_modified(SystemTime::now() - DAY * 2);
+            File::open(&recovered)?.set_times(times)?;
+        }
+        lease.try_lock()?;
         assert!(local_cache(&fixture.0, None).0.is_empty());
         lease.unlock()?;
         drop(lease);
@@ -628,7 +838,7 @@ mod tests {
             local_cache(&fixture.0, Some(&BTreeSet::from([id]))).1.len(),
             1
         );
-        assert!(!retired.exists());
+        assert!(!recovered.exists() && !marker.exists());
         assert!(live.exists() && unknown.exists());
         Ok(())
     }
@@ -660,6 +870,13 @@ mod tests {
             "data:cleanup:fixture",
             &json!({"retainedWorktrees":[{"path":path,"sessionId":"retired"}]}),
         )?;
+        for index in 0..105 {
+            db.lock().unwrap().put(
+                "presentation",
+                &format!("data:cleanup:expired-{index}"),
+                &json!({"retainedWorktrees":[{"path":parent.join(format!("gone-{index}")),"sessionId":format!("gone-{index}")}]}),
+            )?;
+        }
         let scan = handle(db.clone(), state.clone(), "storage/scan", &json!({})).await?;
         let id = scan["items"][0]["id"]
             .as_str()
@@ -667,10 +884,34 @@ mod tests {
             .to_owned();
         let selected = json!({"ids":[id]});
 
+        let pending = state.join("restore-pending.json");
+        fs::write(&pending, b"{}")?;
+        let blocked = handle(db.clone(), state.clone(), "storage/scan", &json!({})).await?;
+        assert_eq!(blocked["restorePending"], true);
+        assert!(blocked["items"].as_array().unwrap().is_empty());
+        assert_eq!(
+            handle(db.clone(), state.clone(), "storage/clean", &selected).await?["skipped"],
+            1
+        );
+        fs::remove_file(pending)?;
+        assert!(references(parent.to_str().unwrap(), &path));
+        assert!(references(
+            path.join("not-created").to_str().unwrap(),
+            &path
+        ));
         db.lock().unwrap().put(
             "sessions",
             "other",
             &json!({"workspace":path,"managedWorkspace":managed}),
+        )?;
+        assert_eq!(
+            handle(db.clone(), state.clone(), "storage/clean", &selected).await?["skipped"],
+            1
+        );
+        db.lock().unwrap().put(
+            "sessions",
+            "other",
+            &json!({"projectContextPending":{"project":{"folders":[{"path":path}]}}}),
         )?;
         assert_eq!(
             handle(db.clone(), state.clone(), "storage/clean", &selected).await?["skipped"],
@@ -713,15 +954,20 @@ mod tests {
             .as_str()
             .context("Expected published worktree")?;
         assert_ne!(fresh, id);
-        db.lock().unwrap().put(
-            "sessions",
-            "retired",
-            &json!({
-                "lifecycle":"archived","workspace":path,"managedWorkspace":managed,
-                "state":{"items":[{"text":"retain this transcript"}]}
-            }),
-        )?;
-        let result = handle(db.clone(), state, "storage/clean", &json!({"ids":[fresh]})).await?;
+        let archived = json!({
+            "id":"retired","lifecycle":"archived","workspace":path,"managedWorkspace":managed,
+            "state":{"items":[{"text":"retain this transcript"}]}
+        });
+        db.lock().unwrap().put("sessions", "retired", &archived)?;
+        assert!(!missing_archived_checkout(&state, &archived));
+        let result = handle(
+            db.clone(),
+            state.clone(),
+            "storage/clean",
+            &json!({"ids":[fresh]}),
+        )
+        .await?;
+        assert!(missing_archived_checkout(&state, &archived));
         let archive = db.lock().unwrap().get("sessions", "retired")?.unwrap();
         assert_eq!(archive["workspaceDiscarded"], true);
         assert_eq!(

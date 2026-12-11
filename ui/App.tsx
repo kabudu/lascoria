@@ -1315,7 +1315,9 @@ export function App() {
     }
   }, [modal]);
 
+  const [storageCleaning, setStorageCleaning] = useState(false);
   function dismissDialog() {
+    if (storageCleaning) return;
     restoreMissionFocus.current = modal === 'mission';
     setModal(null);
   }
@@ -1323,7 +1325,7 @@ export function App() {
     const listener = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
         e.preventDefault();
-        setModal('palette');
+        if (!storageCleaning) setModal('palette');
       }
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') {
         e.preventDefault();
@@ -1332,7 +1334,7 @@ export function App() {
     };
     window.addEventListener('keydown', listener);
     return () => window.removeEventListener('keydown', listener);
-  }, []);
+  }, [storageCleaning]);
   useEffect(() => {
     if (mapRef.current && prefs.viewport) {
       mapRef.current.scrollLeft = prefs.viewport.x;
@@ -4720,7 +4722,7 @@ export function App() {
                                             ? 'Clean up storage'
                                             : 'Command palette'}
           </h2>
-          <button onClick={dismissDialog} aria-label="Close dialog">
+          <button onClick={dismissDialog} disabled={storageCleaning} aria-label="Close dialog">
             ×
           </button>
         </div>
@@ -5307,7 +5309,9 @@ export function App() {
             onCancel={() => setModal(null)}
           />
         )}
-        {modal === 'storageCleanup' && <StorageCleanup close={dismissDialog} />}
+        {modal === 'storageCleanup' && (
+          <StorageCleanup close={dismissDialog} onCleaning={setStorageCleaning} />
+        )}
         {modal === 'palette' && (
           <>
             {status.features?.includes('storageCleanup') && (
