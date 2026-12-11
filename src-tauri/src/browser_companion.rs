@@ -423,7 +423,6 @@ type PreviewGroup = std::os::windows::io::OwnedHandle;
 
 struct PreviewProfile {
     path: PathBuf,
-    lease: Option<std::fs::File>,
     retired: bool,
 }
 
@@ -431,48 +430,44 @@ impl PreviewProfile {
     fn new() -> std::io::Result<Self> {
         let root = super::directory().join("browser-qa");
         lascoria_runtime::platform::private_dir(&root)?;
-        let lease = lascoria_runtime::platform::private_file(&root.join("profiles.lock"), false)?;
-        lease.try_lock_shared().map_err(std::io::Error::other)?;
         let path = root.join(Uuid::new_v4().to_string());
         std::fs::create_dir(&path)?;
         Ok(Self {
             path,
-            lease: Some(lease),
-            retired: false,
+            retired: true,
         })
     }
 }
 
 impl Drop for PreviewProfile {
     fn drop(&mut self) {
-        if std::fs::remove_dir_all(&self.path).is_ok() || !self.retired {
+        if !self.retired {
             return;
         }
-        // Windows can retain handles briefly after the preview process exits. Hold
-        // the original lease for retries, and mark only settled profiles as retired.
+        // Windows can retain handles briefly after the preview exits. Publish the
+        // retirement marker only after this owner has stopped touching the profile.
         let path = self.path.clone();
-        let lease = self.lease.take();
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move {
-                let _lease = lease;
-                for _ in 0..6 {
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                    match tokio::fs::remove_dir_all(&path).await {
-                        Ok(()) => return,
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
-                        Err(_) => {}
-                    }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            let _ = std::fs::remove_dir_all(path);
+            return;
+        };
+        runtime.spawn(async move {
+            for _ in 0..6 {
+                match tokio::fs::remove_dir_all(&path).await {
+                    Ok(()) => return,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+                    Err(_) => tokio::time::sleep(Duration::from_millis(250)).await,
                 }
-                if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
-                    let marker = path.with_file_name(format!("retired-{name}.marker"));
-                    let _ = tokio::fs::OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(marker)
-                        .await;
-                }
-            });
-        }
+            }
+            if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+                let marker = path.with_file_name(format!("retired-{name}.marker"));
+                let _ = tokio::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(marker)
+                    .await;
+            }
+        });
     }
 }
 
@@ -509,7 +504,7 @@ fn spawn_preview(
     app: &tauri::AppHandle,
 ) -> Result<(tokio::process::Child, PreviewResources), String> {
     let mut command = preview_worker(app)?;
-    let profile =
+    let mut profile =
         PreviewProfile::new().map_err(|_| "Could not create a private browser profile.")?;
     command.env("LASCORIA_PREVIEW_TEMP", &profile.path);
     #[cfg(unix)]
@@ -521,6 +516,7 @@ fn spawn_preview(
         .kill_on_drop(true)
         .spawn()
         .map_err(|_| "The browser preview helper could not start.")?;
+    profile.retired = false;
     #[cfg(unix)]
     let group = PreviewGroup(Some(
         child

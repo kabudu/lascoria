@@ -450,6 +450,9 @@ async fn unused(db: &Arc<Mutex<Db>>, item: &Candidate, record: &WorktreeRecord) 
 
 fn references(value: &str, path: &Path) -> bool {
     let value = Path::new(value);
+    if value.as_os_str().is_empty() {
+        return false;
+    }
     // Keep the unresolved suffix when a referenced child has not been created yet.
     let canonical = value.ancestors().find_map(|ancestor| {
         let parent = dunce::canonicalize(ancestor).ok()?;
@@ -503,42 +506,41 @@ fn local_cache(
 ) -> (Vec<Value>, Vec<Value>) {
     let mut previews = Vec::new();
     let mut removed = Vec::new();
-    let mut visit = |item: Candidate| {
-        if let Some(ids) = selected {
-            if ids.contains(&item.id) && Instant::now() < deadline {
-                let deletion = match item.kind {
-                    Kind::Browser => fs::remove_dir_all(&item.path),
-                    Kind::Muse => fs::remove_file(&item.path),
-                    Kind::Worktree { .. } => unreachable!(),
-                };
-                if deletion.is_ok() {
-                    removed.push(item.preview());
-                }
-            }
-        } else {
-            previews.push(item.preview());
-        }
-    };
     // The installer lock never spans browser I/O, and is needed only for a partial file.
     if let Ok(runtime) = plain_dir(&root.join("runtime"))
         && let Ok(bundle) = direct_child(&runtime, &runtime.join(lascoria_runtime::MUSE_BUILD))
     {
         let path = bundle.join("muse.partial");
         if path.exists()
-            && let Ok(lock) = lock_existing(&bundle.join("install.lock"), selected.is_none())
+            && let Ok(_lock) = lock_existing(&bundle.join("install.lock"), selected.is_none())
+            && let Ok(item) = candidate(path, Kind::Muse, "muse")
         {
-            if let Ok(item) = candidate(path, Kind::Muse, "muse") {
-                visit(item);
+            if let Some(ids) = selected {
+                if ids.contains(&item.id)
+                    && Instant::now() < deadline
+                    && fs::remove_file(&item.path).is_ok()
+                {
+                    removed.push(item.preview());
+                }
+            } else {
+                previews.push(item.preview());
             }
-            let _ = lock.unlock();
         }
     }
-    let browser_deadline = deadline.min(Instant::now() + Duration::from_secs(5));
+    if selected.is_some_and(|ids| removed.len() == ids.len()) {
+        return (previews, removed);
+    }
+    let browser_deadline = if selected.is_some() {
+        deadline
+    } else {
+        deadline.min(Instant::now() + Duration::from_secs(5))
+    };
     if let Ok(parent) = plain_dir(&root.join("browser-qa"))
         && let Ok(entries) = fs::read_dir(&parent)
     {
-        // Retirement is published by a sibling marker only once the worker is reaped.
-        // The desktop keeps its shared lease until retirement is recorded.
+        // Each new preview owns a fresh UUID. Once it has stopped touching the
+        // profile it publishes a marker, and that UUID is never reopened. Legacy
+        // retired directories still use the original global lease.
         for entry in entries.take(4096).flatten() {
             if Instant::now() >= browser_deadline || previews.len() + removed.len() >= LIMIT / 2 {
                 break;
@@ -567,10 +569,14 @@ fn local_cache(
             let Ok(item) = candidate(path, Kind::Browser, "browser") else {
                 continue;
             };
-            let Ok(lock) = lock_existing(&parent.join("profiles.lock"), true) else {
-                continue;
+            let _legacy_lock = if marker.is_none() {
+                let Ok(lock) = lock_existing(&parent.join("profiles.lock"), false) else {
+                    continue;
+                };
+                Some(lock)
+            } else {
+                None
             };
-            // Inspect before taking the lease, then recheck a selected candidate under it.
             if selected.is_none() {
                 previews.push(item.preview());
             } else if selected.is_some_and(|ids| ids.contains(&item.id))
@@ -583,8 +589,10 @@ fn local_cache(
                     let _ = fs::remove_file(marker);
                 }
                 removed.push(item.preview());
+                if selected.is_some_and(|ids| removed.len() == ids.len()) {
+                    break;
+                }
             }
-            let _ = lock.unlock();
         }
     }
     (previews, removed)
@@ -620,17 +628,25 @@ pub async fn handle(
         )
     };
     let deadline = Instant::now() + Duration::from_secs(42);
-    let local_root = root.clone();
-    let local_selected = selected.clone();
-    let (mut preview, mut removed) =
-        spawn_blocking(move || local_cache(&local_root, local_selected.as_ref(), deadline)).await?;
-    let mut kept = 0;
-    let mut record_update_pending = false;
     let restore_pending = crate::data::pending(&root)?.is_some();
     let mut offset = params["offset"].as_i64().unwrap_or(0).clamp(0, 20_000);
     let start_offset = offset;
+    let (mut preview, mut removed) = if start_offset == 0 {
+        let local_root = root.clone();
+        let local_selected = selected.clone();
+        spawn_blocking(move || local_cache(&local_root, local_selected.as_ref(), deadline)).await?
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let mut kept = 0;
+    let mut record_update_pending = false;
     let mut next_offset = None;
-    if !restore_pending && let Ok(parent) = plain_dir(&root.join("worktrees")) {
+    if !restore_pending
+        && selected
+            .as_ref()
+            .is_none_or(|ids| removed.len() < ids.len())
+        && let Ok(parent) = plain_dir(&root.join("worktrees"))
+    {
         'scan: loop {
             let paths = retained(&db.lock().unwrap(), offset)?;
             if paths.is_empty() {
@@ -782,15 +798,16 @@ mod tests {
     }
 
     #[test]
-    fn browser_cleanup_requires_a_retired_profile_and_an_idle_lease() -> Result<()> {
+    fn browser_cleanup_requires_retirement_and_only_legacy_profiles_need_the_lease() -> Result<()> {
         let fixture = Fixture::new()?;
         let root = fixture.0.join("browser-qa");
         fs::create_dir(&root)?;
         let lease = lascoria_runtime::platform::private_file(&root.join("profiles.lock"), false)?;
         let live = root.join(uuid::Uuid::new_v4().to_string());
         let retired = root.join(format!("retired-{}", uuid::Uuid::new_v4()));
+        let legacy = root.join(format!("retired-{}", uuid::Uuid::new_v4()));
         let unknown = root.join("retired-unknown");
-        for dir in [&live, &retired, &unknown] {
+        for dir in [&live, &retired, &legacy, &unknown] {
             fs::create_dir(dir)?;
             let path = dir.join("test.dat");
             fs::write(&path, b"preview")?;
@@ -827,19 +844,19 @@ mod tests {
             let times = fs::FileTimes::new().set_modified(SystemTime::now() - DAY * 2);
             File::open(&recovered)?.set_times(times)?;
         }
-        lease.try_lock()?;
-        assert!(local_cache(&fixture.0, None).0.is_empty());
-        lease.unlock()?;
-        drop(lease);
+        lease.try_lock_shared()?;
         let (items, _) = local_cache(&fixture.0, None);
         assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["path"], json!(plain_dir(&recovered)?));
         let id = items[0]["id"].as_str().unwrap().to_owned();
         assert_eq!(
             local_cache(&fixture.0, Some(&BTreeSet::from([id]))).1.len(),
             1
         );
         assert!(!recovered.exists() && !marker.exists());
-        assert!(live.exists() && unknown.exists());
+        assert!(live.exists() && unknown.exists() && legacy.exists());
+        lease.unlock()?;
+        assert_eq!(local_cache(&fixture.0, None).0.len(), 1);
         Ok(())
     }
 
