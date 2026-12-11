@@ -6,6 +6,10 @@ Updated 8 November 2026, after v0.3.0. This is the consolidated product/release 
 
 Acceptance is open. See the [Computer Use checklist](computer-use.md) for the native implementation and remaining platform and live Muse gates.
 
+## Browser reproduction and project checks
+
+The [v0.8.1 and v0.9.0 implementation checklist](browser-reproduction-roadmap.md) tracks the recorded browser workflow, reusable project checks, native acceptance and independent review.
+
 ## Status summary (6 November)
 
 Three states are used for public work, and unreleased work is listed separately. **Shipped** means available in the public release and every acceptance item has evidence. **Implemented, incompletely validated** means the code is in the public release but the gate still has the exact remaining scope listed. **Planned** means a proposal in the [roadmap](../ROADMAP.md), not available and not scheduled.

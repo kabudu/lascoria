@@ -92,7 +92,7 @@ test('archive stays in the Sessions header and archived selections obey the list
     await page.evaluate((theme) => {
       document.documentElement.dataset.theme = theme;
     }, theme);
-    for (const width of [1440, 820]) {
+    for (const width of [1440, 800]) {
       await page.setViewportSize({ width, height: 900 });
       const bounds = await panel.boundingBox();
       const action = await archive.boundingBox();
@@ -109,6 +109,11 @@ test('archive stays in the Sessions header and archived selections obey the list
           );
         }),
       ).toBe(true);
+      const cards = list.getByRole('button');
+      const first = (await cards.nth(0).boundingBox())!;
+      const second = (await cards.nth(1).boundingBox())!;
+      expect(second.x).toBe(first.x);
+      expect(second.y).toBeGreaterThan(first.y);
       await panel.screenshot({ path: `.dev/archive-header-${theme}-${width}.png` });
     }
   }

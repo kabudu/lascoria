@@ -147,13 +147,16 @@ test('A large map folds subtasks, keeps attention visible and jumps to what need
     )
     .toBe(true);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await jump.click();
+  await expect(jump).toBeVisible();
+  await jump.press('Enter');
   await expect(page.locator('.task-node.selected')).toHaveAttribute('id', 'node-a:sub-77');
 
-  // Unfold from the inspector; every helper returns to where it was.
+  // Unfold via the keyboard; every helper returns to where it was.
   await page.locator('#node-a\\:t1').focus();
   await page.keyboard.press('Enter');
-  await page.getByRole('button', { name: `Show ${SUBAGENTS} subtasks on the map` }).click();
+  const unfold = page.getByRole('button', { name: `Show ${SUBAGENTS} subtasks on the map` });
+  await expect(unfold).toBeVisible();
+  await unfold.press('Enter');
   await expect(page.locator('.task-node')).toHaveCount(SUBAGENTS + 1);
   // The camera moved to reveal attention; the card's scene position did not.
   await expect(page.locator('#node-a\\:t1')).toHaveCSS('left', '340px');

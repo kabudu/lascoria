@@ -236,6 +236,23 @@ void lascoria_window_active(uint64_t request, const char *leaseValue, WindowRepl
     });
 }
 
+// The preview helper supplies the PID of the private Chromium process it
+// launched. Activate only that application instance, never one by bundle name.
+bool lascoria_browser_activate(pid_t owner) {
+    NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:owner];
+    if (!app || app.terminated) return false;
+    NSString *bundle = app.bundleIdentifier;
+    if (![@[@"com.google.Chrome", @"com.microsoft.edgemac", @"org.chromium.Chromium"] containsObject:bundle ?: @""]) {
+        return false;
+    }
+    if (app.active) return true;
+    if (@available(macOS 14.0, *)) {
+        [NSApp yieldActivationToApplication:app];
+        return [app activateFromApplication:NSRunningApplication.currentApplication options:0];
+    }
+    return [app activateWithOptions:0];
+}
+
 bool lascoria_window_accessibility_allowed(void) {
     return AXIsProcessTrusted();
 }

@@ -2,9 +2,14 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { access, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { createServer } from 'node:net';
+import { once } from 'node:events';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
+import { recordButtons } from './browser-preview-recording.js';
+import { replayButtons } from './browser-preview-replay.js';
+import { serveSnapshot } from './browser-preview-snapshot.js';
 
 async function findBrowser() {
   const candidates =
@@ -87,6 +92,8 @@ async function verifyButton(page, buttonLabel, expectedText, expiresAtMillis) {
   }
   return 'notMatched';
 }
+class PreviewRequestGone extends Error {}
+
 function browserPipe(process, onEvent) {
   const socket = process.stdio[3];
   const pending = new Map();
@@ -131,6 +138,11 @@ function browserPipe(process, onEvent) {
         clearTimeout(timer);
         pending.delete(id);
         if (message.timedOut) reject(new Error(`The preview browser timed out during ${method}.`));
+        else if (
+          method.startsWith('Fetch.') &&
+          /^Invalid InterceptionId\.?$/i.test(message.error?.message ?? '')
+        )
+          reject(new PreviewRequestGone());
         else if (message.error)
           reject(new Error(`The preview browser could not complete ${method}.`));
         else resolve(message.result);
@@ -140,13 +152,46 @@ function browserPipe(process, onEvent) {
     });
 }
 
-async function run({ port, token, page }, lifetime) {
+// The browser uses this sink for every destination except the exact approved preview
+// origin. Chromium's usual implicit loopback exceptions are disabled, including in
+// popup, iframe and worker targets that are outside the attached CDP session.
+async function denyProxy() {
+  const server = createServer((socket) => {
+    socket.on('error', () => {});
+    socket.unref();
+    socket.setTimeout(1000, () => socket.destroy());
+    socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+  });
+  server.maxConnections = 8;
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  server.unref();
+  return server;
+}
+
+async function run({ port, token, page, replay, snapshotToken, proxy }, lifetime) {
+  const target = new URL(page);
+  const origin = target.origin;
+  const targetPort = target.port || (target.protocol === 'https:' ? '443' : '80');
+  const bypass = `${target.protocol}//${target.hostname}:${targetPort}`;
   const browser = await findBrowser();
-  const profile = await mkdtemp(join(tmpdir(), 'lascoria-preview-'));
+  const profile = await mkdtemp(
+    join(process.env.LASCORIA_PREVIEW_TEMP || tmpdir(), 'lascoria-preview-'),
+  );
   const child = spawn(
     browser,
     [
       '--remote-debugging-pipe',
+      ...(replay
+        ? [
+            '--headless',
+            `--proxy-server=http://127.0.0.1:${proxy}`,
+            `--proxy-bypass-list=<-loopback>;${bypass}`,
+            '--disable-quic',
+            '--dns-prefetch-disable',
+            '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+          ]
+        : []),
       `--user-data-dir=${profile}`,
       '--no-first-run',
       '--no-default-browser-check',
@@ -164,20 +209,63 @@ async function run({ port, token, page }, lifetime) {
     child.once('close', resolve);
     child.once('error', resolve);
   });
-  const origin = new URL(page).origin;
   let sessionId;
   let frameId;
   let navigations = 0;
+  const loaded = new Set();
+  const queue = [];
+  let inFlight = 0;
+  let requestCount = 0;
+  function drain() {
+    while (inFlight < 8 && queue.length) {
+      const [method, params] = queue.shift();
+      inFlight++;
+      void cdp(method, params, sessionId)
+        .catch((error) => {
+          if (!(error instanceof PreviewRequestGone)) child.kill();
+        })
+        .finally(() => {
+          inFlight--;
+          drain();
+        });
+    }
+  }
   const cdp = browserPipe(child, (event) => {
     if (event.sessionId !== sessionId) return;
+    if (
+      replay &&
+      event.method === 'Page.lifecycleEvent' &&
+      event.params.name === 'DOMContentLoaded' &&
+      loaded.size < 64
+    ) {
+      loaded.add(event.params.loaderId);
+    }
     if (event.method === 'Fetch.requestPaused') {
+      if (queue.length >= 128 || (replay && ++requestCount > 256)) {
+        child.kill();
+        return;
+      }
       const { requestId, request } = event.params;
-      const allowed = new URL(request.url).origin === origin;
-      void cdp(
+      const allowed = URL.canParse(request.url) && new URL(request.url).origin === origin;
+      queue.push([
         allowed ? 'Fetch.continueRequest' : 'Fetch.failRequest',
-        allowed ? { requestId } : { requestId, errorReason: 'BlockedByClient' },
-        sessionId,
-      ).catch(() => {});
+        allowed
+          ? {
+              requestId,
+              ...(snapshotToken
+                ? {
+                    headers: [
+                      ...Object.entries(request.headers)
+                        .filter(([name]) => name.toLowerCase() !== 'x-lascoria-preview')
+                        .map(([name, value]) => ({ name, value })),
+                      { name: 'X-Lascoria-Preview', value: snapshotToken },
+                    ],
+                  }
+                : {}),
+            }
+          : { requestId, errorReason: 'BlockedByClient' },
+      ]);
+      drain();
     }
     if (
       (event.method === 'Page.frameNavigated' && !event.params.frame.parentId) ||
@@ -201,16 +289,20 @@ async function run({ port, token, page }, lifetime) {
     if (!response.ok) throw new Error('The Lascoria preview ended.');
     return response.json();
   };
+  const cancel = () => child.kill();
+  if (lifetime.aborted) cancel();
+  else lifetime.addEventListener('abort', cancel, { once: true });
   try {
-    const { targetInfos } = await cdp('Target.getTargets', {}, undefined, 22000);
+    const { targetInfos } = await cdp('Target.getTargets', {}, undefined, replay ? 6500 : 22000);
     const targetId = targetInfos.find(
       (target) => target.type === 'page' && target.url === 'about:blank',
     )?.targetId;
     if (!targetId) throw new Error('The preview window did not open.');
     ({ sessionId } = await cdp('Target.attachToTarget', { targetId, flatten: true }));
     await send('Page.enable');
+    if (replay) await send('Page.setLifecycleEventsEnabled', { enabled: true });
     await send('Page.setDownloadBehavior', { behavior: 'deny' });
-    await send('Fetch.enable', { patterns: [{ resourceType: 'Document' }] });
+    await send('Fetch.enable', { patterns: [replay ? {} : { resourceType: 'Document' }] });
     // A cold renderer and local dev server can need longer for the initial document to commit.
     const navigation = await send('Page.navigate', { url: page }, 8000);
     frameId = navigation.frameId;
@@ -225,10 +317,39 @@ async function run({ port, token, page }, lifetime) {
         throw new Error('The preview address changed or did not load.');
       await delay(100);
     }
+    if (replay) {
+      const revision = navigations;
+      const readyBy = Date.now() + 6000;
+      while (!loaded.has(navigation.loaderId)) {
+        if (lifetime.aborted || revision !== navigations || Date.now() >= readyBy)
+          throw new Error('The preview did not finish loading before replay.');
+        await delay(50);
+      }
+      const { executionContextId: contextId } = await send('Page.createIsolatedWorld', {
+        frameId,
+        worldName: 'lascoria-preview-replay',
+      });
+      if (lifetime.aborted || revision !== navigations)
+        throw new Error('The preview changed before replay.');
+      const parameters = { page, ...replay, expiresAtMillis: Date.now() + 14_000 };
+      const { result } = await send(
+        'Runtime.evaluate',
+        {
+          contextId,
+          expression: `(${replayButtons.toString()})(${JSON.stringify(parameters)})`,
+          awaitPromise: true,
+          returnByValue: true,
+        },
+        15_000,
+      );
+      if (!result?.value || lifetime.aborted || revision !== navigations)
+        throw new Error('The preview changed during replay.');
+      return result.value;
+    }
     await exchange({
       kind: 'pair',
       origin,
-      ...(process.platform === 'win32' ? { browserPid: child.pid } : {}),
+      ...(['win32', 'darwin'].includes(process.platform) ? { browserPid: child.pid } : {}),
     });
     async function captureThumbnail() {
       const { cssVisualViewport: viewport } = await send('Page.getLayoutMetrics');
@@ -256,6 +377,8 @@ async function run({ port, token, page }, lifetime) {
     let receipt;
     let checkReceipt;
     let checked = false;
+    let recordReceipt;
+    let recorder;
     let frame;
     let capturing = false;
     while (!lifetime.aborted) {
@@ -275,14 +398,52 @@ async function run({ port, token, page }, lifetime) {
             capturing = false;
           });
       }
-      const { focus, check } = await exchange({
+      const { focus, check, record } = await exchange({
         kind: 'update',
         frame: ready,
         receipt,
         checkReceipt,
+        recording: recordReceipt,
       });
+      recordReceipt = undefined;
       receipt = undefined;
       checkReceipt = undefined;
+      if (record || recorder) {
+        try {
+          if (recorder && (recorder.id !== record?.id || recorder.revision !== navigations)) {
+            await send('Runtime.evaluate', {
+              contextId: recorder.context,
+              expression: `(${recordButtons.toString()})(${JSON.stringify({ page, id: null })})`,
+            }).catch(() => {});
+            if (recorder.id === record?.id) {
+              recordReceipt = { id: record.id, phase: 'interrupted', steps: [] };
+            }
+            recorder = undefined;
+          }
+          if (record && !recordReceipt) {
+            if (!recorder) {
+              const { executionContextId: context } = await send('Page.createIsolatedWorld', {
+                frameId,
+                worldName: 'lascoria-preview-recorder',
+              });
+              recorder = { id: record.id, revision, context };
+            }
+            if (recorder.revision !== navigations) throw new Error('Preview changed');
+            const args = JSON.stringify({ page, id: record.id, finish: record.finish });
+            const { result } = await send('Runtime.evaluate', {
+              contextId: recorder.context,
+              expression: `(${recordButtons.toString()})(${args})`,
+              returnByValue: true,
+            });
+            if (!result?.value || recorder.revision !== navigations) {
+              throw new Error('Recording interrupted');
+            }
+            recordReceipt = { id: record.id, ...result.value };
+          }
+        } catch {
+          if (record) recordReceipt = { id: record.id, phase: 'interrupted', steps: [] };
+        }
+      }
       if (focus) {
         const focused = await cdp('Target.activateTarget', { targetId }).then(
           () =>
@@ -326,12 +487,40 @@ async function run({ port, token, page }, lifetime) {
       if (!receipt && !checkReceipt) await delay(650);
     }
   } finally {
-    await cdp('Browser.close').catch(() => {});
+    lifetime.removeEventListener('abort', cancel);
+    if (!lifetime.aborted) await cdp('Browser.close', {}, undefined, 700).catch(() => {});
     child.kill();
-    await Promise.race([closed, delay(2000, undefined, { ref: false })]);
+    const stopped = await Promise.race([
+      closed.then(() => true),
+      delay(1000, false, { ref: false }),
+    ]);
+    if (!stopped) {
+      child.kill('SIGKILL');
+      await Promise.race([closed, delay(700, undefined, { ref: false })]);
+    }
     await rm(profile, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 }).catch(
       () => {},
     );
+  }
+}
+
+async function launch(message, lifetime) {
+  const proxy = message.replay ? await denyProxy() : undefined;
+  let server;
+  try {
+    const proxyPort = proxy?.address().port;
+    if (!message.snapshot) return await run({ ...message, proxy: proxyPort }, lifetime);
+    server = await serveSnapshot(message.snapshot.assets);
+    const page = new URL(message.snapshot.path, `${server.origin}/`);
+    if (page.origin !== server.origin)
+      throw new Error('The committed preview path changed origin.');
+    return await run(
+      { page: page.href, replay: message.replay, snapshotToken: server.token, proxy: proxyPort },
+      lifetime,
+    );
+  } finally {
+    server?.close();
+    proxy?.close();
   }
 }
 
@@ -339,7 +528,11 @@ const lifetime = new AbortController();
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 input.once('close', () => lifetime.abort());
 input.once('line', (line) => {
-  void run(JSON.parse(line), lifetime.signal)
+  void Promise.resolve()
+    .then(() => launch(JSON.parse(line), lifetime.signal))
+    .then((replay) => {
+      if (replay) process.stdout.write(JSON.stringify({ replay }) + '\n');
+    })
     .catch((error) => {
       process.stdout.write(JSON.stringify({ error: error.message }) + '\n');
       process.exitCode = 1;

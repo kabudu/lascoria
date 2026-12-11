@@ -108,6 +108,56 @@ pub async fn pick_backup_destination(
         .map_err(|_| "File chooser closed unexpectedly")?
 }
 
+#[tauri::command]
+pub async fn export_project_browser_test(
+    window: tauri::WebviewWindow,
+    picker: tauri::State<'_, FolderPicker>,
+    project_id: uuid::Uuid,
+    check_id: uuid::Uuid,
+    version: u32,
+) -> Result<bool, String> {
+    let permit = picker.acquire()?;
+    super::request(
+        "browser/projectCheckExportPreview",
+        serde_json::json!({"projectId":project_id,"checkId":check_id,"version":version}),
+        uuid::Uuid::new_v4().to_string(),
+    )
+    .await?;
+
+    let (send, receive) = oneshot::channel();
+    window
+        .app_handle()
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("Save Playwright test")
+        .set_file_name("lascoria-browser-check.spec.ts")
+        .add_filter("Playwright test (.spec.ts)", &["ts"])
+        .save_file(move |selection| {
+            let _permit = permit;
+            let result = selection
+                .map(|file| {
+                    file.into_path()
+                        .map_err(|error| error.to_string())
+                        .and_then(selected_path)
+                })
+                .transpose();
+            let _ = send.send(result);
+        });
+    let Some(path) = receive
+        .await
+        .map_err(|_| "File chooser closed unexpectedly")??
+    else {
+        return Ok(false);
+    };
+    super::request(
+        "browser/projectCheckExport",
+        serde_json::json!({"projectId":project_id,"checkId":check_id,"version":version,"path":path}),
+        uuid::Uuid::new_v4().to_string(),
+    ).await?;
+    Ok(true)
+}
+
 /// Markdown destination for a transcript export. Only a path leaves the chooser; the
 /// supervisor refuses private-state, linked and non-.md destinations.
 #[tauri::command]

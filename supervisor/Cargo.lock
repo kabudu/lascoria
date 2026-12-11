@@ -362,7 +362,7 @@ checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
 name = "constellation-supervisor"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -1127,11 +1127,12 @@ dependencies = [
 
 [[package]]
 name = "lascoria-runtime"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dunce",
  "getrandom 0.4.3",
  "libc",
+ "serde",
  "serde_json",
  "tokio",
  "windows-sys 0.61.2",

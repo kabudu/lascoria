@@ -1064,3 +1064,7 @@ The [implementation plan and checklist](explore-alternatives.md) track the two-w
 - [ ] Review the exact patch head, pass local and hosted CI, and validate the signed candidate and public updater feeds.
 
 Cold replay and native stream-gap repair still have independent limits on replay work. The SDK's active fold remains authoritative for pending decisions, transcript output and terminal state. Durable incremental checkpoint and cursor hydration for very large retained histories remain follow-up work.
+
+## Browser reproduction and project checks
+
+The [two-milestone checklist](browser-reproduction-roadmap.md) records feature and platform acceptance. The v0.8.1 candidate adds replay from a task, an isolated Muse follow-up and committed static-site comparisons. The project-check milestone builds on the same browser worker and typed receipts.

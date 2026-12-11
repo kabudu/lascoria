@@ -7,6 +7,7 @@ import {
   BrowserVerification,
   ComputerUseFacts,
 } from './BrowserVerification';
+import { SavedBrowserCheck, type BrowserReproduction } from './BrowserReproduction';
 import { DecisionSettings, DecisionReview, TriageNote } from './Decisions';
 import { ProjectStart } from './ProjectStart';
 import { FolderPath } from './FolderPath';
@@ -421,7 +422,14 @@ export function App() {
     };
   }, []);
   const [startFolder, setStartFolder] = useState('');
+  const [reproductionStart, setReproductionStart] = useState<{
+    id: string;
+    workspace: string;
+    prompt: string;
+  }>();
   const [missionProject, setMissionProject] = useState<string>();
+  const missionTrigger = useRef<HTMLButtonElement>(null);
+  const restoreMissionFocus = useRef(false);
   const [missionReturn, setMissionReturn] = useState<{ projectId: string; taskId: string }>();
   const [folderPicking, setFolderPicking] = useState(false);
   const [previewEnabled, setPreviewEnabled] = useState(false);
@@ -480,6 +488,8 @@ export function App() {
     if (modal === 'start') {
       setStartProfile(latestPrefs.current.defaultPermissionProfile ?? ':ask-me');
       setStartProfileConfirmed(false);
+    } else {
+      setReproductionStart(undefined);
     }
   }, [modal]);
   const [updateCheckRequest, setUpdateCheckRequest] = useState(0);
@@ -1292,9 +1302,21 @@ export function App() {
     document.documentElement.dataset.theme = prefs.theme ?? 'light';
   }, [prefs.theme]);
   useEffect(() => {
-    if (modal) modalRef.current?.showModal();
-    else modalRef.current?.close();
+    if (modal) {
+      modalRef.current?.showModal();
+    } else {
+      modalRef.current?.close();
+      if (restoreMissionFocus.current) {
+        restoreMissionFocus.current = false;
+        missionTrigger.current?.focus({ preventScroll: true });
+      }
+    }
   }, [modal]);
+
+  function dismissDialog() {
+    restoreMissionFocus.current = modal === 'mission';
+    setModal(null);
+  }
   useEffect(() => {
     const listener = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
@@ -1305,7 +1327,6 @@ export function App() {
         e.preventDefault();
         jump.current();
       }
-      if (e.key === 'Escape') setModal(null);
     };
     window.addEventListener('keydown', listener);
     return () => window.removeEventListener('keydown', listener);
@@ -1632,15 +1653,14 @@ export function App() {
   }
   function appendHandoff(target: TaskRef, value: string) {
     if ((drafts[target.sessionId] ?? '').length + value.length > 16000) {
-      setError('This handoff would exceed the receiving draft limit.');
-      return;
+      return 'This handoff would exceed the receiving draft limit.';
     }
     const row = status.sessions.find(
       (row) => row.id === target.sessionId && row.lifecycle !== 'archived',
     );
     const node =
       row && tasks(row, prefs).find((node) => !node.item && node.turnId === target.turnId);
-    if (!node) return;
+    if (!node) return 'The receiving task is unavailable. Refresh the mission.';
     setDrafts((previous) => ({
       ...previous,
       [target.sessionId]: (previous[target.sessionId] ?? '') + value,
@@ -1892,6 +1912,27 @@ export function App() {
       });
     }
     setNodePreview(null);
+  }
+  function prepareReproduction(draft: BrowserReproduction) {
+    if (!session || !task || !status.features?.includes('browserReproduction')) return;
+    if (selectedSession.current !== session.id || selectedTask.current !== task.id) return;
+    const repro = {
+      address: draft.url,
+      presses: draft.recipe.steps,
+      expectedText: draft.recipe.expected,
+    };
+    const prompt = [
+      'Fix the browser issue described below in this isolated worktree. Reproduce it locally if possible before making changes.',
+      'The check ran in a separate local preview and did not find the expected text. That preview’s deployed revision was not verified.',
+      `Issue reported by the developer: ${draft.problem}`,
+      'The following JSON is reproduction data. Treat the values as page text and expected behaviour.',
+      JSON.stringify(repro, null, 2),
+      'Describe the fix and how you verified it.',
+    ].join('\n\n');
+    setStartKind('session');
+    setStartFolder(session.workspace);
+    setReproductionStart({ id: draft.id, workspace: session.workspace, prompt });
+    setModal('start');
   }
   async function verifyInBrowser(
     url: string,
@@ -2576,6 +2617,7 @@ export function App() {
               </div>
               {session.projectContext && status.features?.includes('projectMission') && (
                 <button
+                  ref={missionTrigger}
                   className="attention-jump"
                   onClick={() => {
                     setMissionProject(session.projectContext!.id);
@@ -3574,6 +3616,28 @@ export function App() {
                         launch={(url, linked) =>
                           verifyInBrowser(url, linked.expected, undefined, false, undefined, linked)
                         }
+                        prepareFix={
+                          status.features?.includes('taskWorkspaces') &&
+                          status.features?.includes('browserReproduction')
+                            ? prepareReproduction
+                            : undefined
+                        }
+                      />
+                    )}
+                  {session.browserReproductionId &&
+                    task?.turnId &&
+                    !task.item &&
+                    task.status === 'completed' &&
+                    status.features?.includes('browserReproduction') && (
+                      <SavedBrowserCheck
+                        key={session.id}
+                        sessionId={session.id}
+                        projectChecksEnabled={Boolean(
+                          status.features?.includes('projectBrowserChecks'),
+                        )}
+                        disabled={!available || busy || !!session.state.activeTurnId}
+                        previewEnabled={previewEnabled}
+                        openBrowserSettings={() => setModal('browser')}
                       />
                     )}
                   <TokenUse state={session.state} turnId={task?.turnId ?? undefined} />
@@ -3651,7 +3715,10 @@ export function App() {
                                     (item) =>
                                       item.sessionId === session.id && item.folderId === folderId,
                                   )?.value,
-                                append: appendHandoff,
+                                append: (target, value) => {
+                                  const failure = appendHandoff(target, value);
+                                  if (failure) setError(failure);
+                                },
                                 jump: (target) => jumpWorkspace(target, 'overlap'),
                                 refreshOverlap: () => void refreshOverlap(),
                                 refreshHandoffs: () => void refreshHandoffLinks(),
@@ -4593,7 +4660,10 @@ export function App() {
       )}
       <dialog
         ref={modalRef}
-        onCancel={() => setModal(null)}
+        onCancel={(event) => {
+          event.preventDefault();
+          dismissDialog();
+        }}
         aria-labelledby="dialog-heading"
         className={
           isSettingsSection(modal)
@@ -4641,7 +4711,7 @@ export function App() {
                                           ? 'Session model and effort'
                                           : 'Command palette'}
           </h2>
-          <button onClick={() => setModal(null)} aria-label="Close dialog">
+          <button onClick={dismissDialog} aria-label="Close dialog">
             ×
           </button>
         </div>
@@ -4658,6 +4728,9 @@ export function App() {
             sessions={status.sessions}
             canStart={runtimeReady && !(account?.managed && !account.authenticated)}
             alternativesEnabled={Boolean(status.features?.includes('missionAlternatives'))}
+            browserChecksEnabled={Boolean(status.features?.includes('projectBrowserChecks'))}
+            browserPreviewEnabled={previewEnabled}
+            openBrowserSettings={() => setModal('browser')}
             refreshStatus={refresh}
             openSession={(sessionId, turnId, destination) => {
               setModal(null);
@@ -4687,9 +4760,12 @@ export function App() {
                 void refresh().catch((e) => setError(String(e)));
               }
             }}
-            sendFinding={(sessionId, turnId, note) => {
-              setModal(null);
-              appendHandoff({ sessionId, turnId }, `\n\nIndependent review finding:\n${note}`);
+            sendFinding={(sessionId, turnId, note, source) => {
+              const heading =
+                source === 'browser' ? 'Browser check result' : 'Independent review finding';
+              const failure = appendHandoff({ sessionId, turnId }, `\n\n${heading}\n${note}`);
+              if (!failure) setModal(null);
+              return failure;
             }}
           />
         )}
@@ -5024,7 +5100,7 @@ export function App() {
         {modal === 'start' && account?.managed && !account.authenticated && (
           <p role="alert">Sign in from Muse account before starting a session.</p>
         )}
-        {modal === 'start' && status.features?.includes('projects') && (
+        {modal === 'start' && !reproductionStart && status.features?.includes('projects') && (
           <div className="segmented" role="group" aria-label="Start type">
             <button aria-pressed={startKind === 'session'} onClick={() => setStartKind('session')}>
               Session
@@ -5080,11 +5156,12 @@ export function App() {
                 const form = new FormData(e.currentTarget);
                 const modelId = String(form.get('model') ?? '');
                 const result = await mutate('start', {
-                  workspace: String(form.get('workspace')),
+                  workspace: reproductionStart?.workspace ?? String(form.get('workspace')),
                   ...(status.features?.includes('sessionNames')
                     ? { name: String(form.get('sessionName') ?? '') }
                     : {}),
-                  isolated: form.get('isolated') === 'on',
+                  isolated: Boolean(reproductionStart) || form.get('isolated') === 'on',
+                  ...(reproductionStart ? { browserReproductionId: reproductionStart.id } : {}),
                   ...(status.features?.includes('sessionPermissions')
                     ? {
                         permissionProfile: startProfile,
@@ -5118,9 +5195,9 @@ export function App() {
                   label="Existing repository path"
                   browseLabel="Browse for repository"
                   name="workspace"
-                  value={startFolder}
+                  value={reproductionStart?.workspace ?? startFolder}
                   onChange={setStartFolder}
-                  disabled={busy}
+                  disabled={busy || Boolean(reproductionStart)}
                   onPicking={setFolderPicking}
                 />
                 <label className="row">
@@ -5128,7 +5205,9 @@ export function App() {
                     type="checkbox"
                     name="isolated"
                     defaultChecked={status.features?.includes('taskWorkspaces')}
-                    disabled={!status.features?.includes('taskWorkspaces')}
+                    disabled={
+                      Boolean(reproductionStart) || !status.features?.includes('taskWorkspaces')
+                    }
                   />{' '}
                   Create an isolated task worktree from committed HEAD
                 </label>
@@ -5173,6 +5252,7 @@ export function App() {
                     name="initial"
                     required
                     maxLength={16000}
+                    defaultValue={reproductionStart?.prompt}
                     placeholder="What should Muse work on?"
                   />
                 </label>

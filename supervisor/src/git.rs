@@ -121,6 +121,16 @@ pub async fn run_with(
     deadline: Duration,
     options: Options<'_>,
 ) -> Result<Vec<u8>> {
+    run_with_limit(root, args, deadline, options, 1024 * 1024).await
+}
+
+pub async fn run_with_limit(
+    root: &Path,
+    args: &[&str],
+    deadline: Duration,
+    options: Options<'_>,
+    limit: usize,
+) -> Result<Vec<u8>> {
     let read_only = options.read_only;
     timeout(deadline, async {
         let mut config = base(root);
@@ -148,7 +158,7 @@ pub async fn run_with(
             ensure!(index.is_absolute(), "Alternate index path must be absolute");
             command.env("GIT_INDEX_FILE", index);
         }
-        let (status, out, err) = output(command, 1024 * 1024, options.input).await?;
+        let (status, out, err) = output(command, limit, options.input).await?;
         ensure!(status.success(), "Git operation refused or failed: {}{}", String::from_utf8_lossy(&err), if has_filters { ". Lascoria does not run Git clean, smudge or process filters. Use your editor or Git client for files that require them." } else { "" });
         Ok(out)
     }).await.context("Git operation timed out")?

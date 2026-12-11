@@ -1,3 +1,4 @@
+import { ProjectBrowserChecks } from './ProjectBrowserChecks';
 import { useEffect, useRef, useState } from 'react';
 import { request } from './api';
 import { connectionCurve } from './constellation';
@@ -164,6 +165,9 @@ export function ProjectMission({
   sessions,
   canStart,
   alternativesEnabled,
+  browserChecksEnabled,
+  browserPreviewEnabled,
+  openBrowserSettings,
   refreshStatus,
   openSession,
   sendFinding,
@@ -174,13 +178,21 @@ export function ProjectMission({
   sessions: SessionRow[];
   canStart: boolean;
   alternativesEnabled: boolean;
+  browserChecksEnabled: boolean;
+  browserPreviewEnabled: boolean;
+  openBrowserSettings: () => void;
   refreshStatus: () => Promise<unknown>;
   openSession: (
     sessionId: string,
     turnId?: string,
     destination?: 'workspace' | DecisionTarget,
   ) => void;
-  sendFinding: (sessionId: string, turnId: string, note: string) => void;
+  sendFinding: (
+    sessionId: string,
+    turnId: string,
+    note: string,
+    source?: 'browser',
+  ) => string | undefined;
 }) {
   const [data, setData] = useState<Json>();
   const [edit, setEdit] = useState<{ goal: string; tasks: TaskSpec[] }>();
@@ -390,6 +402,9 @@ export function ProjectMission({
         projectId={projectId}
         task={task}
         canStart={canStart}
+        browserChecksEnabled={browserChecksEnabled}
+        browserPreviewEnabled={browserPreviewEnabled}
+        openBrowserSettings={openBrowserSettings}
         refreshStatus={refreshStatus}
         openSession={(id, turn, destination) => {
           rememberAlternative(task.id);
@@ -483,6 +498,17 @@ export function ProjectMission({
           Integration &amp; review
         </button>
       </div>
+      {browserChecksEnabled && view === 'plan' && (
+        <ProjectBrowserChecks
+          key={projectId}
+          projectId={projectId}
+          previewEnabled={browserPreviewEnabled}
+          openBrowserSettings={openBrowserSettings}
+          selectable={projectSessions
+            .filter((row) => Boolean(row.managedWorkspaces?.length) && !row.state.activeTurnId)
+            .map((row) => ({ id: row.id, name: sessionName(row.id) }))}
+        />
+      )}
       {view === 'plan' && (
         <>
           <div className="mission-actions mission-plan-tools">
@@ -955,6 +981,40 @@ export function ProjectMission({
               </div>
             )}
           </section>
+          {browserChecksEnabled && assembled && state?.status === 'assembled' && (
+            <ProjectBrowserChecks
+              key={`${projectId}:${assembled.sessionId}`}
+              projectId={projectId}
+              targets={[{ id: assembled.sessionId, name: 'Integration', revision: assembled.head }]}
+              notice={
+                state.sourcesCurrent === false
+                  ? 'This rehearsal uses earlier task revisions.'
+                  : undefined
+              }
+              previewEnabled={browserPreviewEnabled}
+              openBrowserSettings={openBrowserSettings}
+              owners={
+                state.sourcesCurrent === false
+                  ? []
+                  : currentTasks.flatMap((entry, index) => {
+                      const owner = entry.spec.sessionId;
+                      const turn = states[index]?.turnId;
+                      const contributes = assembled.preview.sources.some(
+                        (source: Json) => source.taskId === entry.spec.id,
+                      );
+                      const session = sessions.find(
+                        (row) => row.id === owner && row.lifecycle !== 'archived',
+                      );
+                      return owner && turn && contributes && session
+                        ? [{ sessionId: owner, turnId: turn, label: entry.spec.title }]
+                        : [];
+                    })
+              }
+              createHandoff={(owner, note) =>
+                sendFinding(owner.sessionId, owner.turnId, note, 'browser')
+              }
+            />
+          )}
           <section className="mission-inspector" aria-label="Independent review">
             <h4>Independent review</h4>
             {state?.test ? (
@@ -989,7 +1049,9 @@ export function ProjectMission({
                 </button>
               </>
             ) : (
-              <p className="muted">A passing test on the integration revision unlocks review.</p>
+              <p className="muted">
+                Run a workspace test on the assembled changes to unlock independent review.
+              </p>
             )}
             {assembled?.review && (
               <>
@@ -1024,7 +1086,9 @@ export function ProjectMission({
                             {linked?.sessionId && turnId && (
                               <button
                                 disabled={busy}
-                                onClick={() => sendFinding(linked.sessionId!, turnId, f.note)}
+                                onClick={() =>
+                                  setError(sendFinding(linked.sessionId!, turnId, f.note) ?? '')
+                                }
                               >
                                 Add to task draft
                               </button>

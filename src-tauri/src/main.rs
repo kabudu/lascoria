@@ -116,6 +116,21 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
         "browser/linkedApprove",
         "browser/linkedResult",
         "browser/linkedEnd",
+        "browser/reproductionSave",
+        "browser/reproductionList",
+        "browser/reproductionCompare",
+        "browser/projectCheckList",
+        "browser/projectCheckRemove",
+        "browser/projectCheckPromote",
+        "browser/projectCheckPrepare",
+        "browser/projectCheckResult",
+        "browser/projectCheckCancel",
+        "browser/projectCheckStatus",
+        "browser/projectCheckExportPreview",
+        "browser/projectCheckExport",
+        "browser/reproductionResult",
+        "browser/reproductionSnapshots",
+        "browser/reproductionVerifiedResult",
         "browser/screenshotAdd",
         "browser/screenshotList",
         "browser/screenshotRead",
@@ -237,6 +252,19 @@ async fn supervisor_request(operation: String, params: Value, id: String) -> Res
     }
     if operation.starts_with("computer/") {
         return Err("Use the native Computer Use controls".into());
+    }
+    if matches!(
+        operation.as_str(),
+        "browser/reproductionSave"
+            | "browser/reproductionResult"
+            | "browser/reproductionSnapshots"
+            | "browser/reproductionVerifiedResult"
+            | "browser/projectCheckPrepare"
+            | "browser/projectCheckResult"
+            | "browser/projectCheckCancel"
+            | "browser/projectCheckExport"
+    ) {
+        return Err("Review the replay result in the Browser card before saving.".into());
     }
     if operation == "browser/screenshotAdd" {
         return Err("Choose the screenshot using the file picker".into());
@@ -650,6 +678,7 @@ fn main() {
             folder_picker::pick_backup_file,
             save_browser_screenshot,
             folder_picker::pick_transcript_destination,
+            folder_picker::export_project_browser_test,
             folder_picker::pick_support_report_destination,
             editor::list_editors,
             editor::pick_editor_application,
@@ -670,6 +699,12 @@ fn main() {
             browser_companion::browser_tab_focus,
             browser_companion::browser_tab_end,
             browser_companion::browser_tab_check,
+            browser_companion::browser_tab_record,
+            browser_companion::browser_tab_replay,
+            browser_companion::browser_reproduction_save,
+            browser_companion::browser_reproduction_replay,
+            browser_companion::browser_reproduction_verify,
+            browser_companion::browser_project_check_run,
             updates::update_status,
             updates::update_check,
             updates::update_download,

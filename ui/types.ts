@@ -57,6 +57,7 @@ export interface SessionRow {
   handshake?: Json;
   browserComputerUseEnabled?: boolean;
   browserChecks?: BrowserCheck[];
+  browserReproductionId?: string;
 }
 export type StatusReply = Status | { unchanged: true; version: string; pid: number };
 export interface Status {

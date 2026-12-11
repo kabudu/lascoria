@@ -1,3 +1,4 @@
+import { ProjectBrowserChecks } from './ProjectBrowserChecks';
 import { useEffect, useRef, useState } from 'react';
 import { request } from './api';
 import type { Json } from './types';
@@ -95,6 +96,9 @@ export function MissionAlternatives({
   projectId,
   task,
   canStart,
+  browserChecksEnabled,
+  browserPreviewEnabled,
+  openBrowserSettings,
   onBack,
   refreshStatus,
   openSession,
@@ -102,6 +106,9 @@ export function MissionAlternatives({
   projectId: string;
   task: { id: string; title: string };
   canStart: boolean;
+  browserChecksEnabled: boolean;
+  browserPreviewEnabled: boolean;
+  openBrowserSettings: () => void;
   onBack: () => void;
   refreshStatus: () => Promise<unknown>;
   openSession: (id: string, turn?: string, destination?: 'workspace' | DecisionTarget) => void;
@@ -269,6 +276,19 @@ export function MissionAlternatives({
       )}
       {data && sides && (
         <>
+          {browserChecksEnabled && sides.some((side) => side.sessionId) && (
+            <ProjectBrowserChecks
+              key={`${projectId}:${task.id}`}
+              projectId={projectId}
+              targets={sides.flatMap((side) =>
+                side.sessionId
+                  ? [{ id: side.sessionId, name: side.name, revision: side.head }]
+                  : [],
+              )}
+              previewEnabled={browserPreviewEnabled}
+              openBrowserSettings={openBrowserSettings}
+            />
+          )}
           <section className="alternative-baseline" aria-label="Shared baseline and check">
             <div>
               <p className="eyebrow">Shared baseline</p>
