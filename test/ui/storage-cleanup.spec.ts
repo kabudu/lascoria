@@ -92,6 +92,7 @@ test('storage cleanup opens from both shortcuts and removes only the reviewed pa
     await expect(modal.getByRole('button', { name: 'Close dialog' })).toBeDisabled();
     await page.keyboard.press('Escape');
     await expect(modal).toBeVisible();
+    await expect.poll(() => Boolean(finishCleanup)).toBe(true);
     finishCleanup?.();
     await expect(modal.getByRole('status')).toContainText('1 skipped');
     await expect(stat(partial)).resolves.toHaveProperty('size', 8192);
@@ -102,6 +103,9 @@ test('storage cleanup opens from both shortcuts and removes only the reviewed pa
     await expect(modal).toContainText('8 KB selected');
     await modal.getByRole('button', { name: 'Clean selected' }).click();
     await expect(modal.getByRole('status')).toContainText('8 KB removed');
+    await modal.getByText('View cleanup details').click();
+    await expect(modal.getByText('Removed · Interrupted Muse Code download')).toBeVisible();
+    await modal.screenshot({ path: '.dev/storage-cleanup-receipt.png' });
     await expect(stat(partial)).rejects.toHaveProperty('code', 'ENOENT');
     await expect(stat(installed)).resolves.toHaveProperty('size', 17);
   } finally {
