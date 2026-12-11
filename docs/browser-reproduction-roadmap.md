@@ -6,7 +6,7 @@ Target versions are planned. Check a capability when its normal entry point work
 
 ## v0.8.1 · Show Muse
 
-- [ ] **Show an interaction.** Open a dedicated local preview from a task, start recording explicitly and capture a short series of named button presses. Show the recording state and stop immediately on cancel, invalid navigation or expiry.
+- [x] **Show an interaction.** Open a dedicated local preview from a task, start recording explicitly and capture a short series of named button presses. Show the recording state and stop immediately on cancel, invalid navigation or expiry.
 - [x] **Review what Muse will see.** Present the steps and let the developer remove irrelevant ones, describe the problem and confirm the expected visible result. Carry only those confirmed steps and text into the work. Skip typing, clipboard, screenshots and incidental browser activity in recording.
 - [x] **Confirm the bug before changing it.** Replay the confirmed steps on the original revision in a fresh browser. Show the difference between an observed defect, an already passing check and a blocked run.
 - [x] **Send the reproduction to Muse.** Use the existing task and isolated worktree flow, with the confirmed reproduction as context. Keep action approvals and the selected session's access mode intact.
@@ -35,6 +35,9 @@ Target versions are planned. Check a capability when its normal entry point work
 - The subsequent local run at `202a254` reproduced a stall in the existing long-running Muse saturation fixture. A separately run exact-head UI suite passed Show Muse and the large-map test. Parallel delivery reached a later existing wait while the native bridge was still checking the base.
 
 - Antigravity identified leaks in browser-origin isolation, premature replay, failure on a burst of assets, and cleanup of a linked source session. The patch uses an explicit browser-wide origin boundary, waits for document readiness, dispatches resource decisions within a small queue and retains a reproduction while a fix session references it. Regression coverage includes a cold document, 48 concurrent asset requests, an unavailable button and blocked traffic to a second loopback server. The clean-browser smoke and the five availability tests passed on macOS using the pinned Muse executable.
+
+- The native Windows v0.9.0 QA build at `4cdd99c` includes the v0.8.1 recording flow. A real button press in the linked Chrome window produced one recorded step. Clean replay reported the missing confirmation, and the review dialog showed the isolated fix prompt. This run used the local echo provider.
+- Full local CI passed at `8e668e6` with 121 Node passes, one Linux-only skip, and 70 UI passes. The preview process and proxy shutdown follow-up passed strict desktop Clippy and both macOS Chromium worker smokes.
 
 ## Implementation boundaries
 
