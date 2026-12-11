@@ -283,42 +283,80 @@ async fn worktree(parent: &Path, original: &Path, session: &str) -> Result<Candi
     spawn_blocking(move || candidate(path, kind, &fingerprint)).await?
 }
 
-fn retained(db: &Db) -> Result<Vec<(PathBuf, String)>> {
+struct WorktreeRecord {
+    path: PathBuf,
+    session: String,
+    archived: bool,
+}
+
+fn retained(db: &Db) -> Result<Vec<WorktreeRecord>> {
+    // Archived single-folder sessions keep their transcript and can continue from
+    // the source repository after their checkout is reclaimed. Removed-session
+    // receipts also cover former multi-folder sessions.
     let mut stmt = db.0.prepare(
-        "SELECT DISTINCT w.value ->> '$.path', w.value ->> '$.sessionId' FROM presentation AS p,
-         json_each(p.value, '$.retainedWorktrees') AS w
-         WHERE p.id LIKE 'data:cleanup:%' AND NOT EXISTS
-         (SELECT 1 FROM sessions AS s WHERE s.id = w.value ->> '$.sessionId')
-         AND json_type(w.value, '$.path')='text' AND json_type(w.value, '$.sessionId')='text'
-         ORDER BY p.rowid DESC LIMIT 96",
+        "SELECT path, session, archived FROM (
+           SELECT DISTINCT w.value ->> '$.path' AS path, w.value ->> '$.sessionId' AS session,
+                           0 AS archived, p.rowid AS sequence
+           FROM presentation p, json_each(p.value, '$.retainedWorktrees') w
+           WHERE p.id LIKE 'data:cleanup:%' AND NOT EXISTS
+             (SELECT 1 FROM sessions s WHERE s.id = w.value ->> '$.sessionId')
+           UNION ALL
+           SELECT json_extract(s.value,'$.managedWorkspace.path'), s.id, 1, s.rowid
+           FROM sessions s WHERE json_extract(s.value,'$.lifecycle') = 'archived'
+             AND COALESCE(json_type(s.value,'$.managedWorkspaces'), 'null') = 'null'
+             AND COALESCE(json_extract(s.value,'$.workspaceDiscarded'),0) = 0
+         ) WHERE typeof(path) = 'text' AND typeof(session) = 'text'
+         ORDER BY archived DESC, sequence DESC LIMIT 96",
     )?;
     Ok(stmt
         .query_map([], |row| {
-            Ok((PathBuf::from(row.get::<_, String>(0)?), row.get(1)?))
+            Ok(WorktreeRecord {
+                path: PathBuf::from(row.get::<_, String>(0)?),
+                session: row.get(1)?,
+                archived: row.get(2)?,
+            })
         })?
         .collect::<rusqlite::Result<_>>()?)
 }
 
-fn protected_paths(db: &Db) -> Result<Vec<String>> {
+fn protected_paths(db: &Db, owner: Option<&str>) -> Result<Vec<String>> {
     // Select paths directly so scanning never loads full session transcripts.
     let mut query = db.0.prepare(
-        "SELECT json_extract(value,'$.workspace') FROM sessions
-        UNION SELECT json_extract(value,'$.managedWorkspace.path') FROM sessions
-        UNION SELECT json_extract(value,'$.managedWorkspace.source') FROM sessions
-        UNION SELECT json_extract(w.value,'$.path') FROM sessions s, json_each(s.value,'$.managedWorkspaces') w
-        UNION SELECT json_extract(w.value,'$.source') FROM sessions s, json_each(s.value,'$.managedWorkspaces') w
-        UNION SELECT json_extract(w.value,'$.path') FROM sessions s, json_each(s.value,'$.projectContext.folders') w
+        "WITH others AS (SELECT value FROM sessions WHERE id IS NOT ?1)
+        SELECT json_extract(value,'$.workspace') FROM others
+        UNION SELECT json_extract(value,'$.managedWorkspace.path') FROM others
+        UNION SELECT json_extract(value,'$.managedWorkspace.source') FROM others
+        UNION SELECT json_extract(w.value,'$.path') FROM others s, json_each(s.value,'$.managedWorkspaces') w
+        UNION SELECT json_extract(w.value,'$.source') FROM others s, json_each(s.value,'$.managedWorkspaces') w
+        UNION SELECT json_extract(w.value,'$.path') FROM others s, json_each(s.value,'$.projectContext.folders') w
         UNION SELECT json_extract(w.value,'$.path') FROM presentation p, json_each(p.value,'$.folders') w
           WHERE p.id LIKE 'project:%'",
     )?;
     let values = query
-        .query_map([], |row| row.get::<_, Option<String>>(0))?
+        .query_map([owner], |row| row.get::<_, Option<String>>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(values.into_iter().flatten().collect())
 }
 
-async fn unused(db: &Arc<Mutex<Db>>, path: PathBuf) -> Result<bool> {
-    let paths = protected_paths(&db.lock().unwrap())?;
+async fn unused(db: &Arc<Mutex<Db>>, item: &Candidate, record: &WorktreeRecord) -> Result<bool> {
+    let paths = {
+        let db = db.lock().unwrap();
+        let owner = record.archived.then_some(record.session.as_str());
+        let session = db.get("sessions", &record.session)?;
+        match (record.archived, session) {
+            (false, None) => {}
+            (true, Some(row))
+                if row["lifecycle"] == "archived"
+                    && row["workspaceDiscarded"] != true
+                    && row["managedWorkspaces"].is_null()
+                    && row["managedWorkspace"]["path"]
+                        .as_str()
+                        .is_some_and(|value| Path::new(value) == record.path) => {}
+            _ => return Ok(false),
+        }
+        protected_paths(&db, owner)?
+    };
+    let path = item.path.clone();
     Ok(spawn_blocking(move || !paths.iter().any(|value| references(value, &path))).await?)
 }
 
@@ -382,7 +420,7 @@ fn cache_candidates(root: &Path) -> (Vec<Candidate>, Vec<File>) {
 fn local_cache(root: &Path, selected: Option<&BTreeSet<String>>) -> (Vec<Value>, Vec<Value>) {
     let mut previews = Vec::new();
     let mut removed = Vec::new();
-    let (items, _locks) = cache_candidates(root);
+    let (items, locks) = cache_candidates(root);
     for item in items {
         if let Some(ids) = selected {
             if ids.contains(&item.id) {
@@ -398,6 +436,11 @@ fn local_cache(root: &Path, selected: Option<&BTreeSet<String>>) -> (Vec<Value>,
         } else {
             previews.push(item.preview());
         }
+    }
+    // Release at the end of the operation, even if a concurrently spawned
+    // process briefly inherited a descriptor before exec.
+    for lock in locks {
+        let _ = lock.unlock();
     }
     (previews, removed)
 }
@@ -439,11 +482,11 @@ pub async fn handle(
     let started = Instant::now();
     if let Ok(parent) = plain_dir(&root.join("worktrees")) {
         let paths = retained(&db.lock().unwrap())?;
-        for (path, session) in paths.into_iter().filter(|(path, _)| path.exists()) {
+        for record in paths.into_iter().filter(|record| record.path.exists()) {
             if started.elapsed() >= Duration::from_secs(22) || preview.len() >= LIMIT {
                 break;
             }
-            let item = worktree(&parent, &path, &session).await;
+            let item = worktree(&parent, &record.path, &record.session).await;
             let Ok(item) = item else {
                 kept += 1;
                 continue;
@@ -455,7 +498,7 @@ pub async fn handle(
                 let Ok(_worktree_guard) = WORKTREE_REFERENCES.try_write() else {
                     continue;
                 };
-                if !unused(&db, item.path.clone()).await? {
+                if !unused(&db, &item, &record).await? {
                     continue;
                 }
                 let Kind::Worktree { source, .. } = &item.kind else {
@@ -468,9 +511,18 @@ pub async fn handle(
                     .await
                     .is_ok()
                 {
+                    if record.archived {
+                        // Keep the session row, including retained transcript, evidence and
+                        // source repository for a later continuation.
+                        db.lock().unwrap().0.execute(
+                            "UPDATE sessions SET value=json_set(value,'$.workspaceDiscarded',json('true'))
+                             WHERE id=?1 AND json_extract(value,'$.lifecycle')='archived'",
+                            [&record.session],
+                        )?;
+                    }
                     removed.push(item.preview());
                 }
-            } else if unused(&db, item.path.clone()).await? {
+            } else if unused(&db, &item, &record).await? {
                 preview.push(item.preview());
             } else {
                 kept += 1;
@@ -516,6 +568,7 @@ mod tests {
         fs::write(&partial, b"rebuildable")?;
         install.try_lock()?;
         assert!(local_cache(&fixture.0, None).0.is_empty());
+        install.unlock()?;
         drop(install);
         let (items, _) = local_cache(&fixture.0, None);
         assert_eq!(items.len(), 1);
@@ -566,6 +619,7 @@ mod tests {
         }
         lease.try_lock_shared()?;
         assert!(local_cache(&fixture.0, None).0.is_empty());
+        lease.unlock()?;
         drop(lease);
         let (items, _) = local_cache(&fixture.0, None);
         assert_eq!(items.len(), 1);
@@ -659,7 +713,21 @@ mod tests {
             .as_str()
             .context("Expected published worktree")?;
         assert_ne!(fresh, id);
-        let result = handle(db, state, "storage/clean", &json!({"ids":[fresh]})).await?;
+        db.lock().unwrap().put(
+            "sessions",
+            "retired",
+            &json!({
+                "lifecycle":"archived","workspace":path,"managedWorkspace":managed,
+                "state":{"items":[{"text":"retain this transcript"}]}
+            }),
+        )?;
+        let result = handle(db.clone(), state, "storage/clean", &json!({"ids":[fresh]})).await?;
+        let archive = db.lock().unwrap().get("sessions", "retired")?.unwrap();
+        assert_eq!(archive["workspaceDiscarded"], true);
+        assert_eq!(
+            archive["state"]["items"][0]["text"],
+            "retain this transcript"
+        );
         assert_eq!(result["skipped"], 0);
         assert!(!path.exists());
         assert!(

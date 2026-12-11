@@ -827,6 +827,11 @@ impl Actor {
                 };
                 return workspace::finish(&self.db, id, result);
             }
+            let _workspace_reference = if operation == "workspace/discard" {
+                Some(storage_cleanup::workspace_reference()?)
+            } else {
+                None
+            };
             if operation == "workspace/discard" {
                 // Validate the exact content before stopping the worker, then check again before removal.
                 workspace::confirm_discard(&row, &params).await?;
