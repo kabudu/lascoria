@@ -4645,7 +4645,7 @@ dialog.mission-dialog {
 .mission-integration {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-.mission-integration > .mission-browser-library {
+.mission-integration > .mission-browser-library + .mission-inspector {
   grid-column: 1 / -1;
 }
 .mission-map,

@@ -183,6 +183,25 @@ test('project checks replay current worktree previews and keep stale evidence re
   await page.screenshot({ path: testInfo.outputPath('project-check-export-narrow.png') });
   rehearsing = true;
   await page.getByRole('button', { name: 'Integration & review' }).click();
+  const rehearsal = page.getByRole('region', { name: 'Integration rehearsal' });
+  const library = page.locator('.mission-integration > .mission-browser-library');
+  const review = page.getByRole('region', { name: 'Independent review' });
+  for (const width of [1440, 800]) {
+    await page.setViewportSize({ width, height: 650 });
+    const [assembly, checks, independent] = await Promise.all([
+      rehearsal.boundingBox(),
+      library.boundingBox(),
+      review.boundingBox(),
+    ]);
+    if (width > 960) {
+      expect(checks!.x).toBeGreaterThan(assembly!.x);
+      expect(checks!.y).toBe(assembly!.y);
+    } else {
+      expect(checks!.x).toBe(assembly!.x);
+      expect(checks!.y).toBeGreaterThan(assembly!.y);
+    }
+    expect(independent!.y).toBeGreaterThan(checks!.y);
+  }
   await page.getByText('Project browser checks', { exact: true }).click();
   await page.getByText(check.name, { exact: true }).click();
   await page.getByText('Hand off this result', { exact: true }).click();
