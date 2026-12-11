@@ -292,6 +292,7 @@ function firstDifference(left: CheckReceipt, right: CheckReceipt, steps: string[
 
 function CheckCard({
   check,
+  libraryOpen,
   targets,
   owners,
   createHandoff,
@@ -303,6 +304,7 @@ function CheckCard({
   removed,
 }: {
   check: ProjectBrowserCheck;
+  libraryOpen: boolean;
   targets: BrowserCheckTarget[];
   owners?: BrowserCheckOwner[];
   createHandoff?: (owner: BrowserCheckOwner, note: string) => string | undefined;
@@ -333,7 +335,7 @@ function CheckCard({
   const read = (sessionId: string) =>
     request<CheckStatus>('browser/projectCheckStatus', { ...base, sessionId });
   useEffect(() => {
-    if (!open) return;
+    if (!open || !libraryOpen) return;
     let current = true;
     generation.current++;
     setStatuses({});
@@ -352,7 +354,7 @@ function CheckCard({
       current = false;
       generation.current++;
     };
-  }, [open, targetKey, check.id, check.version, refresh]);
+  }, [open, libraryOpen, targetKey, check.id, check.version, refresh]);
 
   async function runAll() {
     if (!startRun()) return;
@@ -477,7 +479,10 @@ function CheckCard({
                               v{receipt.checkVersion} · {label(receipt)} ·{' '}
                               {receipt.commit.slice(0, 12)}
                               {receipt.checkedAtMillis && (
-                                <small>{new Date(receipt.checkedAtMillis).toLocaleString()}</small>
+                                <small>
+                                  {' · '}
+                                  {new Date(receipt.checkedAtMillis).toLocaleString()}
+                                </small>
                               )}
                             </li>
                           ))}
@@ -731,6 +736,7 @@ export function ProjectBrowserChecks({
           <CheckCard
             key={`${check.id}:${check.version}`}
             check={check}
+            libraryOpen={open}
             targets={runTargets}
             owners={owners}
             createHandoff={createHandoff}

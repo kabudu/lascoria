@@ -1851,6 +1851,7 @@ main {
 }
 .preview-recording-result {
   padding: 8px 10px;
+  border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--bg);
 }
@@ -1868,7 +1869,7 @@ main {
 }
 .saved-browser-results {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
   gap: 8px;
 }
 .saved-browser-steps[open] > summary,
@@ -1909,6 +1910,16 @@ main {
 }
 .project-browser-check-detail textarea {
   width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.saved-browser-steps select,
+.project-browser-worktree select {
+  min-width: 0;
+  max-width: 100%;
+}
+.saved-browser-steps [role='alert'],
+.mission-browser-library > [role='alert'] {
+  color: var(--error);
 }
 .project-browser-check-detail label,
 .project-browser-worktree {

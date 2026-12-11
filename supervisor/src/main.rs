@@ -1548,7 +1548,7 @@ async fn connection(
             ensure!(!enforced || peer_class == peer::Peer::Desktop, "Desktop browser confirmation required");
             return linked_browser::desktop(&db, operation, &request["params"]);
         }
-        if let Some(operation @ ("browser/projectCheckList" | "browser/projectCheckRemove" | "browser/projectCheckPromote" | "browser/projectCheckPrepare" | "browser/projectCheckResult" | "browser/projectCheckStatus" | "browser/projectCheckExportPreview" | "browser/projectCheckExport")) =
+        if let Some(operation @ ("browser/projectCheckList" | "browser/projectCheckRemove" | "browser/projectCheckPromote" | "browser/projectCheckPrepare" | "browser/projectCheckResult" | "browser/projectCheckCancel" | "browser/projectCheckStatus" | "browser/projectCheckExportPreview" | "browser/projectCheckExport")) =
             request["operation"].as_str()
         {
             ensure!(!enforced || peer_class == peer::Peer::Desktop, "Desktop browser confirmation required");

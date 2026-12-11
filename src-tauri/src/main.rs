@@ -124,6 +124,7 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
         "browser/projectCheckPromote",
         "browser/projectCheckPrepare",
         "browser/projectCheckResult",
+        "browser/projectCheckCancel",
         "browser/projectCheckStatus",
         "browser/projectCheckExportPreview",
         "browser/projectCheckExport",
@@ -260,6 +261,7 @@ async fn supervisor_request(operation: String, params: Value, id: String) -> Res
             | "browser/reproductionVerifiedResult"
             | "browser/projectCheckPrepare"
             | "browser/projectCheckResult"
+            | "browser/projectCheckCancel"
             | "browser/projectCheckExport"
     ) {
         return Err("Review the replay result in the Browser card before saving.".into());

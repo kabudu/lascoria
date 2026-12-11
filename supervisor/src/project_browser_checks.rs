@@ -60,6 +60,12 @@ struct RunResult {
     result: ReplayResult,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CancelRun {
+    run_id: Uuid,
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Revision {
@@ -174,7 +180,7 @@ async fn git_directory(workspace: &Path) -> Result<PathBuf> {
         canonical.is_dir() && canonical == workspace,
         "The project folder changed"
     );
-    let paths = workspace::git(
+    let paths = read_git(
         workspace,
         &[
             "rev-parse",
@@ -184,7 +190,7 @@ async fn git_directory(workspace: &Path) -> Result<PathBuf> {
         ],
     )
     .await?;
-    let mut paths = paths.lines();
+    let mut paths = std::str::from_utf8(&paths)?.lines();
     let top = paths
         .next()
         .context("The Git repository root is unavailable")?;
@@ -196,7 +202,7 @@ async fn git_directory(workspace: &Path) -> Result<PathBuf> {
     dunce::canonicalize(common).context("The Git repository is unavailable")
 }
 
-fn require_passing_comparison(store: &Db, input: &Promote) -> Result<()> {
+fn passing_comparison_source(store: &Db, input: &Promote) -> Result<PathBuf> {
     let session_id = input.fix_session_id.to_string();
     let fixed = store
         .get("sessions", &session_id)?
@@ -213,7 +219,11 @@ fn require_passing_comparison(store: &Db, input: &Promote) -> Result<()> {
             && proof["folder"] == input.directory,
         "Use the committed site folder from a passing fix comparison"
     );
-    Ok(())
+    workspace::check_trusted_root(&fixed)?;
+    let source = fixed["managedWorkspace"]["source"]
+        .as_str()
+        .context("The recording's source repository is unavailable")?;
+    Ok(PathBuf::from(source))
 }
 
 async fn promote(db: &SharedDb, input: Promote) -> Result<Value> {
@@ -233,17 +243,8 @@ async fn promote(db: &SharedDb, input: Promote) -> Result<Value> {
             project["revision"] == input.project_revision,
             "Project changed. Refresh its folders."
         );
-        require_passing_comparison(&store, &input)?;
+        let source_root = passing_comparison_source(&store, &input)?;
         let source = browser_reproduction::get(&store, input.reproduction_id)?;
-        let session = store
-            .get("sessions", &source.session_id)?
-            .context("The recording's source session is unavailable")?;
-        workspace::check_trusted_root(&session)?;
-        let source_root = PathBuf::from(
-            session["workspace"]
-                .as_str()
-                .context("Source folder unavailable")?,
-        );
         let path = browser_snapshot::route(&source.url)?;
         (
             Check {
@@ -274,7 +275,10 @@ async fn promote(db: &SharedDb, input: Promote) -> Result<Value> {
         current["revision"] == input.project_revision && folder == target,
         "Project changed. Refresh its folders."
     );
-    require_passing_comparison(&store, &input)?;
+    ensure!(
+        passing_comparison_source(&store, &input)? == source,
+        "The source repository changed. Compare the fix again."
+    );
     let id = key(check.project_id, check.id);
     let value = serde_json::to_value(check)?;
     if let Some(saved) = store.get("presentation", &id)? {
@@ -323,32 +327,41 @@ fn load_target(db: &Db, target: &Target) -> Result<(Check, Value)> {
     Ok((check, row))
 }
 
+async fn read_git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    crate::git::run(root, args, Duration::from_secs(4), true).await
+}
+
 async fn revision(root: &Path, directory: &str) -> Result<Revision> {
     let directory = browser_snapshot::directory(directory)?;
-    let commit = workspace::git(root, &["rev-parse", "HEAD"])
-        .await?
+    let commit = String::from_utf8(read_git(root, &["rev-parse", "HEAD"]).await?)?
         .trim()
         .to_owned();
     let reference = if directory.is_empty() {
-        format!("{commit}^{{tree}}")
+        format!("{commit}^{{tree}}\n")
     } else {
-        format!("{commit}:{directory}")
+        format!("{commit}:{directory}\n")
     };
-    let tree = workspace::git(
+    let info = crate::git::run_with_limit(
         root,
-        &["--no-replace-objects", "rev-parse", "--verify", &reference],
+        &[
+            "--no-replace-objects",
+            "cat-file",
+            "--batch-check=%(objectname) %(objecttype)",
+        ],
+        Duration::from_secs(4),
+        crate::git::Options {
+            read_only: true,
+            input: Some(reference.as_bytes()),
+            ..Default::default()
+        },
+        1024,
     )
-    .await
-    .context("The committed preview folder is unavailable")?
-    .trim()
-    .to_owned();
-    ensure!(
-        workspace::git(root, &["--no-replace-objects", "cat-file", "-t", &tree])
-            .await?
-            .trim()
-            == "tree",
-        "Choose a committed preview folder"
-    );
+    .await?;
+    let tree = std::str::from_utf8(&info)?
+        .trim_end()
+        .strip_suffix(" tree")
+        .context("Choose a committed preview folder")?
+        .to_owned();
     let paths = if directory.is_empty() { "." } else { directory };
     let options = crate::git::Options {
         read_only: true,
@@ -453,16 +466,15 @@ async fn prepare_run(db: &SharedDb, target: Target) -> Result<Value> {
     Ok(json!({"runId":id,"path":check.path,"recipe":check.recipe,"snapshot":snapshot}))
 }
 
+fn take_plan(active: &mut Vec<Plan>, id: Uuid) -> Option<Plan> {
+    active.retain(|plan| plan.created.elapsed() < RUN_LIFETIME);
+    let index = active.iter().position(|plan| plan.id == id)?;
+    Some(active.swap_remove(index))
+}
+
 fn finish_run(db: &Db, input: RunResult) -> Result<Value> {
-    let plan = {
-        let mut active = plans()?;
-        active.retain(|plan| plan.created.elapsed() < RUN_LIFETIME);
-        let index = active
-            .iter()
-            .position(|plan| plan.id == input.run_id)
-            .context("Project check expired. Run it again")?;
-        active.swap_remove(index)
-    };
+    let plan =
+        take_plan(&mut *plans()?, input.run_id).context("Project check expired. Run it again")?;
     let (check, _) = load_target(db, &plan.target)?;
     ensure!(
         check.version == plan.version && input.result.matches(&check.recipe),
@@ -659,6 +671,11 @@ pub(crate) async fn handle(db: &SharedDb, operation: &str, params: &Value) -> Re
             let store = lock_db(db)?;
             finish_run(&store, serde_json::from_value(params.clone())?)
         }
+        "browser/projectCheckCancel" => {
+            let cancel: CancelRun = serde_json::from_value(params.clone())?;
+            take_plan(&mut *plans()?, cancel.run_id);
+            Ok(json!({"cancelled":true}))
+        }
         "browser/projectCheckStatus" => inspect(db, serde_json::from_value(params.clone())?).await,
         _ => anyhow::bail!("Unsupported project browser check"),
     }
@@ -667,6 +684,32 @@ pub(crate) async fn handle(db: &SharedDb, operation: &str, params: &Value) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelling_a_replay_frees_its_slot_and_prevents_a_late_receipt() {
+        let target = Target {
+            project_id: Uuid::new_v4(),
+            check_id: Uuid::new_v4(),
+            session_id: Uuid::new_v4(),
+        };
+        let mut active: Vec<_> = (0..RUN_LIMIT)
+            .map(|_| Plan {
+                id: Uuid::new_v4(),
+                target: target.clone(),
+                version: 1,
+                revision: Revision {
+                    commit: "commit".into(),
+                    tree: "tree".into(),
+                    dirty: false,
+                },
+                created: Instant::now(),
+            })
+            .collect();
+        let id = active[0].id;
+        assert!(take_plan(&mut active, id).is_some());
+        assert_eq!(active.len(), RUN_LIMIT - 1);
+        assert!(take_plan(&mut active, id).is_none());
+    }
 
     #[test]
     fn unchanged_preview_files_remain_current_but_uncommitted_or_changed_inputs_do_not() {
@@ -783,10 +826,11 @@ mod tests {
         };
         let session = input.fix_session_id.to_string();
         let key = browser_snapshot::receipt_key(&session);
+        let source = dunce::canonicalize(std::env::current_dir()?)?;
         db.put(
             "sessions",
             &session,
-            &json!({"browserReproductionId":input.reproduction_id}),
+            &json!({"browserReproductionId":input.reproduction_id,"workspace":source,"managedWorkspace":{"source":source}}),
         )?;
         let mut proof = json!({
             "id":input.reproduction_id,
@@ -794,10 +838,10 @@ mod tests {
             "after":{"result":{"outcome":"passed"}},
         });
         db.put("presentation", &key, &proof)?;
-        require_passing_comparison(&db, &input)?;
+        assert_eq!(passing_comparison_source(&db, &input)?, source);
         proof["after"]["result"]["outcome"] = json!("failed");
         db.put("presentation", &key, &proof)?;
-        assert!(require_passing_comparison(&db, &input).is_err());
+        assert!(passing_comparison_source(&db, &input).is_err());
         Ok(())
     }
 

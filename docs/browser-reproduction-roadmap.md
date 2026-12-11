@@ -7,21 +7,21 @@ Target versions are planned. Check a capability when its normal entry point work
 ## v0.8.1 · Show Muse
 
 - [ ] **Show an interaction.** Open a dedicated local preview from a task, start recording explicitly and capture a short series of named button presses. Show the recording state and stop immediately on cancel, invalid navigation or expiry.
-- [ ] **Review what Muse will see.** Present the steps and let the developer remove irrelevant ones, describe the problem and confirm the expected visible result. Carry only those confirmed steps and text into the work. Skip typing, clipboard, screenshots and incidental browser activity in recording.
-- [ ] **Confirm the bug before changing it.** Replay the confirmed steps on the original revision in a fresh browser. Show the difference between an observed defect, an already passing check and a blocked run.
-- [ ] **Send the reproduction to Muse.** Use the existing task and isolated worktree flow, with the confirmed reproduction as context. Keep action approvals and the selected session's access mode intact.
-- [ ] **Verify the fix and compare.** Run the same check after the fix and show both outcomes beside the task, with the first failed step, observed revision and a clear rerun action.
+- [x] **Review what Muse will see.** Present the steps and let the developer remove irrelevant ones, describe the problem and confirm the expected visible result. Carry only those confirmed steps and text into the work. Skip typing, clipboard, screenshots and incidental browser activity in recording.
+- [x] **Confirm the bug before changing it.** Replay the confirmed steps on the original revision in a fresh browser. Show the difference between an observed defect, an already passing check and a blocked run.
+- [x] **Send the reproduction to Muse.** Use the existing task and isolated worktree flow, with the confirmed reproduction as context. Keep action approvals and the selected session's access mode intact.
+- [x] **Verify the fix and compare.** Run the same check after the fix and show both outcomes beside the task, with the first failed step, observed revision and a clear rerun action.
 
 ## v0.9.0 · Project checks
 
-- [ ] **Save a working check for the project.** Promote a confirmed journey into a named, reusable check scoped to a project folder.
+- [x] **Save a working check for the project.** Promote a confirmed journey into a named, reusable check scoped to a project folder.
 - [ ] **Run one check across alternatives.** Choose proposals in Explore alternatives and compare the same check on each eligible revision without changing the active workspace.
 - [ ] **Find the first difference.** Open results from each attempt at the earliest step where outcomes differ, with stopped steps and assertion failures clearly distinguished.
-- [ ] **See which results need another run.** Keep a passing result attached to the revision it covered. Show which checks may be affected by a new change and why. Uncertain dependencies require a fresh check.
+- [x] **See which results need another run.** Keep a passing result attached to the revision it covered. Show which checks may be affected by a new change and why. Uncertain dependencies require a fresh check.
 - [ ] **Check the integrated result.** Run selected project checks in the integration worktree after combining changes. Show whether the result is ready for review in Project Mission and keep the individual receipts available.
-- [ ] **Hand a regression to its owner.** Create a reviewable handoff from a failure, with the owning task, relevant step, revision and reproduction attached.
-- [ ] **Export a portable test.** Preview and export a Playwright test from a compatible check, with stable selectors or actionable warnings when a step needs editing. Keep generated files outside the working tree until the user chooses a destination.
-- [ ] **Run checks again from later sessions.** Keep results and check versions accessible from the project even after the creating session ends. Preserve prior outcomes when the check definition changes.
+- [x] **Hand a regression to its owner.** Create a reviewable handoff from a failure, with the owning task, relevant step, revision and reproduction attached.
+- [x] **Export a portable test.** Preview and export a Playwright test from a compatible check, with stable selectors or actionable warnings when a step needs editing. Keep generated files outside the working tree until the user chooses a destination.
+- [x] **Run checks again from later sessions.** Keep results and check versions accessible from the project even after the creating session ends. Preserve prior outcomes when the check definition changes.
 
 ## Implementation log
 
@@ -36,6 +36,9 @@ Target versions are planned. Check a capability when its normal entry point work
 
 - 11 December 2026 · Antigravity completed its first v0.9.0 review. Fixes preserve checks after unrelated project edits, validate repository roots and current fix proof, keep alternative receipts visible when an approach is dirty, and route integration handoffs only to contributing tasks. The review also led to bounded concurrent run state, one browser admission lock per desktop, one Git blob read for a snapshot, explicit status refresh, saved-check removal and stricter export checks.
 - Focused Rust tests and strict Clippy passed. The focused browser UI workflow passed through replay, stale status, export and routing a failed integration check to the owning draft. The reviewed revisions still need exact-head native and full CI acceptance.
+
+- Native macOS QA at `ae33477` saved the check from an isolated, live Muse repair. A third worktree reproduced the failure. Applying the repair made the old result stale, and a native rerun passed. The test exported through the native save dialog also passed against the repaired preview.
+- Antigravity's follow-up identified failed-run slot retention, Git refresh overhead, hidden check polling and narrow-layout issues. Failed replay tickets now clear on error, Git resolves and checks folder objects in one read-only batch, the collapsed library defers refresh, and the result cards and controls allow narrower layouts. Promotion no longer requires the original session to exist if the retained fix and comparison can still prove the source.
 
 ## Implementation boundaries
 

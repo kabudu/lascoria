@@ -20,6 +20,12 @@ type ReplayResult =
         | 'buttonUnavailable';
     };
 
+function replayOutcome(result: ReplayResult) {
+  if (result.outcome === 'passed') return 'Passed';
+  if (result.outcome === 'failed') return 'Failed';
+  return 'Could not check';
+}
+
 function replaySummary(result: ReplayResult) {
   if (result.outcome === 'passed') return 'Expected text appeared after the recorded steps.';
   if (result.outcome === 'failed') return 'All steps ran, but the expected text did not appear.';
@@ -136,19 +142,6 @@ export function SavedBrowserCheck({
         {comparison ? (
           <>
             <p>{comparison.check.problem}</p>
-            <div className="saved-browser-results" aria-live="polite">
-              <section className="preview-recording-result" aria-label="Before the fix">
-                <strong>Before</strong>
-                <p>Expected text missing</p>
-              </section>
-              <section className="preview-recording-result" aria-label="After the fix">
-                <strong>After</strong>
-                <p>
-                  {comparison.after ? replaySummary(comparison.after.result) : 'Awaiting replay'}
-                </p>
-              </section>
-            </div>
-            <small>Build identity is unverified for local preview observations.</small>
             <details className="saved-browser-steps">
               <summary>Compare committed previews</summary>
               {comparison.verified && (
@@ -156,19 +149,26 @@ export function SavedBrowserCheck({
                   <section className="preview-recording-result" aria-label="Original commit">
                     <strong>Original</strong>
                     <code>{comparison.verified.before.commit.slice(0, 12)}</code>
+                    <p>
+                      <b>{replayOutcome(comparison.verified.before.result)}</b>
+                    </p>
                     <p>{replaySummary(comparison.verified.before.result)}</p>
                   </section>
                   <section className="preview-recording-result" aria-label="Fix commit">
                     <strong>Fix</strong>
                     <code>{comparison.verified.after.commit.slice(0, 12)}</code>
+                    <p>
+                      <b>{replayOutcome(comparison.verified.after.result)}</b>
+                    </p>
                     <p>{replaySummary(comparison.verified.after.result)}</p>
                   </section>
                 </div>
               )}
-              <p>
-                Serve a committed static site directly from Git. Both commits need the same folder
-                and entry page.
-              </p>
+              {comparison.verified ? (
+                <small>Checked folder · {comparison.verified.folder}</small>
+              ) : (
+                <p>Choose the same static site folder in both commits.</p>
+              )}
               {previewEnabled && (
                 <form
                   className="preview-recording-review"
@@ -216,36 +216,60 @@ export function SavedBrowserCheck({
               <p>Expected text · {comparison.check.recipe.expected}</p>
             </details>
             {previewEnabled ? (
-              <form
-                className="preview-recording-review"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void replay();
-                }}
-              >
-                <label>
-                  Fix worktree preview address
-                  <input
-                    type="url"
-                    required
-                    maxLength={1024}
-                    value={url}
-                    onChange={(event) => setUrl(event.target.value)}
-                    disabled={Boolean(busy)}
-                  />
-                </label>
-                <button
-                  type="submit"
-                  className="primary"
-                  disabled={disabled || Boolean(busy) || !url.trim()}
+              <details className="saved-browser-steps">
+                <summary>Replay on a local server</summary>
+                <div className="saved-browser-results" aria-live="polite">
+                  <section className="preview-recording-result" aria-label="Before the fix">
+                    <strong>Before</strong>
+                    <p>Expected text missing</p>
+                  </section>
+                  <section className="preview-recording-result" aria-label="After the fix">
+                    <strong>After</strong>
+                    {comparison.after ? (
+                      <>
+                        <code>{comparison.after.url}</code>
+                        <p>
+                          <b>{replayOutcome(comparison.after.result)}</b>
+                        </p>
+                        <p>{replaySummary(comparison.after.result)}</p>
+                      </>
+                    ) : (
+                      <p>Awaiting replay</p>
+                    )}
+                  </section>
+                </div>
+                <small>This replay uses your local server. Its Git revision is unverified.</small>
+                <form
+                  className="preview-recording-review"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void replay();
+                  }}
                 >
-                  {busy === 'manual'
-                    ? 'Replaying…'
-                    : comparison.after
-                      ? 'Replay again'
-                      : 'Replay after fix'}
-                </button>
-              </form>
+                  <label>
+                    Fix worktree preview address
+                    <input
+                      type="url"
+                      required
+                      maxLength={1024}
+                      value={url}
+                      onChange={(event) => setUrl(event.target.value)}
+                      disabled={Boolean(busy)}
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    className="quiet-button"
+                    disabled={disabled || Boolean(busy) || !url.trim()}
+                  >
+                    {busy === 'manual'
+                      ? 'Replaying…'
+                      : comparison.after
+                        ? 'Replay again'
+                        : 'Replay after fix'}
+                  </button>
+                </form>
+              </details>
             ) : (
               <button type="button" onClick={openBrowserSettings}>
                 Enable browser previews…
@@ -360,7 +384,17 @@ export function PreviewRecording({
       )}
       {recording?.phase === 'finishing' && <p role="status">Finishing recording…</p>}
       {recording?.phase === 'interrupted' && (
-        <p role="status">The recording ended before it could be reviewed. Start again.</p>
+        <>
+          <p role="status">The recording ended before it could be reviewed.</p>
+          <button
+            className="primary"
+            type="button"
+            disabled={busy || disabled}
+            onClick={() => void control('start')}
+          >
+            Start a new recording
+          </button>
+        </>
       )}
       {recording?.phase === 'finished' && (
         <>
@@ -423,13 +457,8 @@ export function PreviewRecording({
           )}
           {result && (
             <div className="preview-recording-result" role="status">
-              <strong>
-                {result.outcome === 'passed'
-                  ? 'Passed'
-                  : result.outcome === 'failed'
-                    ? 'Failed'
-                    : 'Could not check'}
-              </strong>
+              <strong>{replayOutcome(result)}</strong>
+              <small>Unverified local preview</small>
               <p>{replaySummary(result)}</p>
             </div>
           )}
@@ -463,7 +492,7 @@ export function PreviewRecording({
           )}
         </>
       )}
-      {recording && (
+      {recording && recording.phase !== 'interrupted' && (
         <div className="row preview-recording-actions">
           {recording.phase === 'recording' && (
             <button
