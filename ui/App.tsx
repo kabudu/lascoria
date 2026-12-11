@@ -13,6 +13,7 @@ import { ProjectStart } from './ProjectStart';
 import { FolderPath } from './FolderPath';
 import { Help } from './Help';
 import { DataLifecycle } from './DataLifecycle';
+import { StorageCleanup } from './StorageCleanup';
 import { ExitDialog, type ExitChoice } from './ExitDialog';
 import { HistorySearch, type SearchResult } from './HistorySearch';
 import { NotificationSettings } from './NotificationSettings';
@@ -455,6 +456,7 @@ export function App() {
       | 'mission'
       | 'stop'
       | 'palette'
+      | 'storageCleanup'
       | 'diagnostics'
       | 'settings'
       | 'permissions'
@@ -1313,7 +1315,9 @@ export function App() {
     }
   }, [modal]);
 
+  const [storageCleaning, setStorageCleaning] = useState(false);
   function dismissDialog() {
+    if (storageCleaning) return;
     restoreMissionFocus.current = modal === 'mission';
     setModal(null);
   }
@@ -1321,7 +1325,7 @@ export function App() {
     const listener = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
         e.preventDefault();
-        setModal('palette');
+        if (!storageCleaning) setModal('palette');
       }
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') {
         e.preventDefault();
@@ -1330,7 +1334,7 @@ export function App() {
     };
     window.addEventListener('keydown', listener);
     return () => window.removeEventListener('keydown', listener);
-  }, []);
+  }, [storageCleaning]);
   useEffect(() => {
     if (mapRef.current && prefs.viewport) {
       mapRef.current.scrollLeft = prefs.viewport.x;
@@ -2351,6 +2355,9 @@ export function App() {
                 <button onClick={() => setModal('search')}>Search history</button>
               )}
               <button onClick={() => setModal('general')}>Settings…</button>
+              {status.features?.includes('storageCleanup') && (
+                <button onClick={() => setModal('storageCleanup')}>Clean up storage…</button>
+              )}
               <button onClick={() => setModal('help')}>Help</button>
               <button onClick={() => updatePrefs({ panels: {} })}>Reset panels</button>
               <button
@@ -4674,7 +4681,9 @@ export function App() {
                 ? 'mission-dialog'
                 : modal === 'start' && startKind === 'session'
                   ? 'start-session-dialog'
-                  : undefined
+                  : modal === 'storageCleanup'
+                    ? 'storage-dialog'
+                    : undefined
         }
       >
         <div className="dialog-heading">
@@ -4709,9 +4718,11 @@ export function App() {
                                         ? 'Session permissions'
                                         : modal === 'settings'
                                           ? 'Session model and effort'
-                                          : 'Command palette'}
+                                          : modal === 'storageCleanup'
+                                            ? 'Clean up storage'
+                                            : 'Command palette'}
           </h2>
-          <button onClick={dismissDialog} aria-label="Close dialog">
+          <button onClick={dismissDialog} disabled={storageCleaning} aria-label="Close dialog">
             ×
           </button>
         </div>
@@ -4993,7 +5004,15 @@ export function App() {
                 />
               ))}
             {modal === 'data' && (
-              <DataLifecycle refreshStatus={refresh} quit={() => setModal('stop')} />
+              <DataLifecycle
+                refreshStatus={refresh}
+                quit={() => setModal('stop')}
+                openCleanup={
+                  status.features?.includes('storageCleanup')
+                    ? () => setModal('storageCleanup')
+                    : undefined
+                }
+              />
             )}
             {modal === 'support' && <SupportReport />}
           </SettingsShell>
@@ -5290,8 +5309,14 @@ export function App() {
             onCancel={() => setModal(null)}
           />
         )}
+        {modal === 'storageCleanup' && (
+          <StorageCleanup close={dismissDialog} onCleaning={setStorageCleaning} />
+        )}
         {modal === 'palette' && (
           <>
+            {status.features?.includes('storageCleanup') && (
+              <button onClick={() => setModal('storageCleanup')}>Clean up storage…</button>
+            )}
             <button
               disabled={!session || !status.features?.includes('usage')}
               onClick={() => setModal('usage')}

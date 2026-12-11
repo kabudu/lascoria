@@ -376,9 +376,7 @@ pub(crate) async fn browser_tab_begin(
                 matches!(timeout(Duration::from_secs(4), child.wait()).await, Ok(Ok(_)))
             }
         };
-        if waited {
-            resources.worker_reaped();
-        }
+        resources.finish_worker(&mut child, waited).await;
         drop(resources);
         if let Ok(mut current) = process_state.lock() {
             let missing = line.contains("Install Chrome, Edge or Chromium");
@@ -423,58 +421,82 @@ impl Drop for PreviewGroup {
 #[cfg(windows)]
 type PreviewGroup = std::os::windows::io::OwnedHandle;
 
-struct PreviewProfile(PathBuf);
+struct PreviewProfile {
+    path: PathBuf,
+    retired: bool,
+}
 
 impl PreviewProfile {
     fn new() -> std::io::Result<Self> {
-        let path = std::env::temp_dir().join(format!("lascoria-browser-{}", Uuid::new_v4()));
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            std::fs::DirBuilder::new().mode(0o700).create(&path)?;
-        }
-        #[cfg(windows)]
+        let root = super::directory().join("browser-qa");
+        lascoria_runtime::platform::private_dir(&root)?;
+        let path = root.join(Uuid::new_v4().to_string());
         std::fs::create_dir(&path)?;
-        Ok(Self(path))
+        Ok(Self {
+            path,
+            retired: true,
+        })
     }
 }
 
 impl Drop for PreviewProfile {
     fn drop(&mut self) {
-        if std::fs::remove_dir_all(&self.0).is_ok() {
+        if !self.retired {
             return;
         }
-        // Windows can retain open file handles briefly after terminating the job.
-        let path = self.0.clone();
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move {
-                for _ in 0..6 {
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                    match tokio::fs::remove_dir_all(&path).await {
-                        Ok(()) => break,
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
-                        Err(_) => {}
-                    }
+        // Windows can retain handles briefly after the preview exits. Publish the
+        // retirement marker only after this owner has stopped touching the profile.
+        let path = self.path.clone();
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            let _ = std::fs::remove_dir_all(path);
+            return;
+        };
+        runtime.spawn(async move {
+            for _ in 0..6 {
+                match tokio::fs::remove_dir_all(&path).await {
+                    Ok(()) => return,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+                    Err(_) => tokio::time::sleep(Duration::from_millis(250)).await,
                 }
-            });
-        }
+            }
+            if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+                let marker = path.with_file_name(format!("retired-{name}.marker"));
+                let _ = tokio::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(marker)
+                    .await;
+            }
+        });
     }
 }
 
 // Field order terminates the process tree before releasing the private profile.
 struct PreviewResources {
-    _group: PreviewGroup,
+    group: Option<PreviewGroup>,
     _profile: PreviewProfile,
 }
 
 impl PreviewResources {
-    fn worker_reaped(&mut self) {
-        // Unix can reuse the group ID once the leader has been reaped. Windows still
-        // holds an owned job handle, so that cleanup does not depend on a numeric ID.
-        #[cfg(unix)]
-        {
-            self._group.0 = None;
-        }
+    async fn finish_worker(&mut self, child: &mut tokio::process::Child, reaped: bool) {
+        let settled = if reaped {
+            // On Unix the reaped process group ID can already be reused.
+            #[cfg(unix)]
+            if let Some(group) = &mut self.group {
+                group.0 = None;
+            }
+            true
+        } else {
+            // Terminate the tree before reaping the worker. An uncertain outcome
+            // still leaves the profile ineligible for later deletion.
+            drop(self.group.take());
+            let _ = child.start_kill();
+            matches!(
+                timeout(Duration::from_secs(2), child.wait()).await,
+                Ok(Ok(_))
+            )
+        };
+        self._profile.retired = settled;
     }
 }
 
@@ -482,9 +504,9 @@ fn spawn_preview(
     app: &tauri::AppHandle,
 ) -> Result<(tokio::process::Child, PreviewResources), String> {
     let mut command = preview_worker(app)?;
-    let profile =
+    let mut profile =
         PreviewProfile::new().map_err(|_| "Could not create a private browser profile.")?;
-    command.env("LASCORIA_PREVIEW_TEMP", &profile.0);
+    command.env("LASCORIA_PREVIEW_TEMP", &profile.path);
     #[cfg(unix)]
     command.process_group(0);
     let child = command
@@ -494,6 +516,7 @@ fn spawn_preview(
         .kill_on_drop(true)
         .spawn()
         .map_err(|_| "The browser preview helper could not start.")?;
+    profile.retired = false;
     #[cfg(unix)]
     let group = PreviewGroup(Some(
         child
@@ -508,7 +531,7 @@ fn spawn_preview(
     Ok((
         child,
         PreviewResources {
-            _group: group,
+            group: Some(group),
             _profile: profile,
         },
     ))
@@ -884,12 +907,11 @@ async fn replay_message(
         () = revoked => Err("The preview closed before replay finished."),
     };
     drop(input);
-    if matches!(
+    let reaped = matches!(
         timeout(Duration::from_secs(4), child.wait()).await,
         Ok(Ok(_))
-    ) {
-        resources.worker_reaped();
-    }
+    );
+    resources.finish_worker(&mut child, reaped).await;
     let response = result?;
     if !still_allowed() {
         return Err("The preview closed before replay finished.".into());

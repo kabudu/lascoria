@@ -167,6 +167,8 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
         "artifact/read",
         "review/list",
         "evidence/record",
+        "storage/scan",
+        "storage/clean",
         "data/summary",
         "data/backup",
         "data/export",
@@ -208,6 +210,8 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
     } else if operation == "workspace/delivery" || operation.starts_with("workspace/base") {
         // A remote and a GitHub check (20s each); the supervisor bounds it at 55 seconds.
         Duration::from_secs(65)
+    } else if operation.starts_with("storage/") {
+        Duration::from_secs(60)
     } else if operation.starts_with("data/") && operation != "data/summary" {
         // Backups copy the whole journal; the supervisor bounds this at 280 seconds.
         Duration::from_secs(300)

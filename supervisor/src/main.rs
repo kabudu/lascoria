@@ -27,6 +27,7 @@ mod screenshots;
 mod search;
 mod session_names;
 mod staging;
+mod storage_cleanup;
 mod support;
 mod unsaved;
 mod usage;
@@ -35,6 +36,7 @@ mod workspace;
 
 /// Capabilities this supervisor offers the desktop app, reported in every status snapshot.
 const FEATURES: &[&str] = &[
+    "storageCleanup",
     "browserVerification",
     "browserEvidence",
     "browserJourneys",
@@ -785,6 +787,11 @@ impl Actor {
                     "Wait for the current delivery action to finish"
                 );
             }
+            let _workspace_reference = if operation == "workspace/discard" {
+                Some(storage_cleanup::workspace_reference()?)
+            } else {
+                None
+            };
             if let Some(previous) = workspace::begin(&self.db, id, operation, &params, session)? {
                 return Ok(previous);
             }
@@ -972,6 +979,7 @@ impl Actor {
         }
         self.db.lock().unwrap().journal_admits()?;
         if operation == "start" {
+            let _workspace_reference = storage_cleanup::workspace_reference()?;
             let project = projects::selected(&self.db.lock().unwrap(), &params)?;
             if let Some(project) = &project {
                 projects::check_session(&json!({"projectContext":project})).await?;
@@ -1235,6 +1243,11 @@ impl Actor {
             "Unsupported task field"
         );
         let mut replacement = None;
+        let project_reference = if operation == "turn" && params.get("projectRevision").is_some() {
+            Some(storage_cleanup::workspace_reference()?)
+        } else {
+            None
+        };
         if operation == "turn" {
             ensure!(
                 !mission::integration_session(&self.db, &row)?,
@@ -1407,6 +1420,8 @@ impl Actor {
         } else if let Some(brief) = &brief {
             wire["projectNote"] = json!(brief);
         }
+        // Once the pending context is saved, the cleanup reference scan protects it.
+        drop(project_reference);
         let result = self
             .dispatch(id, operation, params.clone(), session, Some(wire))
             .await;
@@ -1635,6 +1650,11 @@ async fn connection(
         if request["operation"].as_str().is_some_and(|op|op.starts_with("decision/")) {
             return decisions::handle(db.clone(),request["operation"].as_str().unwrap(),&request["params"],request["id"].as_str().context("Request ID required")?).await;
         }
+        if let Some(operation @ ("storage/scan" | "storage/clean")) = request["operation"].as_str() {
+            return storage_cleanup::handle(
+                db.clone(), lascoria_runtime::state_dir(), operation, &request["params"],
+            ).await;
+        }
         // Data lifecycle work is file I/O under the journal lock; keep it off async workers.
         if request["operation"].as_str().is_some_and(|op| op.starts_with("data/")) {
             let operation = request["operation"].as_str().unwrap().to_owned();
@@ -1645,6 +1665,11 @@ async fn connection(
                 Duration::from_secs(280),
                 tokio::task::spawn_blocking(move || {
                     let root = lascoria_runtime::state_dir();
+                    let _workspace_reference = if operation == "data/restore" {
+                        Some(storage_cleanup::workspace_reference()?)
+                    } else {
+                        None
+                    };
                     data::handle(&db.lock().unwrap(), &root, &operation, &params, &id)
                 }),
             )
@@ -1674,6 +1699,7 @@ async fn connection(
             return Ok(json!({"projects":projects::list(&db.lock().unwrap())?}));
         }
         if request["operation"] == "project/save" {
+            let _workspace_reference = storage_cleanup::workspace_reference()?;
             return projects::save_request(db.clone(), request["params"].clone(), request["id"].as_str().context("Request ID required")?.to_string()).await;
         }
         if request["operation"] == "session/rename" {
@@ -1825,6 +1851,14 @@ async fn supervisor_main() -> Result<()> {
         }
         for mut row in db.all("sessions")? {
             if row["lifecycle"] == "archived" {
+                if storage_cleanup::missing_archived_checkout(&directory, &row) {
+                    row["workspaceDiscarded"] = json!(true);
+                    db.put(
+                        "sessions",
+                        row["id"].as_str().context("Session ID missing")?,
+                        &row,
+                    )?;
+                }
                 continue;
             }
             let id = row["id"].as_str().unwrap().to_string();

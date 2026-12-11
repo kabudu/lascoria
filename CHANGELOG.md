@@ -4,6 +4,10 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+## 0.9.1 - 2026-12-11
+
+- Review and reclaim storage from retired Git worktrees, browser check scratch files and interrupted Muse Code downloads. Open Clean up storage from the workspace menu or command palette.
+
 ## 0.9.0 - 2026-12-10
 
 - Save a verified browser journey as a project check and rerun it from later isolated sessions.
