@@ -125,7 +125,7 @@ export function PromoteBrowserCheck({
       {open &&
         (projects?.length ? (
           <form
-            className="preview-recording-review"
+            className="preview-recording-review project-browser-save"
             onSubmit={(event) => {
               event.preventDefault();
               void save();

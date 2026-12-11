@@ -819,13 +819,6 @@ dialog > button {
   .sidebar {
     border-right: 0;
   }
-  .sidebar nav {
-    display: flex;
-    overflow: auto;
-  }
-  .session-card {
-    min-width: 180px;
-  }
   .sidebar-foot {
     display: none;
   }
@@ -1899,6 +1892,14 @@ main {
 .project-browser-check-detail {
   padding-block: 8px 4px;
   overflow-wrap: anywhere;
+}
+.layout-controls form.project-browser-save {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+.project-browser-save small {
+  color: var(--muted);
 }
 .project-browser-actions {
   align-items: center;
