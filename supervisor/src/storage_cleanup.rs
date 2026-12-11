@@ -102,7 +102,10 @@ fn size_and_stamp(
         (meta.dev(), meta.uid())
     };
     while let Some(item) = pending.pop() {
-        ensure!(Instant::now() < deadline, "File listing timed out");
+        ensure!(
+            !directory || Instant::now() < deadline,
+            "File listing timed out"
+        );
         ensure!(
             entries.len() + pending.len() < ENTRIES,
             "File listing exceeds the cleanup budget"
@@ -789,7 +792,12 @@ mod tests {
                 .is_empty()
         );
         let (items, _) = local_cache(&fixture.0, None);
-        let id = items[0]["id"].as_str().unwrap().to_owned();
+        let id = items
+            .first()
+            .context("The replacement download is missing from the scan")?["id"]
+            .as_str()
+            .context("The replacement download has no scan ID")?
+            .to_owned();
         let (_, removed) = local_cache(&fixture.0, Some(&BTreeSet::from([id])));
         assert_eq!(removed.len(), 1);
         assert!(!partial.exists());
