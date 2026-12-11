@@ -1327,7 +1327,6 @@ export function App() {
         e.preventDefault();
         jump.current();
       }
-      if (e.key === 'Escape') setModal(null);
     };
     window.addEventListener('keydown', listener);
     return () => window.removeEventListener('keydown', listener);

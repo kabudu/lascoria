@@ -66,7 +66,7 @@ Target versions are planned. Check a capability when its normal entry point work
 
 ## Project Mission acceptance detail
 
-- The isolated macOS build at `4cdd99c` assembled a committed checkout repair after live Muse ran both approach sessions. The saved browser check passed on the integration revision. This browser receipt complements the workspace test required for independent review.
+- The isolated macOS build at `4cdd99c` assembled a committed checkout repair after live Muse ran both approach sessions. The saved browser check passed on the integration revision. A new synthetic integration commit made the receipt stale and the fresh failure produced a draft for the contributing task. The browser receipt complements the workspace test required for independent review.
 - The Windows native app saved the passing comparison as a reusable project check. The native comparison and promotion controls were observed in dark mode, with the before and after cards also checked in light mode.
 - The v0.9.0 local suite completed with 71 UI passes during the final hardening pass. It exercised the keyboard focus regression, integration handoff routing and revision freshness. Final-head validation is tracked separately.
 - Antigravity's completed v0.8.1 follow-up found a default-port isolation gap, cancelled-request handling and two UI accessibility issues. Both candidates now include fixes and focused coverage. Retained manual replay receipts remain visible when previews are off.
