@@ -27,6 +27,7 @@ mod screenshots;
 mod search;
 mod session_names;
 mod staging;
+mod storage_cleanup;
 mod support;
 mod unsaved;
 mod usage;
@@ -35,6 +36,7 @@ mod workspace;
 
 /// Capabilities this supervisor offers the desktop app, reported in every status snapshot.
 const FEATURES: &[&str] = &[
+    "storageCleanup",
     "browserVerification",
     "browserEvidence",
     "browserJourneys",
@@ -972,6 +974,7 @@ impl Actor {
         }
         self.db.lock().unwrap().journal_admits()?;
         if operation == "start" {
+            let _workspace_reference = storage_cleanup::workspace_reference()?;
             let project = projects::selected(&self.db.lock().unwrap(), &params)?;
             if let Some(project) = &project {
                 projects::check_session(&json!({"projectContext":project})).await?;
@@ -1635,6 +1638,11 @@ async fn connection(
         if request["operation"].as_str().is_some_and(|op|op.starts_with("decision/")) {
             return decisions::handle(db.clone(),request["operation"].as_str().unwrap(),&request["params"],request["id"].as_str().context("Request ID required")?).await;
         }
+        if let Some(operation @ ("storage/scan" | "storage/clean")) = request["operation"].as_str() {
+            return storage_cleanup::handle(
+                db.clone(), lascoria_runtime::state_dir(), operation, &request["params"],
+            ).await;
+        }
         // Data lifecycle work is file I/O under the journal lock; keep it off async workers.
         if request["operation"].as_str().is_some_and(|op| op.starts_with("data/")) {
             let operation = request["operation"].as_str().unwrap().to_owned();
@@ -1674,6 +1682,7 @@ async fn connection(
             return Ok(json!({"projects":projects::list(&db.lock().unwrap())?}));
         }
         if request["operation"] == "project/save" {
+            let _workspace_reference = storage_cleanup::workspace_reference()?;
             return projects::save_request(db.clone(), request["params"].clone(), request["id"].as_str().context("Request ID required")?.to_string()).await;
         }
         if request["operation"] == "session/rename" {

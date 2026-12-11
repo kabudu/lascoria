@@ -1068,3 +1068,11 @@ Cold replay and native stream-gap repair still have independent limits on replay
 ## Browser reproduction and project checks
 
 The [two-milestone checklist](browser-reproduction-roadmap.md) records feature and platform acceptance. The v0.8.1 candidate adds replay from a task, an isolated Muse follow-up and committed static-site comparisons. The project-check milestone builds on the same browser worker and typed receipts.
+
+## v0.9.1 storage cleanup
+
+- [x] Workspace menu, command palette and Settings open the same scan and review. The selection is rechecked at removal, and the receipt reports removed sizes and skipped items.
+- [x] Limit worktrees to Lascoria's removed-session receipts. Preserve live references, changes, ignored files, locked checkouts, and commits without a local remote-tracking reference. Keep branch refs.
+- [x] Limit browser scratch to retired profiles with a released lease, and Muse cleanup to interrupted Lascoria-owned downloads under the installer lock. Shared Muse Code data, installed runtimes and retained QA evidence remain outside the scan.
+- [x] The focused macOS bridge workflow passed menu and palette discovery, preview, keyboard-compatible selection, a changed-file refusal, cleanup and Axe at 520 px.
+- [ ] Complete the full local suite, native visual QA and the hosted macOS, Windows and Linux matrix.

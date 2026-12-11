@@ -423,38 +423,52 @@ impl Drop for PreviewGroup {
 #[cfg(windows)]
 type PreviewGroup = std::os::windows::io::OwnedHandle;
 
-struct PreviewProfile(PathBuf);
+struct PreviewProfile {
+    path: PathBuf,
+    lease: Option<std::fs::File>,
+    retired: bool,
+}
 
 impl PreviewProfile {
     fn new() -> std::io::Result<Self> {
-        let path = std::env::temp_dir().join(format!("lascoria-browser-{}", Uuid::new_v4()));
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            std::fs::DirBuilder::new().mode(0o700).create(&path)?;
-        }
-        #[cfg(windows)]
+        let root = super::directory().join("browser-qa");
+        lascoria_runtime::platform::private_dir(&root)?;
+        let lease = lascoria_runtime::platform::private_file(&root.join("profiles.lock"), false)?;
+        lease.try_lock_shared().map_err(std::io::Error::other)?;
+        let path = root.join(Uuid::new_v4().to_string());
         std::fs::create_dir(&path)?;
-        Ok(Self(path))
+        Ok(Self {
+            path,
+            lease: Some(lease),
+            retired: false,
+        })
     }
 }
 
 impl Drop for PreviewProfile {
     fn drop(&mut self) {
-        if std::fs::remove_dir_all(&self.0).is_ok() {
+        if std::fs::remove_dir_all(&self.path).is_ok() || !self.retired {
             return;
         }
-        // Windows can retain open file handles briefly after terminating the job.
-        let path = self.0.clone();
+        // Windows can retain handles briefly after the preview process exits. Hold
+        // the original lease for retries, and mark only settled profiles as retired.
+        let path = self.path.clone();
+        let lease = self.lease.take();
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(async move {
+                let _lease = lease;
                 for _ in 0..6 {
                     tokio::time::sleep(Duration::from_millis(250)).await;
                     match tokio::fs::remove_dir_all(&path).await {
-                        Ok(()) => break,
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+                        Ok(()) => return,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
                         Err(_) => {}
                     }
+                }
+                if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+                    let _ =
+                        tokio::fs::rename(&path, path.with_file_name(format!("retired-{name}")))
+                            .await;
                 }
             });
         }
@@ -469,6 +483,7 @@ struct PreviewResources {
 
 impl PreviewResources {
     fn worker_reaped(&mut self) {
+        self._profile.retired = true;
         // Unix can reuse the group ID once the leader has been reaped. Windows still
         // holds an owned job handle, so that cleanup does not depend on a numeric ID.
         #[cfg(unix)]
@@ -484,7 +499,7 @@ fn spawn_preview(
     let mut command = preview_worker(app)?;
     let profile =
         PreviewProfile::new().map_err(|_| "Could not create a private browser profile.")?;
-    command.env("LASCORIA_PREVIEW_TEMP", &profile.0);
+    command.env("LASCORIA_PREVIEW_TEMP", &profile.path);
     #[cfg(unix)]
     command.process_group(0);
     let child = command

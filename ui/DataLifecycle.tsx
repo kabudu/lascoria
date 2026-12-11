@@ -60,9 +60,11 @@ const stamp = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
 export function DataLifecycle({
   refreshStatus,
   quit,
+  openCleanup,
 }: {
   refreshStatus: () => Promise<unknown> | void;
   quit: () => void;
+  openCleanup?: () => void;
 }) {
   const [summary, setSummary] = useState<Summary>();
   const [busy, setBusy] = useState('');
@@ -198,7 +200,10 @@ export function DataLifecycle({
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}
 
-      <h3>Storage</h3>
+      <div className="data-storage-heading">
+        <h3>Storage</h3>
+        {openCleanup && <button onClick={openCleanup}>Clean up storage…</button>}
+      </div>
       <dl className="data-usage">
         <div>
           <dt>Sessions kept</dt>
