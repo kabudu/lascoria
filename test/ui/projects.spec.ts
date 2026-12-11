@@ -255,6 +255,13 @@ test('Projects: reorder, save, concurrent edits, native start and narrow layout'
     // Expanded controls must never cover the session heading or its actions.
     for (const width of [1440, 1100, 1000, 800, 620, 480]) {
       await page.setViewportSize({ width, height: 800 });
+      // Wait for the ResizeObserver-driven panel positions to reach the next paint.
+      await page.evaluate(
+        () =>
+          new Promise<void>((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done())),
+          ),
+      );
       expect(
         await page.locator('.workspace-title').evaluate((heading) => {
           const b = document.querySelector('.surface-toolbar')!.getBoundingClientRect();
