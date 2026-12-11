@@ -18,7 +18,7 @@ Target versions are planned. Check a capability when its normal entry point work
 - [x] **Run one check across alternatives.** Choose proposals in Explore alternatives and compare the same check on each eligible revision without changing the active workspace.
 - [x] **Find the first difference.** Open results from each attempt at the earliest step where outcomes differ, with stopped steps and assertion failures clearly distinguished.
 - [x] **See which results need another run.** Keep a passing result attached to the revision it covered. Show which checks may be affected by a new change and why. Uncertain dependencies require a fresh check.
-- [ ] **Check the integrated result.** Run selected project checks in the integration worktree after combining changes. Show whether the result is ready for review in Project Mission and keep the individual receipts available.
+- [x] **Check the integrated result.** Run selected project checks in the integration worktree after combining changes. Show whether the result is ready for review in Project Mission and keep the individual receipts available.
 - [x] **Hand a regression to its owner.** Create a reviewable handoff from a failure, with the owning task, relevant step, revision and reproduction attached.
 - [x] **Export a portable test.** Preview and export a Playwright test from a compatible check, with stable selectors or actionable warnings when a step needs editing. Keep generated files outside the working tree until the user chooses a destination.
 - [x] **Run checks again from later sessions.** Keep results and check versions accessible from the project even after the creating session ends. Preserve prior outcomes when the check definition changes.
@@ -63,3 +63,10 @@ Target versions are planned. Check a capability when its normal entry point work
 - [ ] Live Muse acceptance in isolated state covers showing a bug, fixing it and comparing before and after. For v0.9.0 also cover competing fixes, integrated validation and invalidation after another change.
 - [ ] Antigravity reviews correctness, security, performance, UI and UX. Resolve actionable findings and rerun the affected checks.
 - [ ] Run repository CI and privacy checks on the reviewed head, record evidence in the draft PR, and verify the remote diff. Clean owned disposable artifacts after the run and preserve QA evidence.
+
+## Project Mission acceptance detail
+
+- The isolated macOS build at `4cdd99c` assembled a committed checkout repair after live Muse ran both approach sessions. The saved browser check passed on the integration revision. This browser receipt complements the workspace test required for independent review.
+- The Windows native app saved the passing comparison as a reusable project check. The native comparison and promotion controls were observed in dark mode, with the before and after cards also checked in light mode.
+- The v0.9.0 local suite completed with 71 UI passes during the final hardening pass. It exercised the keyboard focus regression, integration handoff routing and revision freshness. Final-head validation is tracked separately.
+- Antigravity's completed v0.8.1 follow-up found a default-port isolation gap, cancelled-request handling and two UI accessibility issues. Both candidates now include fixes and focused coverage. Retained manual replay receipts remain visible when previews are off.

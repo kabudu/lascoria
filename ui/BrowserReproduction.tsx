@@ -1,7 +1,7 @@
-import { PromoteBrowserCheck } from './ProjectBrowserChecks';
 import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { request } from './api';
+import { PromoteBrowserCheck } from './ProjectBrowserChecks';
 
 export type Recording = {
   phase: 'starting' | 'recording' | 'finishing' | 'finished' | 'interrupted';
