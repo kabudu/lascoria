@@ -15,8 +15,8 @@ Target versions are planned. Check a capability when its normal entry point work
 ## v0.9.0 · Project checks
 
 - [x] **Save a working check for the project.** Promote a confirmed journey into a named, reusable check scoped to a project folder.
-- [ ] **Run one check across alternatives.** Choose proposals in Explore alternatives and compare the same check on each eligible revision without changing the active workspace.
-- [ ] **Find the first difference.** Open results from each attempt at the earliest step where outcomes differ, with stopped steps and assertion failures clearly distinguished.
+- [x] **Run one check across alternatives.** Choose proposals in Explore alternatives and compare the same check on each eligible revision without changing the active workspace.
+- [x] **Find the first difference.** Open results from each attempt at the earliest step where outcomes differ, with stopped steps and assertion failures clearly distinguished.
 - [x] **See which results need another run.** Keep a passing result attached to the revision it covered. Show which checks may be affected by a new change and why. Uncertain dependencies require a fresh check.
 - [ ] **Check the integrated result.** Run selected project checks in the integration worktree after combining changes. Show whether the result is ready for review in Project Mission and keep the individual receipts available.
 - [x] **Hand a regression to its owner.** Create a reviewable handoff from a failure, with the owning task, relevant step, revision and reproduction attached.
@@ -41,6 +41,9 @@ Target versions are planned. Check a capability when its normal entry point work
 - Antigravity's follow-up identified failed-run slot retention, Git refresh overhead, hidden check polling and narrow-layout issues. Failed replay tickets now clear on error, Git resolves and checks folder objects in one read-only batch, the collapsed library defers refresh, and the result cards and controls allow narrower layouts. Promotion no longer requires the original session to exist if the retained fix and comparison can still prove the source.
 
 - Debian arm64 QA on the Lima guest passed the native Chromium companion smoke and the clean replay smoke. This covered linking, thumbnail, focus, an approved click, delayed readiness and isolation from a second local origin. Native Linux workspace layout and live model use are separate checks.
+
+- On macOS at `4cdd99c`, the native comparison ran the same checkout check against two independent committed worktrees, showed the missing result versus a pass, and identified the expected result as the first difference. Both results fit at normal and narrow widths in dark mode. QA also found and corrected keyboard focus return when dismissing Project Mission.
+- Full local CI passed at the v0.8.1 candidate `8e668e6` with 121 Node passes, one Linux-only skip and 70 UI passes.
 
 ## Implementation boundaries
 

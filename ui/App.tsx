@@ -428,6 +428,8 @@ export function App() {
     prompt: string;
   }>();
   const [missionProject, setMissionProject] = useState<string>();
+  const missionTrigger = useRef<HTMLButtonElement>(null);
+  const restoreMissionFocus = useRef(false);
   const [missionReturn, setMissionReturn] = useState<{ projectId: string; taskId: string }>();
   const [folderPicking, setFolderPicking] = useState(false);
   const [previewEnabled, setPreviewEnabled] = useState(false);
@@ -1300,9 +1302,21 @@ export function App() {
     document.documentElement.dataset.theme = prefs.theme ?? 'light';
   }, [prefs.theme]);
   useEffect(() => {
-    if (modal) modalRef.current?.showModal();
-    else modalRef.current?.close();
+    if (modal) {
+      modalRef.current?.showModal();
+    } else {
+      modalRef.current?.close();
+      if (restoreMissionFocus.current) {
+        restoreMissionFocus.current = false;
+        missionTrigger.current?.focus({ preventScroll: true });
+      }
+    }
   }, [modal]);
+
+  function dismissDialog() {
+    restoreMissionFocus.current = modal === 'mission';
+    setModal(null);
+  }
   useEffect(() => {
     const listener = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
@@ -2604,6 +2618,7 @@ export function App() {
               </div>
               {session.projectContext && status.features?.includes('projectMission') && (
                 <button
+                  ref={missionTrigger}
                   className="attention-jump"
                   onClick={() => {
                     setMissionProject(session.projectContext!.id);
@@ -4646,7 +4661,10 @@ export function App() {
       )}
       <dialog
         ref={modalRef}
-        onCancel={() => setModal(null)}
+        onCancel={(event) => {
+          event.preventDefault();
+          dismissDialog();
+        }}
         aria-labelledby="dialog-heading"
         className={
           isSettingsSection(modal)
@@ -4694,7 +4712,7 @@ export function App() {
                                           ? 'Session model and effort'
                                           : 'Command palette'}
           </h2>
-          <button onClick={() => setModal(null)} aria-label="Close dialog">
+          <button onClick={dismissDialog} aria-label="Close dialog">
             ×
           </button>
         </div>

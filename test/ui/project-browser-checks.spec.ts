@@ -149,7 +149,11 @@ test('project checks replay current worktree previews and keep stale evidence re
     };
   });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Project Mission', exact: true }).click();
+  const missionTrigger = page.getByRole('button', { name: 'Project Mission', exact: true });
+  await missionTrigger.click();
+  await page.keyboard.press('Escape');
+  await expect(missionTrigger).toBeFocused();
+  await missionTrigger.press('Enter');
   await page.getByText('Project browser checks', { exact: true }).click();
   await page.getByLabel('Run on a project worktree').selectOption(sessionId);
   const detail = page.getByText(check.name, { exact: true });
