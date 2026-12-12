@@ -39,9 +39,19 @@ for (const width of [1440, 640, 1024, 480]) {
           },
         ],
       };
+      const probe = ((window as any).architectureProbe = {
+        reads: 0,
+        status,
+        opened: null as unknown,
+      });
       (window as any).__TAURI_INTERNALS__ = {
         invoke: async (c: string, a: any) => {
-          if (c === 'connect_supervisor' || a?.operation === 'status') return status;
+          if (c === 'open_in_editor') {
+            probe.opened = a;
+            return;
+          }
+          if (a?.operation === 'architecture/read') probe.reads++;
+          if (c === 'connect_supervisor' || a?.operation === 'status') return probe.status;
           if (a?.operation === 'presentation/get')
             return {
               revision: 0,
@@ -115,6 +125,24 @@ for (const width of [1440, 640, 1024, 480]) {
     await page.getByRole('button', { name: 'Select auth/login.ts' }).click();
     const arch = page.locator('.architecture');
     await expect(arch.getByText('Files changed since check')).toBeVisible();
+    if (width === 1440) {
+      await arch.getByRole('button', { name: 'Open auth/login.ts ↗' }).click();
+      expect(await page.evaluate(() => (window as any).architectureProbe.opened)).toEqual({
+        sessionId: 's1',
+        path: 'auth/login.ts',
+        editor: 'system',
+      });
+      const before = await page.evaluate(() => {
+        const probe = (window as any).architectureProbe;
+        probe.status = { ...probe.status, version: 'e1:2' };
+        probe.status.sessions[0].state.totalItems = 2;
+        return probe.reads;
+      });
+      await expect
+        .poll(() => page.evaluate(() => (window as any).architectureProbe.reads))
+        .toBeGreaterThan(before);
+      await expect(arch.getByRole('button', { name: 'Remove auth/login.ts' })).toBeVisible();
+    }
     await arch.getByRole('button', { name: 'History', exact: true }).click();
     await expect(arch.getByText('Check passed')).toBeVisible();
     await arch.getByLabel('View commit').selectOption('b'.repeat(40));

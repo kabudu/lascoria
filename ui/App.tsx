@@ -873,7 +873,7 @@ export function App() {
       ),
     [status, labels, acknowledgedTaskFacts, acknowledgedInterruptions, showRuntimeReminders],
   );
-  const queue = [...queued, ...prAttention];
+  const queue = prAttention.length ? [...queued, ...prAttention] : queued;
   // Desktop notifications (D4): announce attention that appears after the first real status,
   // so reopening Lascoria never replays what was already waiting. The native side shows at
   // most one notification per key and only while no Lascoria window has focus.
@@ -1626,6 +1626,7 @@ export function App() {
       !folded.has(n.id) &&
       n.label.toLowerCase().includes((prefs.search ?? '').toLowerCase()),
   );
+  const visibleIndex = new Map(visible.map((node, index) => [node.id, index]));
   // Scene coordinates belong to the constellation, not floating panels or the viewport.
   // Keep filtered nodes in the layout so disclosure/search cannot move their neighbours.
   const layout = useMemo(() => constellationLayout(nodes, 1800), [nodes]);
@@ -1802,7 +1803,7 @@ export function App() {
   }
   const jump = useRef(goToAttention);
   jump.current = goToAttention;
-  const waiting = attentionOrder(queue);
+  const waiting = useMemo(() => attentionOrder(queue), [queue]);
   const decisionsWaiting = waiting.filter(({ kind }) => kind === 'approval' || kind === 'question');
   const firstDecision = decisionsWaiting[0];
   const decisionSession = status.sessions.find((row) => row.id === firstDecision?.sessionId);
@@ -3233,7 +3234,9 @@ export function App() {
                             />
                           ))}
                           {visible.flatMap((node, index) => {
-                            const parent = visible.findIndex((n) => n.id === node.parentId);
+                            const parent = node.parentId
+                              ? (visibleIndex.get(node.parentId) ?? -1)
+                              : -1;
                             if (parent < 0) return [];
                             const a = position(visible[parent], parent),
                               b = position(node, index);
@@ -3246,8 +3249,8 @@ export function App() {
                             ];
                           })}
                           {(prefs.edges ?? []).map((edge) => {
-                            const a = visible.findIndex((n) => n.id === edge.from),
-                              b = visible.findIndex((n) => n.id === edge.to);
+                            const a = visibleIndex.get(edge.from) ?? -1,
+                              b = visibleIndex.get(edge.to) ?? -1;
                             if (a < 0 || b < 0) return null;
                             const p = position(visible[a], a),
                               q = position(visible[b], b);

@@ -277,7 +277,7 @@ export function Delivery({
   ready: boolean;
   busy: boolean;
   commands: Json[];
-  version: number;
+  version?: { committed: boolean };
   mutate: (operation: string, params: Json) => Promise<Json>;
   changed: () => void;
   runTests: (command: string) => void;
@@ -377,17 +377,21 @@ export function Delivery({
   useEffect(() => {
     if (deliveryWatch && !first.current) void load(true);
   }, [deliveryWatch]);
-  // After a commit or staging change below, bring the next step back into view once it has
-  // reloaded and rendered, so the position does not depend on layout settling first.
-  const reveal = useRef(false);
+  // Only a new, successful commit advances to delivery. Keep the current
+  // position while staging files, correcting a rejected commit or changing folders.
+  const previous = useRef(version);
   useEffect(() => {
-    if (version) reveal.current = true;
-  }, [version]);
-  useEffect(() => {
-    if (!reveal.current || loading || !d) return;
-    reveal.current = false;
-    requestAnimationFrame(() => section.current?.scrollIntoView({ block: 'nearest' }));
-  }, [loading, d]);
+    if (previous.current === version || loading || !d) return;
+    if (!version?.committed || error) {
+      previous.current = version;
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      previous.current = version;
+      section.current?.scrollIntoView({ block: 'nearest' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [version, loading, d, error]);
   // A review form takes focus so keyboard users start reading it at its heading.
   useEffect(() => {
     if (confirm) formHeading.current?.focus();

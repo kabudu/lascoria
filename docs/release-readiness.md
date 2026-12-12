@@ -442,4 +442,4 @@ These publication checks do not change the scope of earlier native acceptance ev
 
 ## Upcoming versions
 
-[Living Architecture and Continuous Intelligence](living-architecture.md) are in development. Both acceptance gates remain open.
+[Living Architecture and Continuous Intelligence](living-architecture.md) have separate implementation and verification checklists. See [#55](https://github.com/kabudu/lascoria/pull/55) for the ten architecture workflows and [#56](https://github.com/kabudu/lascoria/pull/56) for the four insight workflows. Final CI evidence belongs to each reviewed revision. Signed release acceptance remains separate.
