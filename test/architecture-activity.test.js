@@ -18,6 +18,7 @@ test('map refresh follows status, not log writes or checks in another folder', (
 test('clean peers see other work before editing and archived sessions never appear', () => {
   const sessions = ['a', 'b', 'c'].map((id) => ({
     id,
+    projectContext: { folders: [{ id: id === 'a' ? 'f' : 'g' }] },
     lifecycle: id === 'c' ? 'archived' : 'connected',
   }));
   const peer = { sessionId: 'b', folderId: 'g' };
@@ -34,4 +35,8 @@ test('clean peers see other work before editing and archived sessions never appe
   assert.deepEqual(read('a', 'f'), { shared: [], nearby: [{ path: 'file.ts', owners: [peer] }] });
   assert.deepEqual(read('a', 'g').nearby, []);
   assert.deepEqual(read('b', 'g').nearby, []);
+  sessions[1].projectContext.folders = [];
+  assert.deepEqual(read('a', 'f').nearby, []);
+  scan.matches = [{ path: 'file.ts', owners: [...scan.peers[0].readers, peer] }];
+  assert.deepEqual(read('a', 'f').shared, []);
 });

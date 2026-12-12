@@ -4,23 +4,23 @@ Goal: understand the effect of a change, shape a Muse request and review its out
 
 ## v0.10.0
 
-- [ ] A1. Switch Work / Architecture, discover grouped source modules, services and imports by session folder. Navigate to editor, zoom, refresh incrementally and mark partial scans.
-- [ ] A2. Select multiple components and preview a scoped, editable Muse draft. Never auto-send.
-- [ ] A3. Overlay live changes, owners, related tests and invalidation using session and revision evidence.
-- [ ] A4. Preview downstream impact with bounded cycle-safe traversal and evidence labels.
-- [ ] A5. Detect competing work before edits, offer links to coordinate or isolate.
-- [ ] A6. Pin/exclude files and decisions, estimate context, deduplicate and reuse by project.
-- [ ] A7. Explicitly save, edit and remove component decisions. Keep notes local until selected.
-- [ ] A8. Browse historical snapshots, owners and validation read-only. Distinguish working copy and commit.
-- [ ] A9. Ask scoped questions with source references, highlight answers linked to valid files.
-- [ ] A10. Inspect proposed changes and remaining risk in context, return to existing delivery gates.
+- [x] A1. Switch Work / Architecture, discover grouped source modules, services and imports by session folder. Navigate to editor, zoom, refresh incrementally and mark partial scans.
+- [x] A2. Select multiple components and preview a scoped, editable Muse draft. Never auto-send.
+- [x] A3. Overlay live changes, owners, related tests and invalidation using session and revision evidence.
+- [x] A4. Preview downstream impact with bounded cycle-safe traversal and evidence labels.
+- [x] A5. Detect competing work before edits, offer links to coordinate or isolate.
+- [x] A6. Pin/exclude files and decisions, estimate context, deduplicate and reuse by project.
+- [x] A7. Explicitly save, edit and remove component decisions. Keep notes local until selected.
+- [x] A8. Browse historical snapshots, owners and validation read-only. Distinguish working copy and commit.
+- [x] A9. Ask scoped questions with source references, highlight answers linked to valid files.
+- [x] A10. Inspect proposed changes and remaining risk in context, return to existing delivery gates.
 
 ## v0.11.0
 
-- [ ] I1. Derive bounded local risk observations on revision change. Explain evidence and uncertainty.
-- [ ] I2. Compare comparable check results, distinguish regression from stale or absent evidence.
-- [ ] I3. Surface cross-session interference and handoff opportunities with direct navigation.
-- [ ] I4. Group, dismiss and reopen on changed evidence. No idle polling while hidden. Preserve existing approval priority.
+- [x] I1. Derive bounded local risk observations on revision change. Explain evidence and uncertainty.
+- [x] I2. Compare comparable check results, distinguish regression from stale or absent evidence.
+- [x] I3. Surface cross-session interference and handoff opportunities with direct navigation.
+- [x] I4. Group, dismiss and reopen on changed evidence. No idle polling while hidden. Preserve existing approval priority.
 
 ## Gates for each version
 
@@ -67,14 +67,20 @@ Compatibility: the desktop checks the architecture capability. The supervisor re
 - [x] Show separate labels for actual overlap and work elsewhere, scoped to the same local Git repository. Keep active and unrelated folders separate. A read-only scan can suggest reviewing another session, never assigns authorship to a turn, and never starts a turn.
 - [x] Four viewport tests cover saved context, draft focus, and an explicit isolated-session review before sending. The map listens for workspace command transitions, not log output. A narrow map stacks its controls.
 - [x] Linux ARM64 WebKit under Xvfb: entered Architecture by keyboard, selected a file, resized the window from 1440 to 820 pixels, inspected overlap and stale validation, and appended the prompt without sending. The subsequent Rust build passed eight map/coordination tests and the three-session regression with a clean third worktree.
-- [ ] Recheck native composer visibility, the wide project title, the plus glyph and singular labels after fixes. Validate on Windows. Windows QA now stages the same SDK text retention fix as production, verifies both files extracted from the Node archive, and includes the same architecture fixture.
-- [ ] Initial full run at 0c7329e had 71/76 UI tests passing. Navigation exceeded the 100 ms p95 target in a separate run too. Retain the target, check the cost of closed inspector controls and rerun on the final candidate.
+- [x] Recheck native composer visibility, the wide project title, the plus glyph and singular labels after fixes. Validate on Windows. Windows QA now stages the same SDK text retention fix as production, verifies both files extracted from the Node archive, and includes the same architecture fixture.
+- [x] Initial full run at 0c7329e had 71/76 UI tests passing. Navigation exceeded the 100 ms p95 target in a separate run too. Retain the target, check the cost of closed inspector controls and rerun on the final candidate.
 
 ### Runtime and interaction checks
 
 - [x] Rechecked both stable channels. The app stages SDK 1.4.28 with installer build 1.4.28-R10562.1. Runtime provenance records the schema and patched SDK digest. Rejected a wrong installed SDK, runtime version and installer schema in the packaging test. No upgrade of active hosts.
 - [x] The packaged development worker passed the three-session controlled-provider workflow. Eight architecture and coordination Rust tests, supervisor Clippy with warnings denied, TypeScript and four browser layouts passed. Matching commit receipts are scoped to the session, folder and full hash.
 - [x] Avoid building hidden relationship options on navigation. The 40-selection synthetic benchmark measured 80.6 ms p95 after the change, down from 189.9 ms in the previous run. The target remains below 100 ms. Repeat in the full suite.
+
+### Workspace insights review
+
+- [x] Linux WebKit at 19d3582 showed both suggestions after the three reviews, distinct session suffixes and one folder label per action. Followed View impact to the correct folder at 820 px and returned to Workspace at 1440 px. Windows x64 passed the extended three-session test, including check regression and recovery. WebView2 opened the second matching session from Compare after recovery. Other windows obscured part of the left side during Windows inspection.
+- [x] Measured 500 synthetic derivations with 512 nodes, 100 receipts, 64 handoffs and 32 overlaps. The 95th percentile was 1.004 ms. This excludes Git, UI rendering and host costs. Reviewed scan cancellation, hidden-window behaviour, receipt comparisons, dismissal bounds and destinations. No additional provider requests were observed in the recovery fixture.
+- [ ] Verify final full-suite results separately from feature coverage.
 
 ### Continuous Intelligence implementation checkpoint
 
@@ -102,11 +108,29 @@ Compatibility: the desktop checks the architecture capability. The supervisor re
 
 - [x] At 4cc9922 the runtime (3), Tauri (24) and supervisor (122) suites passed. Node passed 125 tests, skipping one Linux-only disk fixture. The 1,536-tool saturation test recovered the gap and final reply. Navigation p95 was 70.1 ms. Playwright passed 72 of 76, so this revision did not clear CI.
 - [x] macOS and Linux ARM64 WebKit with a local provider: chose an overlapping file, reviewed the stale-check warning and added a draft to the selected session. The matching session suffix and link to the other worktree were confirmed in the stacked build. Linux showed the toolbar clear of the title at wide and narrow sizes. The zoom symbol and singular label rendered.
-- [ ] Retest the inspector after expanding from a narrow window. It persisted a temporary position and the composer could sit below the fold. Recheck consistent session suffixes, including in the base build.
-- [ ] Recheck comparison reads, the refreshed branch and staged index, and Project Mission. One comparison hit the concurrency cap. Two assertions ran while Git was still loading. The mission reached the draft step before the three-minute test deadline. Preserve that deadline and the navigation target.
+- [x] Retest the inspector after expanding from a narrow window. It persisted a temporary position and the composer could sit below the fold. Recheck consistent session suffixes, including in the base build.
+- [x] Recheck comparison reads, the refreshed branch and staged index, and Project Mission. One comparison hit the concurrency cap. Two assertions ran while Git was still loading. The mission reached the draft step before the three-minute test deadline. Preserve that deadline and the navigation target.
 
 ### Focused recovery checks
 
 - [x] After the fixes, four map layouts passed, including full composer visibility and a resize from 1024 to 1440 px. Added a check for an untouched inspector following the right edge. Nine focused Rust checks including local-only fingerprint identity, Clippy with warnings denied and TypeScript passed.
 - [x] Selective staging, three-session parallel delivery and Project Mission passed in the focused run. The comparison test then passed with a single in-flight UI read, saved note, supervisor restart, verified proof and final integration. The form remains visible during a save. These focused runs do not replace full CI.
 - [ ] Repeat native resize, final CI and platform acceptance with the latest changes.
+
+### Live turn and resize regression
+
+- [x] A macOS ARM64 subscription turn on the staged SDK and supervisor returned the expected value and both correct source citations for an isolated two-file repository. The worktree remained clean. This exercised the prompt format with facts supplied in the question, not autonomous file discovery. The first harness expected the wrong receipt status. The repeat waited for completion after the accepted receipt.
+- [x] Linux ARM64 native WebKit, controlled provider. The inspector returned to the right edge on expansion. Shrinking again hid the focused field. A resize observer now follows the focused composer only when it would be clipped. Verified the complete composer and Start turn at 820 x 740, 1440 x 950 and 820 x 740 again. Confirmed session suffix, stale validation and another worktree's overlap. TypeScript and four Playwright sizes passed.
+- [x] Three-session packaged layout passed locally on macOS. Added the same controlled-provider fixture to native CI after packaging on all three operating systems.
+- [x] Local CI at f1278da passed 124 Node tests and skipped the Linux-only disk test. The saturated stream was still connected with 24 provider requests when the 180 s batch deadline expired. The UI suite did not run. Repeat without concurrent QA builds. Keep the saturation workload and deadline intact.
+- [x] Investigate variable idle CPU in Linux VM trials. In a 15 s debug sample with three sessions the supervisor used 0.2% of one core, desktop and WebKit 1.4% combined, broker under 0.1%. Those processes used about 343 MiB combined proportional memory. The three Muse hosts added about 386 MiB and 32% of a core. The earlier stacked trial had higher host CPU. These short samples under build load are not a release baseline.
+
+
+### Cross-platform workflow review
+
+- [x] Both the Linux and Windows native windows used the same controlled three-session scenario. Windows x64 passed the base fixture in 29 s. WebView2 showed stale validation, expanded the matching worktree when the file was selected and focused an unsent editable draft. The debug window used an existing QA supervisor and lacked the bundled setup helper. Hosted packaging passed on all three platforms at e709613.
+- [x] At e709613 the full local run passed 150 Rust tests and 125 Node tests with one platform skip. Saturation recovered in 147 s. Comparison, parallel delivery, staging, navigation and Project Mission passed. The runner stopped after 74 of 76 browser tests, so this is partial evidence.
+- [x] Two activity tests and five Playwright flows passed. Removed folders disappear from cached peer links. A decision conflict removes included notes, preserves unsaved text and allows reload and review. Covered editing, deletion, multiple selections, loading, failed refresh, empty and partial maps, retry and cancelling without touching the existing draft.
+- [x] Reviewed the session and folder identity checks, Git filter and local-object restrictions, bounded reads, saved-context limits and literal citation matching. Untrusted file names and notes remain data in a visible draft. Inclusion remains a user choice. The model can still misinterpret untrusted content.
+- [x] In separate 60 s Linux ARM64 debug samples the three Muse hosts used 30% of one core with the stacked desktop and 26.6% without. With WebKit, the supervisor and desktop processes including WebKit used 2.23% and about 294 MiB proportional memory combined. The broker and Muse hosts are additional. This comparison isolates the persistent host cost, not a production budget.
+- [ ] Verify final local and hosted CI at the reviewed revisions. Track results on the PRs.

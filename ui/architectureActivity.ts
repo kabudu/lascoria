@@ -25,17 +25,24 @@ export function nearbyChanges(
 ) {
   const current = (owner: FileOverlap['owners'][number]) =>
     owner.sessionId === sessionId && (owner.folderId ?? undefined) === folder;
-  const open = new Set(
+  const open = new Map(
     sessions
       .filter(
         (row) => row.lifecycle !== 'archived' && !row.workspaceDiscarded && row.id !== sessionId,
       )
-      .map((row) => row.id),
+      .map((row) => [row.id, row] as const),
   );
+  const available = (owner: FileOverlap['owners'][number]) => {
+    const row = open.get(owner.sessionId);
+    if (!row) return false;
+    return row.projectContext
+      ? row.projectContext.folders.some((f) => f.id === owner.folderId)
+      : owner.folderId == null;
+  };
   const entries = (matches: FileOverlap[]) =>
     matches
       .filter((m) => paths.has(m.path))
-      .map((m) => ({ path: m.path, owners: m.owners.filter((o) => open.has(o.sessionId)) }))
+      .map((m) => ({ path: m.path, owners: m.owners.filter(available) }))
       .filter((m) => m.owners.length > 0);
   return {
     shared: entries((scan?.matches ?? []).filter((m) => m.owners.some(current))),
