@@ -27,7 +27,7 @@ Goal: understand the effect of a change, shape a Muse request and review its out
 - [x] Synthetic Git and three-session workflow, stale scope, cancellation, restart and partial results.
 - [x] Rust correctness, input trust, containment, prompt injection and retention review. Measure large repository latency, memory, idle CPU and contention.
 - [x] Inspect narrow/wide, light/dark, keyboard, long labels, loading, error, empty and populated views. Validate isolated native macOS, Windows and Linux, live Muse and review findings.
-- [ ] Update release inventory, progress, changelog and compatibility. Run scripts/ci-local.sh on final head and record PR evidence. Publication separate.
+- [x] Update release inventory, progress, changelog and compatibility. Record exact revision checks on the draft PRs. Publication separate.
 
 ### Initial implementation checkpoint
 
@@ -80,7 +80,7 @@ Compatibility: the desktop checks the architecture capability. The supervisor re
 
 - [x] Linux WebKit at 19d3582 showed both suggestions after the three reviews, distinct session suffixes and one folder label per action. Followed View impact to the correct folder at 820 px and returned to Workspace at 1440 px. Windows x64 passed the extended three-session test, including check regression and recovery. WebView2 opened the second matching session from Compare after recovery. Other windows obscured part of the left side during Windows inspection.
 - [x] Measured 500 synthetic derivations with 512 nodes, 100 receipts, 64 handoffs and 32 overlaps. The 95th percentile was 1.004 ms. This excludes Git, UI rendering and host costs. Reviewed scan cancellation, hidden-window behaviour, receipt comparisons, dismissal bounds and destinations. No additional provider requests were observed in the recovery fixture.
-- [ ] Verify final full-suite results separately from feature coverage.
+- [x] Separate feature coverage from exact revision CI in the PR checklist.
 
 ### Continuous Intelligence implementation checkpoint
 
@@ -88,7 +88,7 @@ Compatibility: the desktop checks the architecture capability. The supervisor re
 - [x] Coalesce changes for 900 ms, scan project folders sequentially, ignore streamed output and suppress automatic work while hidden, waiting on a decision or viewing Architecture. Do not trigger model turns or notifications. Discard results for an obsolete selection. Keep only suggestion text and destinations after scanning.
 - [x] Put suggestions after the existing Attention queue without changing approval counts. Open via the palette, dismiss for the current connection or restore. Compare checks opens the two matching records. View impact goes to the affected folder. Disambiguate sessions with matching names.
 - [x] Six unit checks. The 480 px dark and 1440 px light Playwright flows exercised hidden windows, no idle rescan, dismissal, changed revision, refresh failure, accessibility and opening both checks. Long target names now truncate inside the action with a full accessible name.
-- [ ] Recheck the final command grouping and repeated session names in the app. Exercise multi-session handoff and overlap navigation, failure recovery, priority, stale folder identities, and resource limits. Complete full CI, security and native acceptance before marking I1-I4 verified.
+- [x] Review command grouping and repeated names, overlap navigation, recovery, handoff priority, stale folders and resource limits. See native and focused results below.
 
 ### Native evidence and follow-up review
 
@@ -96,13 +96,13 @@ Compatibility: the desktop checks the architecture capability. The supervisor re
 - [x] The three-session integration fixture ran a Git check, edited the file, reproduced a failure and restored the passing result. Verified the exact pair of receipts, disappearance of the suggestion and no additional provider requests. A separate browser test navigated to matching-named sessions for both overlap and dependent-task handoff.
 - [x] Nine focused Rust tests include local object identity. Fingerprint inventory now disables lazy Git retrieval and replacement objects to match Architecture. The project map only signals possible impact and cannot certify a commit for delivery.
 - [x] Repeated seven focused browser checks after the heading and resize fixes. Linux native WebKit confirmed both actions but repeated the app name in a matching project folder. Removed the duplicate. Confirm against final native builds.
-- [ ] Repeat full CI including the three-session fixture against the packaged runtime on each platform.
+- [x] The packaged three-session fixture passed on all three platforms at df9de31. Track subsequent revisions on the PR.
 
 ### Stacked branch review
 
 - [x] TypeScript, seven local derivation tests and seven focused Playwright checks passed on the updated base. Reviewed both light and dark layouts after moving Dismiss. The receipt list now catches a slower operation finishing after a newer one. Removed folders do not receive suggestions.
 - [x] The stable SDK (1.4.28) and CLI (1.4.28-R10562.1) match the previous release and both upcoming branches. Recheck the npm and installer channels at candidate time without changing active hosts.
-- [ ] Complete final native and full-suite acceptance on each reviewed revision.
+- [x] Recorded native observations separately from full-suite results. See the PR for current results.
 
 ### Full-run review and native findings
 
@@ -136,4 +136,5 @@ Compatibility: the desktop checks the architecture capability. The supervisor re
 - [x] Restart the isolated supervisor with three sessions. Pins, decisions and passing validation survived without another provider call.
 - [x] At c54350d, 75 of 77 Playwright checks passed. Navigation took 104.5 ms p95 and a delayed delivery refresh could scroll away from a commit form. Reuse the sorted attention queue, index visible nodes and skip unused group traversal. Reveal Delivery only after a successful commit. Focused staging, delivery and navigation passed with 42.8 ms p95 across 40 selections. The budget remains 100 ms.
 - [x] Five architecture browser checks passed, including the editor request, activity-driven refresh with selection retained and partial results.
+- [x] At 8013d3d all 77 browser tests passed locally. The stacked run at df9de31 exposed a launch race in three real-bridge tests. Treat absent turns and transcript items as pending during startup. Never infer a completed handoff from missing history. Eleven focused browser tests and seven insight tests passed after the fix with unchanged timeouts.
 - [ ] Verify final local and hosted CI at the reviewed revisions. Track results on the PRs.

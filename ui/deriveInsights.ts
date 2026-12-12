@@ -155,8 +155,8 @@ export function insights(
       to?.state.activeTurnId
     )
       continue;
-    const completed = from?.state.turns.find((t) => t.turnId === source.turnId);
-    const waiting = to?.state.turns.find((t) => t.turnId === target.turnId);
+    const completed = from?.state.turns?.find((t) => t.turnId === source.turnId);
+    const waiting = to?.state.turns?.find((t) => t.turnId === target.turnId);
     if (completed?.terminal !== 'completed' || !waiting || waiting.terminal === 'completed')
       continue;
     observations.push({

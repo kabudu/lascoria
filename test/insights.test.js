@@ -83,6 +83,7 @@ test('a completed dependency only suggests review for a waiting, available targe
   assert.equal(check({ turns: [{ turnId: 'second', terminal: 'completed' }] }).length, 0);
   assert.equal(check({}, 'archived').length, 0);
   assert.equal(check({ turns: [] }).length, 0);
+  assert.equal(check({ turns: undefined }).length, 0);
 });
 import { revisionInsight, dismissInsight } from '../ui/deriveInsights.ts';
 test('risk follows changed files through cycles, treats partial results cautiously and never claims coverage', () => {

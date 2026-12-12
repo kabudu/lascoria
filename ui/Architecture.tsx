@@ -125,7 +125,7 @@ function MapView({
     session.generation,
     session.state.activeTurnId,
     session.state.totalItems,
-    session.state.turns.at(-1)?.terminal,
+    session.state.turns?.at(-1)?.terminal,
   ]);
   const latestActivity = useRef(activity);
   latestActivity.current = activity;

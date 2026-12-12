@@ -22,7 +22,7 @@ function signalFor(session: SessionRow | undefined, status: Status) {
     session.state.activeTurnId
   )
     return '';
-  const last = session.state.turns.at(-1);
+  const last = session.state.turns?.at(-1);
   // A slower check may finish after a more recent operation in another folder.
   // Include every visible receipt transition, never its arguments or output.
   const operations = status.commands
