@@ -88,3 +88,24 @@ Compatibility: the desktop checks the architecture capability. The supervisor re
 - [x] After the fixes, four map layouts passed, including full composer visibility and a resize from 1024 to 1440 px. Added a check for an untouched inspector following the right edge. Nine focused Rust checks including local-only fingerprint identity, Clippy with warnings denied and TypeScript passed.
 - [x] Selective staging, three-session parallel delivery and Project Mission passed in the focused run. The comparison test then passed with a single in-flight UI read, saved note, supervisor restart, verified proof and final integration. The form remains visible during a save. These focused runs do not replace full CI.
 - [ ] Repeat native resize, final CI and platform acceptance with the latest changes.
+
+### Continuous Intelligence implementation checkpoint
+
+- [x] Derive observations from the latest 100 receipts, bounded overlap and handoff summaries and a selected-session map. Group by command, folder and session. A successful unrelated command cannot clear a failing check. Separate inconsistent outcomes on identical files from possible regressions.
+- [x] Coalesce changes for 900 ms, scan project folders sequentially, ignore streamed output and suppress automatic work while hidden, waiting on a decision or viewing Architecture. Do not trigger model turns or notifications. Discard results for an obsolete selection. Keep only suggestion text and destinations after scanning.
+- [x] Put suggestions after the existing Attention queue without changing approval counts. Open via the palette, dismiss for the current connection or restore. Compare checks opens the two matching records. View impact goes to the affected folder. Disambiguate sessions with matching names.
+- [x] Six unit checks. The 480 px dark and 1440 px light Playwright flows exercised hidden windows, no idle rescan, dismissal, changed revision, refresh failure, accessibility and opening both checks. Long target names now truncate inside the action with a full accessible name.
+- [ ] Recheck the final command grouping and repeated session names in the app. Exercise multi-session handoff and overlap navigation, failure recovery, priority, stale folder identities, and resource limits. Complete full CI, security and native acceptance before marking I1-I4 verified.
+
+### Native evidence and follow-up review
+
+- [x] macOS ARM64 controlled provider, three simultaneous isolated worktrees with matching session labels. WebKit showed the stale check and overlap separately. View impact opened the affected project folder. Selecting the shared file showed the same session suffix as Sessions, and the peer action opened the intended session with File overlap expanded. The prior build displayed the prefix instead.
+- [x] The three-session integration fixture ran a Git check, edited the file, reproduced a failure and restored the passing result. Verified the exact pair of receipts, disappearance of the suggestion and no additional provider requests. A separate browser test navigated to matching-named sessions for both overlap and dependent-task handoff.
+- [x] Nine focused Rust tests include local object identity. Fingerprint inventory now disables lazy Git retrieval and replacement objects to match Architecture. The project map only signals possible impact and cannot certify a commit for delivery.
+- [ ] Rerun UI checks after moving Dismiss beside its heading. Recheck final native builds and repeat the full suite after the comparison concurrency and branch-refresh findings in the base branch.
+
+### Stacked branch review
+
+- [x] TypeScript, seven local derivation tests and seven focused Playwright checks passed on the updated base. Reviewed both light and dark layouts after moving Dismiss. The receipt list now catches a slower operation finishing after a newer one. Removed folders do not receive suggestions.
+- [x] The stable SDK (1.4.28) and CLI (1.4.28-R10562.1) match the previous release and both upcoming branches. Recheck the npm and installer channels at candidate time without changing active hosts.
+- [ ] Complete final native and full-suite acceptance on each reviewed revision.
