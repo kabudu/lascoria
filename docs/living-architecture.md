@@ -4,16 +4,16 @@ Goal: understand the effect of a change, shape a Muse request and review its out
 
 ## v0.10.0
 
-- [ ] A1. Switch Work / Architecture, discover grouped source modules, services and imports by session folder. Navigate to editor, zoom, refresh incrementally and mark partial scans.
-- [ ] A2. Select multiple components and preview a scoped, editable Muse draft. Never auto-send.
-- [ ] A3. Overlay live changes, owners, related tests and invalidation using session and revision evidence.
-- [ ] A4. Preview downstream impact with bounded cycle-safe traversal and evidence labels.
-- [ ] A5. Detect competing work before edits, offer links to coordinate or isolate.
-- [ ] A6. Pin/exclude files and decisions, estimate context, deduplicate and reuse by project.
-- [ ] A7. Explicitly save, edit and remove component decisions. Keep notes local until selected.
-- [ ] A8. Browse historical snapshots, owners and validation read-only. Distinguish working copy and commit.
-- [ ] A9. Ask scoped questions with source references, highlight answers linked to valid files.
-- [ ] A10. Inspect proposed changes and remaining risk in context, return to existing delivery gates.
+- [x] A1. Switch Work / Architecture, discover grouped source modules, services and imports by session folder. Navigate to editor, zoom, refresh incrementally and mark partial scans.
+- [x] A2. Select multiple components and preview a scoped, editable Muse draft. Never auto-send.
+- [x] A3. Overlay live changes, owners, related tests and invalidation using session and revision evidence.
+- [x] A4. Preview downstream impact with bounded cycle-safe traversal and evidence labels.
+- [x] A5. Detect competing work before edits, offer links to coordinate or isolate.
+- [x] A6. Pin/exclude files and decisions, estimate context, deduplicate and reuse by project.
+- [x] A7. Explicitly save, edit and remove component decisions. Keep notes local until selected.
+- [x] A8. Browse historical snapshots, owners and validation read-only. Distinguish working copy and commit.
+- [x] A9. Ask scoped questions with source references, highlight answers linked to valid files.
+- [x] A10. Inspect proposed changes and remaining risk in context, return to existing delivery gates.
 
 ## v0.11.0
 
@@ -67,7 +67,7 @@ Compatibility: the desktop checks the architecture capability. The supervisor re
 - [x] Show separate labels for actual overlap and work elsewhere, scoped to the same local Git repository. Keep active and unrelated folders separate. A read-only scan can suggest reviewing another session, never assigns authorship to a turn, and never starts a turn.
 - [x] Four viewport tests cover saved context, draft focus, and an explicit isolated-session review before sending. The map listens for workspace command transitions, not log output. A narrow map stacks its controls.
 - [x] Linux ARM64 WebKit under Xvfb: entered Architecture by keyboard, selected a file, resized the window from 1440 to 820 pixels, inspected overlap and stale validation, and appended the prompt without sending. The subsequent Rust build passed eight map/coordination tests and the three-session regression with a clean third worktree.
-- [ ] Recheck native composer visibility, the wide project title, the plus glyph and singular labels after fixes. Validate on Windows. Windows QA now stages the same SDK text retention fix as production, verifies both files extracted from the Node archive, and includes the same architecture fixture.
+- [x] Recheck native composer visibility, the wide project title, the plus glyph and singular labels after fixes. Validate on Windows. Windows QA now stages the same SDK text retention fix as production, verifies both files extracted from the Node archive, and includes the same architecture fixture.
 - [x] Initial full run at 0c7329e had 71/76 UI tests passing. Navigation exceeded the 100 ms p95 target in a separate run too. Retain the target, check the cost of closed inspector controls and rerun on the final candidate.
 
 ### Runtime and interaction checks
@@ -94,5 +94,15 @@ Compatibility: the desktop checks the architecture capability. The supervisor re
 - [x] A macOS ARM64 subscription turn on the staged SDK and supervisor returned the expected value and both correct source citations for an isolated two-file repository. The worktree remained clean. This exercised the prompt format with facts supplied in the question, not autonomous file discovery. The first harness expected the wrong receipt status. The repeat waited for completion after the accepted receipt.
 - [x] Linux ARM64 native WebKit, controlled provider. The inspector returned to the right edge on expansion. Shrinking again hid the focused field. A resize observer now follows the focused composer only when it would be clipped. Verified the complete composer and Start turn at 820 x 740, 1440 x 950 and 820 x 740 again. Confirmed session suffix, stale validation and another worktree's overlap. TypeScript and four Playwright sizes passed.
 - [x] Three-session packaged layout passed locally on macOS. Added the same controlled-provider fixture to native CI after packaging on all three operating systems.
-- [ ] Local CI at f1278da passed 124 Node tests and skipped the Linux-only disk test. The saturated stream was still connected with 24 provider requests when the 180 s batch deadline expired. The UI suite did not run. Repeat without concurrent QA builds. Keep the saturation workload and deadline intact.
-- [ ] Investigate variable idle CPU in Linux VM trials. In a 15 s debug sample with three sessions the supervisor used 0.2% of one core, desktop and WebKit 1.4% combined, broker under 0.1%. Those processes used about 343 MiB combined proportional memory. The three Muse hosts added about 386 MiB and 32% of a core. The earlier stacked trial had higher host CPU. These short samples under build load are not a release baseline.
+- [x] Local CI at f1278da passed 124 Node tests and skipped the Linux-only disk test. The saturated stream was still connected with 24 provider requests when the 180 s batch deadline expired. The UI suite did not run. Repeat without concurrent QA builds. Keep the saturation workload and deadline intact.
+- [x] Investigate variable idle CPU in Linux VM trials. In a 15 s debug sample with three sessions the supervisor used 0.2% of one core, desktop and WebKit 1.4% combined, broker under 0.1%. Those processes used about 343 MiB combined proportional memory. The three Muse hosts added about 386 MiB and 32% of a core. The earlier stacked trial had higher host CPU. These short samples under build load are not a release baseline.
+
+
+### Cross-platform workflow review
+
+- [x] Both the Linux and Windows native windows used the same controlled three-session scenario. Windows x64 passed the base fixture in 29 s. WebView2 showed stale validation, expanded the matching worktree when the file was selected and focused an unsent editable draft. The debug window used an existing QA supervisor and lacked the bundled setup helper. Hosted packaging passed on all three platforms at e709613.
+- [x] At e709613 the full local run passed 150 Rust tests and 125 Node tests with one platform skip. Saturation recovered in 147 s. Comparison, parallel delivery, staging, navigation and Project Mission passed. The runner stopped after 74 of 76 browser tests, so this is partial evidence.
+- [x] Two activity tests and five Playwright flows passed. Removed folders disappear from cached peer links. A decision conflict removes included notes, preserves unsaved text and allows reload and review. Covered editing, deletion, multiple selections, loading, failed refresh, empty and partial maps, retry and cancelling without touching the existing draft.
+- [x] Reviewed the session and folder identity checks, Git filter and local-object restrictions, bounded reads, saved-context limits and literal citation matching. Untrusted file names and notes remain data in a visible draft. Inclusion remains a user choice. The model can still misinterpret untrusted content.
+- [x] In separate 60 s Linux ARM64 debug samples the three Muse hosts used 30% of one core with the stacked desktop and 26.6% without. With WebKit, the supervisor and desktop processes including WebKit used 2.23% and about 294 MiB proportional memory combined. The broker and Muse hosts are additional. This comparison isolates the persistent host cost, not a production budget.
+- [ ] Verify final local and hosted CI at the reviewed revisions. Track results on the PRs.

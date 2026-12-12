@@ -54,6 +54,14 @@ for (const width of [1440, 640, 1024, 480]) {
           if (a?.operation === 'review/list') return { artifacts: [], evidence: [] };
           if (a?.operation === 'architecture/memory') return memory;
           if (a?.operation === 'architecture/save') {
+            if ((window as any).conflict) {
+              (window as any).conflict = false;
+              memory = {
+                ...memory,
+                revision: memory.revision + 1,
+                decisions: [{ path: 'auth/login.ts', note: 'Updated elsewhere' }],
+              };
+            }
             if (memory.revision !== a.params.revision) throw Error('Conflict');
             memory = {
               revision: memory.revision + 1,
@@ -200,7 +208,31 @@ for (const width of [1440, 640, 1024, 480]) {
     await memory.getByText('Include in prompt').click();
     await expect(prompt).toContainText('Keep cookies local');
     if (width === 640) {
-      await memory.getByText('Included in prompt').click();
+      await memory.getByText('Edit decision').click();
+      const note = memory.getByLabel('Decision for auth/login.ts');
+      await note.fill('Local edit');
+      await page.evaluate(() => {
+        (window as any).conflict = true;
+      });
+      await memory.getByText('Save decision').click();
+      await expect(memory.getByRole('alert')).toBeVisible();
+      await expect(prompt).not.toContainText('Keep cookies local');
+      await memory.getByRole('button', { name: 'Reload' }).click();
+      await expect(memory.getByText('Updated elsewhere')).toBeVisible();
+      await expect(note).toHaveValue('Local edit');
+      await memory.getByText('Save decision').click();
+      await expect(prompt).not.toContainText('Local edit');
+      await memory.getByText('Include in prompt').click();
+      await expect(prompt).toContainText('Local edit');
+      await memory.getByText('Edit decision').click();
+      await memory.getByText('Remove decision').click();
+      await expect(memory.locator('summary')).toContainText('0 decisions');
+      await expect(prompt).not.toContainText('Local edit');
+      await arch.getByRole('button', { name: 'Files', exact: true }).click();
+      await page.locator('.arch-file').filter({ hasText: 'ui/session.tsx' }).click();
+      await expect(prompt).toContainText('ui/session.tsx');
+      await arch.getByRole('button', { name: 'Remove ui/session.tsx' }).click();
+      await expect(prompt).not.toContainText('ui/session.tsx');
       await expect(prompt).not.toContainText('Keep cookies local');
     }
     await page.getByRole('button', { name: 'Add to draft', exact: true }).click();
@@ -233,3 +265,69 @@ for (const width of [1440, 640, 1024, 480]) {
     }
   });
 }
+
+test('Architecture handles failed, empty and partial scans without sending a stale draft', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 520, height: 720 });
+  await page.addInitScript(() => {
+    const status = {
+      pid: 1,
+      version: 'e1:1',
+      features: ['architecture'],
+      commands: [],
+      sessions: [
+        {
+          id: 's',
+          workspace: '/test',
+          generation: 1,
+          lifecycle: 'connected',
+          interruptions: [],
+          state: { current: true, approvals: [], userInputs: [], turns: [], items: [] },
+        },
+      ],
+    };
+    const mock = ((window as any).mapQA = { scans: 0, finish: undefined as any });
+    (window as any).__TAURI_INTERNALS__ = {
+      invoke: async (c: string, a: any) => {
+        if (c === 'connect_supervisor' || a?.operation === 'status') return status;
+        if (a?.operation === 'presentation/get')
+          return { revision: 0, value: { sessionId: 's', canvasControlsCollapsed: false } };
+        if (a?.operation === 'review/list') return { artifacts: [], evidence: [] };
+        if (a?.operation === 'architecture/memory') return { revision: 0, pins: [], decisions: [] };
+        if (a?.operation === 'architecture/read') {
+          mock.scans++;
+          if (mock.scans === 1 || mock.scans === 4) throw Error('unavailable');
+          if (mock.scans === 2)
+            return new Promise((resolve) => {
+              mock.finish = () => resolve({ nodes: [], partial: false });
+            });
+          return { nodes: [{ path: 'entry.ts', links: [], changed: true }], partial: true };
+        }
+        return {};
+      },
+    };
+  });
+  await page.goto('/');
+  await page.locator('#message').fill('Unsent');
+  await page.getByRole('button', { name: 'Architecture', exact: true }).click();
+  const arch = page.locator('.architecture');
+  await expect(arch.getByRole('alert')).toContainText('Couldn’t read');
+  const refresh = arch.getByRole('button', { name: 'Refresh', exact: true });
+  await refresh.click();
+  await expect(arch.getByText('Mapping tracked files…')).toBeVisible();
+  await page.evaluate(() => (window as any).mapQA.finish());
+  await expect(arch.getByText(/No supported source files/)).toBeVisible();
+  await refresh.click();
+  await expect(arch.getByText(/Partial map/)).toBeVisible();
+  await arch.getByRole('button', { name: 'Select entry.ts' }).click();
+  await refresh.click();
+  await expect(arch.getByRole('alert')).toContainText('Refresh failed');
+  const add = arch.getByRole('button', { name: 'Add to draft' });
+  await expect(add).toBeDisabled();
+  await refresh.click();
+  await expect(add).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await expect(arch).not.toBeVisible();
+  await expect(page.locator('#message')).toHaveValue('Unsent');
+});

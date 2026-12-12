@@ -72,6 +72,8 @@ export function ArchitectureMemory({
         change(undefined);
       }
     } catch {
+      // Other windows may have updated or removed a selected decision.
+      include([]);
       fail(true);
     } finally {
       wait(false);
