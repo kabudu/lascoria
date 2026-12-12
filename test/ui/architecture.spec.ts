@@ -311,7 +311,8 @@ test('Architecture handles failed, empty and partial scans without sending a sta
           generation: 1,
           lifecycle: 'connected',
           interruptions: [],
-          state: { current: true, approvals: [], userInputs: [], turns: [], items: [] },
+          // A new session may have no projected history yet.
+          state: { current: true, approvals: [], userInputs: [] },
         },
       ],
     };

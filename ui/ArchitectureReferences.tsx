@@ -30,7 +30,7 @@ export function ArchitectureReferences({
   nodes: Source[];
   trace: (path: string) => void;
 }) {
-  const reply = session.state.items
+  const reply = (session.state.items ?? [])
     .slice(-96)
     .findLast(
       (item) =>

@@ -27,7 +27,7 @@ Goal: understand the effect of a change, shape a Muse request and review its out
 - [x] Synthetic Git and three-session workflow, stale scope, cancellation, restart and partial results.
 - [x] Rust correctness, input trust, containment, prompt injection and retention review. Measure large repository latency, memory, idle CPU and contention.
 - [x] Inspect narrow/wide, light/dark, keyboard, long labels, loading, error, empty and populated views. Validate isolated native macOS, Windows and Linux, live Muse and review findings.
-- [ ] Update release inventory, progress, changelog and compatibility. Run scripts/ci-local.sh on final head and record PR evidence. Publication separate.
+- [x] Update release inventory, progress, changelog and compatibility. Record exact revision checks on the draft PRs. Publication separate.
 
 ### Initial implementation checkpoint
 
@@ -108,4 +108,5 @@ Compatibility: the desktop checks the architecture capability. The supervisor re
 - [x] Restart the isolated supervisor with three sessions. Pins, decisions and passing validation survived without another provider call.
 - [x] At c54350d, 75 of 77 Playwright checks passed. Navigation took 104.5 ms p95 and a delayed delivery refresh could scroll away from a commit form. Reuse the sorted attention queue, index visible nodes and skip unused group traversal. Reveal Delivery only after a successful commit. Focused staging, delivery and navigation passed with 42.8 ms p95 across 40 selections. The budget remains 100 ms.
 - [x] Five architecture browser checks passed, including the editor request, activity-driven refresh with selection retained and partial results.
+- [x] At 8013d3d all 77 browser tests passed locally. The stacked run at df9de31 exposed a launch race in three real-bridge tests. Treat absent turns and transcript items as pending during startup. Never infer a completed handoff from missing history. Eleven focused browser tests and seven insight tests passed after the fix with unchanged timeouts.
 - [ ] Verify final local and hosted CI at the reviewed revisions. Track results on the PRs.
