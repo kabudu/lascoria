@@ -1,3 +1,4 @@
+import { Insights, useInsights } from './Insights';
 import { Architecture } from './Architecture';
 import { ComputerUseSettings, ComputerWindowCard, useComputerUse } from './ComputerUse';
 import {
@@ -458,6 +459,7 @@ export function App() {
       | 'mission'
       | 'stop'
       | 'palette'
+      | 'insights'
       | 'architecture'
       | 'storageCleanup'
       | 'diagnostics'
@@ -780,11 +782,13 @@ export function App() {
         overlapTaskTargets.set(taskKey(target), target);
       }
     }
+  const [mapFolder, setMapFolder] = useState<string>();
   const [attentionWorkspace, setAttentionWorkspace] = useState<
     | {
         sessionId: string;
         folderId?: string;
         jump: number;
+        checkIds?: string[];
         focus?: 'delivery' | 'handoffs' | 'overlap';
         missionIntegration?: boolean;
       }
@@ -1650,6 +1654,7 @@ export function App() {
     target: { sessionId: string; turnId?: string; folderId?: string },
     focus?: 'delivery' | 'handoffs' | 'overlap',
     missionIntegration?: boolean,
+    checkIds?: string[],
   ) {
     const row = status.sessions.find((row) => row.id === target.sessionId);
     if (!row) return;
@@ -1660,6 +1665,7 @@ export function App() {
       sessionId: target.sessionId,
       folderId: target.folderId,
       focus,
+      checkIds,
       missionIntegration,
       jump: (previous?.jump ?? 0) + 1,
     }));
@@ -1783,6 +1789,15 @@ export function App() {
   const decisionKey = firstDecision && JSON.stringify([firstDecision.sessionId, firstDecision.id]);
   const autoOpenAttention = !!decisionKey && collapsedForDecision !== decisionKey;
   const attentionExpanded = autoOpenAttention || !attentionLayout?.collapsed;
+  const canInspect = connected && !!status.features?.includes('architecture');
+  const suggestions = useInsights(
+    session,
+    status,
+    canInspect,
+    modal === 'architecture' || (!!firstDecision && modal !== 'insights'),
+    overlaps,
+    handoffLinks,
+  );
   const inlineDecision = attentionExpanded && decisionSession ? firstDecision : undefined;
   const blockingTargets = new Map<string, string>();
   for (const entry of decisionsWaiting) {
@@ -2516,7 +2531,11 @@ export function App() {
                   <span className="count">{queue.length}</span>
                 </div>
                 {queue.length === 0 ? (
-                  <p className="muted">Nothing needs attention.</p>
+                  <p className="muted">
+                    {suggestions.items.length
+                      ? 'No decisions waiting.'
+                      : 'Nothing needs attention.'}
+                  </p>
                 ) : (
                   <>
                     {inlineDecision && decisionSession && (
@@ -2557,6 +2576,11 @@ export function App() {
                       </details>
                     )}
                   </>
+                )}
+                {!!suggestions.items.length && (
+                  <button className="insight-entry" onClick={() => setModal('insights')}>
+                    Workspace insights <span>{suggestions.items.length} ↗</span>
+                  </button>
                 )}
               </section>
             )}
@@ -2709,6 +2733,7 @@ export function App() {
                   <button
                     onClick={() => {
                       setEditorError('');
+                      setMapFolder(undefined);
                       setModal('architecture');
                     }}
                   >
@@ -3728,6 +3753,11 @@ export function App() {
                         initialFolderId={
                           attentionWorkspace?.sessionId === session.id
                             ? attentionWorkspace.folderId
+                            : undefined
+                        }
+                        checkIds={
+                          attentionWorkspace?.sessionId === session.id
+                            ? attentionWorkspace.checkIds
                             : undefined
                         }
                         revealPullRequest={
@@ -4752,7 +4782,9 @@ export function App() {
                                             ? 'Session model and effort'
                                             : modal === 'storageCleanup'
                                               ? 'Clean up storage'
-                                              : 'Command palette'}
+                                              : modal === 'insights'
+                                                ? 'Workspace insights'
+                                                : 'Command palette'}
           </h2>
           <button onClick={dismissDialog} disabled={storageCleaning} aria-label="Close dialog">
             ×
@@ -5355,8 +5387,39 @@ export function App() {
             onCancel={() => setModal(null)}
           />
         )}
+        {modal === 'insights' &&
+          (canInspect ? (
+            <Insights
+              data={suggestions}
+              label={(target) => {
+                const row = status.sessions.find((s) => s.id === target.sessionId);
+                if (!row) return 'Session unavailable';
+                const folder = row.projectContext?.folders.find((f) => f.id === target.folderId);
+                const name = sessionName(row);
+                const duplicate = status.sessions.some(
+                  (s) => s.id !== row.id && s.lifecycle !== 'archived' && sessionName(s) === name,
+                );
+                return [duplicate ? short(row.id).toUpperCase() + ' · ' + name : name, folder?.name]
+                  .filter(Boolean)
+                  .join(' / ');
+              }}
+              jump={(target, item) => {
+                if (item.kind === 'revision' && target.sessionId === session?.id) {
+                  setMapFolder(target.folderId);
+                  setEditorError('');
+                  setModal('architecture');
+                  return;
+                }
+                dismissDialog();
+                jumpWorkspace(target, item.runs ? undefined : item.focus, undefined, item.runs);
+              }}
+            />
+          ) : (
+            <p role="status">Reconnect to see workspace insights.</p>
+          ))}
         {modal === 'architecture' && session && (
           <Architecture
+            initialFolder={mapFolder}
             editorError={editorError}
             turn={task?.turnId ?? undefined}
             key={session.id}
@@ -5421,12 +5484,14 @@ export function App() {
               <button
                 onClick={() => {
                   setEditorError('');
+                  setMapFolder(undefined);
                   setModal('architecture');
                 }}
               >
                 Explore architecture
               </button>
             )}
+            {canInspect && <button onClick={() => setModal('insights')}>Workspace insights</button>}
             {status.features?.includes('storageCleanup') && (
               <button onClick={() => setModal('storageCleanup')}>Clean up storage…</button>
             )}

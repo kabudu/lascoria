@@ -4,6 +4,8 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+- Open Workspace insights from Attention or the command palette to compare failing checks, see likely impact and find sessions working on the same files.
+
 - Explore inferred local imports from Canvas tools, trace possible impact, pin files and add selected decisions to an editable Muse draft.
 
 ## 0.9.1 - 2026-12-11
