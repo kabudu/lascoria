@@ -879,6 +879,7 @@ export function descendants(nodes: Task[], id: string): Task[] {
  */
 export function groupHidden(nodes: Task[], collapsed: string[] = [], keep: Set<string>) {
   const hidden = new Set<string>();
+  if (!collapsed.length) return hidden;
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const kept = new Set<string>();
   for (const id of keep) {

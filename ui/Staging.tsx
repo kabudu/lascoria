@@ -73,7 +73,7 @@ export function Staging({
   version?: number;
   /** Bumped to open the commit form, from the delivery step. */
   commitRequest?: number;
-  onChanged?: () => void;
+  onChanged?: (committed: boolean) => void;
 }) {
   const [changes, setChanges] = useState<Json>(null);
   const [loading, setLoading] = useState(false);
@@ -178,7 +178,7 @@ export function Staging({
     });
     // Whatever happened, show the index as it is now.
     await load(result?.status !== 'applied');
-    onChanged?.();
+    onChanged?.(false);
     if (result?.status === 'rejected') setError(result.error?.message ?? 'Nothing was changed.');
     else if (result && result.status !== 'applied')
       setError('The outcome is unknown. The view below shows the index as it is now.');
@@ -344,7 +344,7 @@ export function Staging({
                 });
                 if (result?.status === 'applied') setCommitting(false);
                 await load();
-                onChanged?.();
+                onChanged?.(result?.status === 'applied');
                 if (result?.status === 'rejected')
                   setError(result.error?.message ?? 'Nothing was committed.');
                 else if (result && result.status !== 'applied')

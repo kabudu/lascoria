@@ -93,7 +93,7 @@ export function Workspace({
   const [discarding, setDiscarding] = useState<Json[] | null>(null);
   // Each panel reloads after the other changes the index, never after its own change: a
   // second reload could silently refresh a view the user is about to act on.
-  const [deliveryVersion, setDeliveryVersion] = useState(0);
+  const [deliveryVersion, setDeliveryVersion] = useState<{ committed: boolean }>();
   const [stagingVersion, setStagingVersion] = useState(0);
   const [commitRequest, setCommitRequest] = useState(0);
   const generation = useRef(0);
@@ -286,7 +286,7 @@ export function Workspace({
           mutate={mutate}
           version={stagingVersion}
           commitRequest={commitRequest}
-          onChanged={() => setDeliveryVersion((v) => v + 1)}
+          onChanged={(committed) => setDeliveryVersion({ committed })}
         />
       )}
       {removed && (

@@ -1082,4 +1082,4 @@ The [two-milestone checklist](browser-reproduction-roadmap.md) records feature a
 
 ## Architecture foundations
 
-The [implementation checklist](living-architecture.md) tracks the initial scoped inventory and prompt flow, validation and outstanding work.
+The [implementation checklist](living-architecture.md) tracks scoped maps, opt-in context, evidence and cross-session navigation. It records the isolated Muse citation trial, cross-platform desktop checks, restart, bounded scan and idle resource measurements. The draft PRs track final revision checks.

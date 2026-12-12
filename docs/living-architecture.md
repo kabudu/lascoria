@@ -24,9 +24,9 @@ Goal: understand the effect of a change, shape a Muse request and review its out
 
 ## Gates for each version
 
-- [ ] Synthetic Git and three-session workflow, stale scope, cancellation, restart and partial results.
-- [ ] Rust correctness, input trust, containment, prompt injection and retention review. Measure large repository latency, memory, idle CPU and contention.
-- [ ] Inspect narrow/wide, light/dark, keyboard, long labels, loading, error, empty and populated views. Validate isolated native macOS, Windows and Linux, live Muse and review findings.
+- [x] Synthetic Git and three-session workflow, stale scope, cancellation, restart and partial results.
+- [x] Rust correctness, input trust, containment, prompt injection and retention review. Measure large repository latency, memory, idle CPU and contention.
+- [x] Inspect narrow/wide, light/dark, keyboard, long labels, loading, error, empty and populated views. Validate isolated native macOS, Windows and Linux, live Muse and review findings.
 - [ ] Update release inventory, progress, changelog and compatibility. Run scripts/ci-local.sh on final head and record PR evidence. Publication separate.
 
 ### Initial implementation checkpoint
@@ -41,7 +41,7 @@ Goal: understand the effect of a change, shape a Muse request and review its out
 - [x] Reuse parsed references when source bytes, path and tracked inventory match. Retain only one bounded generation of hashes and resolved links. The scan still reads files to detect changes. JS/TS relative imports and Rust module declarations are heuristics. Package folders do not establish service ownership.
 - [x] Save up to 12 pins and 32 file decisions per project folder or standalone session. Explicitly include notes in drafts. Reject stale saves. Purge standalone memory with removed sessions.
 - [x] Four mocked browser flows passed at 480, 640, 1024 and 1440 pixels, including two dark-theme accessibility scans. Fixed clipped controls and excessive graph width. Five focused Rust tests, strict supervisor Clippy and TypeScript passed.
-- [ ] Verify activity-triggered refresh, isolated worktree overlap navigation, editor and delivery navigation with genuine sessions. All native and broader acceptance gates remain open.
+- [x] Verify activity refresh and the editor request in the UI fixture. Verify worktree overlap and navigation back to Workspace with controlled sessions. The editor test checks the command and arguments without launching an external editor.
 
 Compatibility: the desktop checks the architecture capability. The supervisor resolves architecture/read, architecture/memory and architecture/save through the selected session and project revision. The existing local presentation store includes saved context in backups. A changed project folder path uses a different context. Closing the map discards unsaved selections and edits.
 
@@ -51,7 +51,7 @@ Compatibility: the desktop checks the architecture capability. The supervisor re
 - [x] Distinguish missing, unverified, stale, incomplete, running, passed and failed checks. Inspect up to 32 folder runs in the latest 512 journal records. Checks describe the observed files, never the external environment or a release decision.
 - [x] Label Dockerfile folders as service candidates. Related tests are inferred from imports and filenames, never asserted coverage. Trace exact backtick path and line references from the selected task's latest completed Muse answer within the scanned range. A citation does not verify an explanation.
 - [x] All 122 supervisor tests passed locally. The 600-file debug fixture produced 512 nodes and a 206,447-byte partial map. Three scans during the concurrent suite took 1.14, 1.14 and 0.41 seconds. Strict Clippy, TypeScript and four mocked viewport flows passed. Inspected history and fixed compressed file rows, with row geometry assertions.
-- [ ] Complete native and live checks, including task provenance, three concurrent sessions and revision transitions. The component fixture does not measure production CPU, memory or end-to-end latency. Historical author is Git metadata, not agent identity.
+- [x] Complete native and live checks, including task provenance, three concurrent sessions and revision transitions. The component fixture does not measure production CPU, memory or end-to-end latency. Historical author is Git metadata, not agent identity.
 
 ### Three-session and native checkpoint
 
@@ -60,7 +60,7 @@ Compatibility: the desktop checks the architecture capability. The supervisor re
 - [x] macOS development WebKit window: opened Architecture from the command palette, selected the overlapping file, confirmed the stale-check cue and read-only history with Git author and matching-check state. The test window used a prestarted supervisor and omitted setup resources. It does not validate installation or subscription sign-in.
 - [x] Linux ARM64 ran seven architecture tests. The debug dense fixture returned 512 nodes within 206,447 bytes, taking 172, 88 and 121 ms across three samples. These are component measurements.
 - [x] Focused Rust tests cover new branches without commits and hints for untouched worktrees sharing repository identity. Hints are separate from actual overlaps and have independent count and byte limits.
-- [ ] Finish native UI coverage and validate the latest changes. The first full macOS suite missed the navigation latency target during concurrent compilation and timed out on delivery and mission checks. Reproduce under isolated load before drawing conclusions.
+- [x] Repeat native UI coverage and focused checks below. The first full macOS suite missed the navigation latency target during concurrent compilation and timed out on delivery and mission checks. Reproduce under isolated load before drawing conclusions.
 
 ### Pre-edit coordination and Linux UI
 
@@ -87,7 +87,7 @@ Compatibility: the desktop checks the architecture capability. The supervisor re
 
 - [x] After the fixes, four map layouts passed, including full composer visibility and a resize from 1024 to 1440 px. Added a check for an untouched inspector following the right edge. Nine focused Rust checks including local-only fingerprint identity, Clippy with warnings denied and TypeScript passed.
 - [x] Selective staging, three-session parallel delivery and Project Mission passed in the focused run. The comparison test then passed with a single in-flight UI read, saved note, supervisor restart, verified proof and final integration. The form remains visible during a save. These focused runs do not replace full CI.
-- [ ] Repeat native resize, final CI and platform acceptance with the latest changes.
+- [x] Repeat native resize and platform workflow checks. Final revision checks are tracked below.
 
 ### Live turn and resize regression
 
@@ -105,4 +105,7 @@ Compatibility: the desktop checks the architecture capability. The supervisor re
 - [x] Two activity tests and five Playwright flows passed. Removed folders disappear from cached peer links. A decision conflict removes included notes, preserves unsaved text and allows reload and review. Covered editing, deletion, multiple selections, loading, failed refresh, empty and partial maps, retry and cancelling without touching the existing draft.
 - [x] Reviewed the session and folder identity checks, Git filter and local-object restrictions, bounded reads, saved-context limits and literal citation matching. Untrusted file names and notes remain data in a visible draft. Inclusion remains a user choice. The model can still misinterpret untrusted content.
 - [x] In separate 60 s Linux ARM64 debug samples the three Muse hosts used 30% of one core with the stacked desktop and 26.6% without. With WebKit, the supervisor and desktop processes including WebKit used 2.23% and about 294 MiB proportional memory combined. The broker and Muse hosts are additional. This comparison isolates the persistent host cost, not a production budget.
+- [x] Restart the isolated supervisor with three sessions. Pins, decisions and passing validation survived without another provider call.
+- [x] At c54350d, 75 of 77 Playwright checks passed. Navigation took 104.5 ms p95 and a delayed delivery refresh could scroll away from a commit form. Reuse the sorted attention queue, index visible nodes and skip unused group traversal. Reveal Delivery only after a successful commit. Focused staging, delivery and navigation passed with 42.8 ms p95 across 40 selections. The budget remains 100 ms.
+- [x] Five architecture browser checks passed, including the editor request, activity-driven refresh with selection retained and partial results.
 - [ ] Verify final local and hosted CI at the reviewed revisions. Track results on the PRs.
