@@ -341,7 +341,7 @@ fn fingerprint_files(root: &Path, head: &str, names: &str, with_head: bool) -> R
             "Workspace contains a non-regular or external file"
         );
         let mut bytes = Vec::new();
-        std::fs::File::open(&path)?
+        open_contained(root, &path)?
             .take(1024 * 1024 + 1)
             .read_to_end(&mut bytes)?;
         total += bytes.len();

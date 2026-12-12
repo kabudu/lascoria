@@ -92,6 +92,7 @@ fn drivers(bytes: &[u8]) -> Result<BTreeSet<String>> {
 #[derive(Default, Clone, Copy)]
 pub struct Options<'a> {
     pub read_only: bool,
+    pub local_objects: bool,
     pub input: Option<&'a [u8]>,
     pub index_file: Option<&'a Path>,
     pub literal_pathspecs: bool,
@@ -150,6 +151,9 @@ pub async fn run_with_limit(
                 ensure!(budget <= 8192, "Git filter policy exceeds argument budget");
                 command.arg("-c").arg(entry);
             }
+        }
+        if options.local_objects {
+            command.env("GIT_NO_LAZY_FETCH","1").env("GIT_NO_REPLACE_OBJECTS","1").env("GIT_ALLOW_PROTOCOL","");
         }
         command.args(args);
         if read_only { command.env("GIT_OPTIONAL_LOCKS", "0"); }

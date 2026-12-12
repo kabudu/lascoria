@@ -41,6 +41,14 @@ Goal: understand the effect of a change, shape a Muse request and review its out
 - [x] Reuse parsed references when source bytes, path and tracked inventory match. Retain only one bounded generation of hashes and resolved links. The scan still reads files to detect changes. JS/TS relative imports and Rust module declarations are heuristics. Package folders do not establish service ownership.
 - [x] Save up to 12 pins and 32 file decisions per project folder or standalone session. Explicitly include notes in drafts. Reject stale saves. Purge standalone memory with removed sessions.
 - [x] Four mocked browser flows passed at 480, 640, 1024 and 1440 pixels, including two dark-theme accessibility scans. Fixed clipped controls and excessive graph width. Five focused Rust tests, strict supervisor Clippy and TypeScript passed.
-- [ ] Verify activity-triggered refresh, isolated worktree overlap navigation, editor and delivery navigation with genuine sessions. Add service discovery, revision evidence, history and grounded answer navigation. All native and broader acceptance gates remain open.
+- [ ] Verify activity-triggered refresh, isolated worktree overlap navigation, editor and delivery navigation with genuine sessions. All native and broader acceptance gates remain open.
 
 Compatibility: the desktop checks the architecture capability. The supervisor resolves architecture/read, architecture/memory and architecture/save through the selected session and project revision. The existing local presentation store includes saved context in backups. A changed project folder path uses a different context. Closing the map discards unsaved selections and edits.
+
+### Revision and answer checkpoint
+
+- [x] Read up to 20 recent first-parent commits without checkout. Show Git author, changed files still present, links and recent checks for matching file fingerprints. Reject arbitrary revision expressions. A real two-commit fixture preserved HEAD and uncommitted edits.
+- [x] Distinguish missing, unverified, stale, incomplete, running, passed and failed checks. Inspect up to 32 folder runs in the latest 512 journal records. Checks describe the observed files, never the external environment or a release decision.
+- [x] Label Dockerfile folders as service candidates. Related tests are inferred from imports and filenames, never asserted coverage. Trace exact backtick path and line references from the selected task's latest completed Muse answer within the scanned range. A citation does not verify an explanation.
+- [x] All 122 supervisor tests passed locally. The 600-file debug fixture produced 512 nodes and a 206,447-byte partial map. Three scans during the concurrent suite took 1.14, 1.14 and 0.41 seconds. Strict Clippy, TypeScript and four mocked viewport flows passed. Inspected history and fixed compressed file rows, with row geometry assertions.
+- [ ] Complete native and live checks, including task provenance, three concurrent sessions and revision transitions. The component fixture does not measure production CPU, memory or end-to-end latency. Historical author is Git metadata, not agent identity.

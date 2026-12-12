@@ -1,6 +1,8 @@
 import { useState } from 'react';
 
 export type Source = {
+  service?: string | null;
+  lines?: number;
   package?: string | null;
   path: string;
   changed: boolean;
@@ -12,6 +14,7 @@ type Props = {
   selected: string[];
   affected: Set<string>;
   collisions: Set<string>;
+  historical?: boolean;
   pivot: string;
   focus: (path: string) => void;
   toggle: (path: string) => void;
@@ -27,6 +30,7 @@ export function ArchitectureMap({
   selected,
   affected,
   collisions,
+  historical,
   pivot,
   focus,
   toggle,
@@ -55,8 +59,8 @@ export function ArchitectureMap({
         <button
           className="arch-pick"
           title={path}
-          aria-label={'Select ' + path}
-          aria-pressed={chosen}
+          aria-label={(historical ? 'Inspect ' : 'Select ') + path}
+          aria-pressed={historical ? primary : chosen}
           disabled={!chosen && selected.length >= 12}
           onClick={() => toggle(path)}
         >
@@ -73,7 +77,7 @@ export function ArchitectureMap({
           </small>
           <strong>{short(path)}</strong>
         </button>
-        {!primary && (
+        {!primary && !historical && (
           <button
             className="arch-focus"
             aria-label={'Trace ' + path}
@@ -162,8 +166,10 @@ export function ArchitectureMap({
           ),
       )}
       <small>
-        Select files to ask Muse. Use ◎ to trace a neighbour. Links are inferred from imports and
-        module declarations.
+        {historical
+          ? 'Choose a file to trace its connections.'
+          : 'Select files to ask Muse. Use ◎ to trace a neighbour.'}{' '}
+        Links are inferred from imports and module declarations.
       </small>
     </section>
   );

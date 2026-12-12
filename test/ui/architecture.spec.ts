@@ -25,7 +25,16 @@ for (const width of [1440, 640, 1024, 480]) {
               approvals: [],
               userInputs: [],
               turns: [{ turnId: 't1', terminal: 'completed' }],
-              items: [],
+              items: [
+                {
+                  kind: 'agentMessage',
+                  status: 'completed',
+                  itemId: 'a',
+                  revision: 1,
+                  turnId: 't1',
+                  text: 'See `ui/session.tsx:4`, `ui/session.tsx:999`, `../../escape.ts:2`.',
+                },
+              ],
             },
           },
         ],
@@ -56,6 +65,12 @@ for (const width of [1440, 640, 1024, 480]) {
           if (a?.operation === 'architecture/read')
             return {
               partial: false,
+              history: [
+                { id: 'a'.repeat(40), author: 'Author A', title: 'Refactor login', at: 1700001000 },
+                { id: 'b'.repeat(40), author: 'Author B', title: 'Add sessions', at: 1700000000 },
+              ],
+              commit: a.params.commit,
+              validation: { state: a.params.commit ? 'passed' : 'stale' },
               nodes: [
                 {
                   path: 'auth/login.ts',
@@ -74,6 +89,7 @@ for (const width of [1440, 640, 1024, 480]) {
                   : []),
                 {
                   path: 'ui/session.tsx',
+                  lines: 9,
                   changed: false,
                   links: [{ path: 'auth/login.ts', line: 4 }],
                 },
@@ -89,6 +105,26 @@ for (const width of [1440, 640, 1024, 480]) {
     await page.locator('#message').fill('Original draft');
     await button.click();
     await page.getByRole('button', { name: 'Select auth/login.ts' }).click();
+    const arch = page.locator('.architecture');
+    await expect(arch.getByText('Files changed since check')).toBeVisible();
+    await arch.getByRole('button', { name: 'History', exact: true }).click();
+    await expect(arch.getByText('Check passed')).toBeVisible();
+    await arch.getByLabel('View commit').selectOption('b'.repeat(40));
+    await expect(arch.getByText(/Read only · Author B/)).toBeVisible();
+    await expect(arch.getByRole('button', { name: 'Add to draft' })).toHaveCount(0);
+    await expect(arch.getByRole('button', { name: 'Review workspace changes' })).toHaveCount(0);
+    const rows = arch.locator('.arch-history-files button');
+    const first = await rows.first().boundingBox();
+    const second = await rows.nth(1).boundingBox();
+    expect(first!.width).toBeGreaterThan(200);
+    expect(first!.height).toBeLessThan(80);
+    expect(second!.y).toBeGreaterThanOrEqual(first!.y + first!.height);
+    await page.screenshot({ path: info.outputPath('history.png') });
+    await arch.getByRole('button', { name: /Working copy/ }).click();
+    await expect(arch.getByRole('button', { name: 'Select auth/login.ts' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     if (width === 1024 || width === 480) {
       await page.screenshot({ path: info.outputPath('architecture.png') });
       await expect(page.locator('.arch-side.side-0 .arch-node')).toHaveCount(3);
@@ -117,7 +153,12 @@ for (const width of [1440, 640, 1024, 480]) {
       expect(report.violations.map((v) => [v.id, v.nodes.map((n) => n.target)])).toEqual([]);
       return;
     }
-    await page.getByRole('button', { name: 'Trace ui/session.tsx' }).click();
+    await page.getByText('Muse references · 1').click();
+    await page.getByRole('button', { name: 'Trace ui/session.tsx:4' }).click();
+    await expect(page.getByRole('button', { name: /Trace .*999|Trace .*escape/ })).toHaveCount(0);
+    await page.getByText('Muse references · 1').click();
+    await page.getByRole('button', { name: 'Trace auth/login.ts', exact: true }).click();
+    await page.getByRole('button', { name: 'Trace ui/session.tsx', exact: true }).click();
     await expect(page.locator('.arch-center')).toContainText('session.tsx');
     if (width > 760) {
       await page.locator('.architecture').getByRole('button', { name: 'Zoom in' }).click();

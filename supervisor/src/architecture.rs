@@ -12,6 +12,7 @@ use std::{
 };
 use tokio::sync::Semaphore;
 
+mod history;
 static SCAN: Semaphore = Semaphore::const_new(1);
 const EXT: &[&str] = &[
     "ts", "tsx", "js", "jsx", "mjs", "rs", "py", "go", "vue", "svelte",
@@ -27,23 +28,91 @@ pub async fn read(db: &SharedDb, p: &Value) -> Result<Value> {
     workspace::check_trusted_root(&scoped)?;
     let root =
         std::path::PathBuf::from(scoped["workspace"].as_str().context("Workspace required")?);
-    let run = |args| git::run(&root, args, Duration::from_secs(4), true);
-    let names = run(&["ls-files", "-z", "--cached"]).await?;
-    let changes = run(&[
-        "diff",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--name-only",
-        "-z",
-        "HEAD",
-        "--",
-    ])
-    .await?;
-    tokio::task::spawn_blocking(move || {
-        let _lease = lease;
-        inventory(&root, &names, &changes)
-    })
-    .await?
+    // Windows handle paths use the extended canonical prefix. Retain it for
+    // containment checks, while Git simplifies the working directory itself.
+    let canonical = std::fs::canonicalize(&root)?;
+    ensure!(
+        dunce::simplified(&canonical) == root,
+        "Workspace moved during scan"
+    );
+    let root = canonical;
+    let timeline = history::commits(&root).await?;
+    let selected = p["commit"].as_str();
+    ensure!(
+        p["commit"].is_null()
+            || selected.is_some_and(|hash| timeline.iter().any(|entry| entry["id"] == hash)),
+        "Choose a recent commit in this repository"
+    );
+    let checks = history::checks(
+        &db.lock().unwrap(),
+        row["id"].as_str().context("Session ID missing")?,
+        p["folderId"].as_str(),
+    )?;
+    let (mut result, validation) = if let Some(commit) = selected {
+        let tree = history::tree(&root, commit, !checks.is_empty()).await?;
+        let state = history::validation(&checks, tree.fingerprint.as_deref(), true);
+        let map = tokio::task::spawn_blocking(move || {
+            let _lease = lease;
+            let mut map = index(
+                &root,
+                &tree.names,
+                &tree.changed,
+                &mut Index::new(),
+                Some(&tree.files),
+            )?;
+            if tree.partial {
+                map["partial"] = json!(true);
+            }
+            Ok::<Value, anyhow::Error>(map)
+        })
+        .await??;
+        (map, state)
+    } else {
+        let run = |args| {
+            git::run_with(
+                &root,
+                args,
+                Duration::from_secs(4),
+                git::Options {
+                    read_only: true,
+                    local_objects: true,
+                    ..Default::default()
+                },
+            )
+        };
+        let names = run(&["ls-files", "-z", "--cached"]).await?;
+        let changes = run(&[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--name-only",
+            "-z",
+            "HEAD",
+            "--",
+        ])
+        .await?;
+        let files = if checks.is_empty() {
+            None
+        } else {
+            workspace::files_fingerprint(&root).await.ok()
+        };
+        let state = history::validation(&checks, files.as_deref(), false);
+        let map = tokio::task::spawn_blocking(move || {
+            let _lease = lease;
+            inventory(&root, &names, &changes)
+        })
+        .await??;
+        (map, state)
+    };
+    ensure!(
+        scope(&db.lock().unwrap(), p)? == row,
+        "Session changed. Refresh the map."
+    );
+    result["history"] = json!(timeline);
+    result["commit"] = json!(selected);
+    result["validation"] = validation;
+    result["observedAtMillis"] = json!(crate::db::now_ms());
+    Ok(result)
 }
 
 fn valid(path: &str) -> bool {
@@ -120,6 +189,9 @@ fn module<'a>(paths: &BTreeSet<&'a str>, source: &str, text: &str) -> Option<&'a
 
 fn references(paths: &BTreeSet<&str>, path: &str, bytes: &[u8]) -> (Vec<Value>, bool) {
     let mut links = Vec::new();
+    if path.ends_with(".py") || path.ends_with(".go") {
+        return (links, false);
+    }
     let Ok(body) = std::str::from_utf8(bytes) else {
         return (links, true);
     };
@@ -158,15 +230,22 @@ fn references(paths: &BTreeSet<&str>, path: &str, bytes: &[u8]) -> (Vec<Value>, 
 }
 fn inventory(root: &Path, names: &[u8], changes: &[u8]) -> Result<Value> {
     let mut previous = std::mem::take(&mut *LAST.lock().unwrap());
-    let result = index(root, names, changes, &mut previous);
+    let result = index(root, names, changes, &mut previous, None);
     *LAST.lock().unwrap() = previous;
     result
 }
-fn index(root: &Path, names: &[u8], changes: &[u8], previous: &mut Index) -> Result<Value> {
+fn index(
+    root: &Path,
+    names: &[u8],
+    changes: &[u8],
+    previous: &mut Index,
+    historical: Option<&BTreeMap<String, Vec<u8>>>,
+) -> Result<Value> {
     let mut next = Index::new();
     let mut seed = Sha256::new();
     seed.update(names);
     let mut packages = BTreeSet::new();
+    let mut services = BTreeSet::new();
     let mut partial = false;
     let mut paths = BTreeSet::new();
     for raw in names.split(|b| *b == 0) {
@@ -174,6 +253,12 @@ fn index(root: &Path, names: &[u8], changes: &[u8], previous: &mut Index) -> Res
             partial = true;
             continue;
         };
+        if services.len() < LIMIT
+            && (path == "Dockerfile" || path.ends_with("/Dockerfile"))
+            && valid(path)
+        {
+            services.insert(path.rsplit_once('/').map_or("", |(dir, _)| dir));
+        }
         if let Some((
             dir,
             "package.json" | "Cargo.toml" | "go.mod" | "pyproject.toml" | "Dockerfile",
@@ -202,22 +287,33 @@ fn index(root: &Path, names: &[u8], changes: &[u8], previous: &mut Index) -> Res
     let dirty: BTreeSet<_> = changes.split(|b| *b == 0).collect();
     let mut nodes = Vec::new();
     let mut budget = 8 * 1024 * 1024u64;
+    let mut output_budget = 800_000usize;
     for path in &paths {
         let mut bytes = Vec::new();
         let cap = budget.min(65537);
         let mut links = Vec::new();
         let file = root.join(path);
 
-        if !path.ends_with(".py") && !path.ends_with(".go") {
-            let read = cap > 0
-                && workspace::open_contained(root, &file)
-                    .and_then(|f| Ok(f.take(cap).read_to_end(&mut bytes)?))
-                    .is_ok();
+        let mut lines = 0;
+        {
+            let read = if let Some(files) = historical {
+                files.get(*path).is_some_and(|data| {
+                    bytes.extend_from_slice(&data[..data.len().min(cap as usize)]);
+                    cap > 0
+                })
+            } else {
+                cap > 0
+                    && workspace::open_contained(root, &file)
+                        .and_then(|f| Ok(f.take(cap).read_to_end(&mut bytes)?))
+                        .is_ok()
+            };
             budget -= bytes.len() as u64;
             if !read {
                 partial = true;
             } else {
                 partial |= bytes.len() as u64 == cap;
+                lines = bytes.iter().filter(|b| **b == b'\n').count()
+                    + usize::from(!bytes.is_empty() && !bytes.ends_with(b"\n"));
                 let key: [u8; 32] = seed
                     .clone()
                     .chain_update(path.as_bytes())
@@ -236,15 +332,21 @@ fn index(root: &Path, names: &[u8], changes: &[u8], previous: &mut Index) -> Res
         let package = path
             .rmatch_indices('/')
             .find_map(|(i, _)| packages.get(&path[..i]));
-        nodes.push(json!({"path":path,"package":package,"changed":dirty.contains(path.as_bytes()),"links":links}));
+        let service = path
+            .rmatch_indices('/')
+            .find_map(|(i, _)| services.get(&path[..i]))
+            .or_else(|| services.get(""));
+        let node = json!({"path":path,"lines":lines,"service":service,"package":package,"changed":dirty.contains(path.as_bytes()),"links":links});
+        let Some(remaining) = output_budget.checked_sub(serde_json::to_vec(&node)?.len() + 1)
+        else {
+            partial = true;
+            break;
+        };
+        output_budget = remaining;
+        nodes.push(node);
     }
     *previous = next;
-    let out = json!({"nodes":nodes,"partial":partial});
-    ensure!(
-        serde_json::to_vec(&out)?.len() < 900_000,
-        "Map exceeds the response limit"
-    );
-    Ok(out)
+    Ok(json!({"nodes":nodes,"partial":partial}))
 }
 
 #[cfg(test)]
@@ -254,25 +356,62 @@ mod tests {
     fn incremental_scan_invalidates_links() -> Result<()> {
         let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(root.join("core"))?;
-        let root = dunce::canonicalize(root)?;
+        let root = std::fs::canonicalize(root)?;
         let file = root.join("core/lib.rs");
         std::fs::write(&file, "pub mod auth;")?;
         std::fs::write(root.join("core/auth.rs"), "")?;
         let mut cache = Index::new();
-        let names = b"core/Cargo.toml\0core/lib.rs\0core/auth.rs\0";
-        let first = index(&root, names, b"", &mut cache)?;
-        let repeated = index(&root, names, b"", &mut cache)?;
-        let removed = index(&root, b"core/lib.rs\0", b"", &mut cache)?;
+        let names = b"core/Cargo.toml\0core/Dockerfile\0core/lib.rs\0core/auth.rs\0";
+        let first = index(&root, names, b"", &mut cache, None)?;
+        let repeated = index(&root, names, b"", &mut cache, None)?;
+        let removed = index(&root, b"core/lib.rs\0", b"", &mut cache, None)?;
         std::fs::write(&file, "pub mod data;")?;
-        let edited = index(&root, names, b"core/lib.rs\0", &mut cache)?;
+        let edited = index(&root, names, b"core/lib.rs\0", &mut cache, None)?;
         std::fs::remove_dir_all(&root)?;
         assert_eq!(first, repeated);
         assert_eq!(first["nodes"][1]["package"], "core");
+        assert_eq!(first["nodes"][1]["service"], "core");
+        assert_eq!(first["nodes"][1]["lines"], 1);
         assert_eq!(first["nodes"][1]["links"][0]["path"], "core/auth.rs");
         assert_eq!(removed["nodes"][0]["links"], json!([]));
         assert_eq!(edited["nodes"][1]["links"], json!([]));
         Ok(())
     }
+    #[test]
+    fn dense_map_is_bounded_and_incremental() -> Result<()> {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&root)?;
+        let root = std::fs::canonicalize(root)?;
+        let result = (|| -> Result<()> {
+            let mut files = Vec::new();
+            let mut source = String::new();
+            for i in 0..12 {
+                source.push_str(&format!("import './m{i}';\n"))
+            }
+            source.push_str(&"// test\n".repeat(500));
+            for i in 0..600 {
+                let name = format!("m{i}.ts");
+                std::fs::write(root.join(&name), &source)?;
+                files.extend_from_slice(name.as_bytes());
+                files.push(0);
+            }
+            let mut cache = Index::new();
+            for pass in 0..3 {
+                let start = std::time::Instant::now();
+                let map = index(&root, &files, b"", &mut cache, None)?;
+                let elapsed = start.elapsed();
+                let bytes = serde_json::to_vec(&map)?.len();
+                eprintln!("dense map {pass}: {elapsed:?}, {bytes} bytes");
+                assert_eq!(map["partial"], true);
+                assert_eq!(map["nodes"].as_array().unwrap().len(), LIMIT);
+                assert!(bytes < 810_000 && cache.len() <= LIMIT);
+            }
+            Ok(())
+        })();
+        std::fs::remove_dir_all(root)?;
+        result
+    }
+
     #[test]
     fn containment_and_resolution() {
         let paths = BTreeSet::from(["ui/a.ts", "ui/sub/index.tsx"]);
@@ -291,7 +430,7 @@ mod tests {
     fn source_is_local_and_imports_have_evidence() -> Result<()> {
         let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir(&root)?;
-        let root = dunce::canonicalize(root)?;
+        let root = std::fs::canonicalize(root)?;
         std::fs::write(
             root.join("a.ts"),
             "// sensitive fixture\nimport { x } from './b';",
@@ -312,11 +451,20 @@ mod tests {
 
 fn scope(db: &crate::db::Db, p: &Value) -> Result<Value> {
     let id = p["sessionId"].as_str().context("Select a session")?;
-    let row = db.get("sessions", id)?.context("Session unavailable")?;
-    ensure!(
-        row["lifecycle"] != "archived" && row["workspaceDiscarded"] != true,
-        "Select an open session"
-    );
+    // Project only the fields needed for authority. Never clone the transcript on a scan.
+    let raw: String =
+        db.0.query_row(
+            "SELECT json_object('id',id,'workspace',json_extract(value,'$.workspace'),
+        'projectContext',json_extract(value,'$.projectContext'),
+        'managedWorkspace',json_extract(value,'$.managedWorkspace'),
+        'managedWorkspaces',json_extract(value,'$.managedWorkspaces'))
+        FROM sessions WHERE id=?1 AND json_extract(value,'$.lifecycle')!='archived'
+        AND COALESCE(json_extract(value,'$.workspaceDiscarded'),0)=0",
+            [id],
+            |r| r.get(0),
+        )
+        .context("Select an open session")?;
+    let row: Value = serde_json::from_str(&raw)?;
     if row["projectContext"].is_object() {
         ensure!(
             p["folderId"].is_string() && p["projectRevision"] == row["projectContext"]["revision"],
@@ -412,7 +560,7 @@ mod memory_tests {
     fn isolation_and_concurrent_edits() -> Result<()> {
         let db = crate::db::Db::open(Path::new(":memory:"))?;
         for (id, root) in [("a", "one"), ("b", "one"), ("c", "two")] {
-            db.put("sessions",id,&json!({"projectContext":{"id":"project","revision":1,"folders":[{"id":"app","path":root}]}}))?;
+            db.put("sessions",id,&json!({"lifecycle":"connected","projectContext":{"id":"project","revision":1,"folders":[{"id":"app","path":root}]}}))?;
         }
         let mut p = json!({"sessionId":"a","folderId":"app","projectRevision":1,"pins":["a.ts"],"decisions":[{"path":"a.ts","note":"Keep this local"}],"revision":0});
         let saved = memory(&db, &p, true)?;

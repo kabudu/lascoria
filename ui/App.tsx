@@ -2689,7 +2689,14 @@ export function App() {
               </div>
               <div className="canvas-tools" hidden={!!prefs.canvasControlsCollapsed}>
                 {session && status.features?.includes('architecture') && (
-                  <button onClick={() => setModal('architecture')}>Architecture</button>
+                  <button
+                    onClick={() => {
+                      setEditorError('');
+                      setModal('architecture');
+                    }}
+                  >
+                    Architecture
+                  </button>
                 )}
                 {status.features?.includes('relayMap') && (
                   <button
@@ -5320,6 +5327,8 @@ export function App() {
         )}
         {modal === 'architecture' && session && (
           <Architecture
+            editorError={editorError}
+            turn={task?.turnId ?? undefined}
             key={session.id}
             session={session}
             sessions={status.sessions}
@@ -5352,6 +5361,16 @@ export function App() {
         )}
         {modal === 'palette' && (
           <>
+            {session && status.features?.includes('architecture') && (
+              <button
+                onClick={() => {
+                  setEditorError('');
+                  setModal('architecture');
+                }}
+              >
+                Explore architecture
+              </button>
+            )}
             {status.features?.includes('storageCleanup') && (
               <button onClick={() => setModal('storageCleanup')}>Clean up storage…</button>
             )}
