@@ -110,6 +110,28 @@ const text = (value: Json) => (typeof value === 'string' ? value : JSON.stringif
 const short = (value: string) => value.slice(-8);
 const readBrowserSetup = (sessionId: string) => request('browserSetupRead', { sessionId });
 
+function revealComposer(field: HTMLTextAreaElement) {
+  const panel = field.closest('.panel-content');
+  const form = field.form;
+  const target = form && panel && form.offsetHeight + 12 <= panel.clientHeight ? form : field;
+  target.scrollIntoView({ block: 'center' });
+}
+
+// WebKit can shrink the inspector after focus has settled. Only follow the
+// focused field, never scroll a transcript just because the user is reading it.
+function observeComposer(field: HTMLTextAreaElement | null) {
+  const panel = field?.closest('.panel-content');
+  if (!field || !panel) return;
+  const observer = new ResizeObserver(() => {
+    if (document.activeElement !== field || !panel.clientHeight) return;
+    const bounds = panel.getBoundingClientRect();
+    const input = field.getBoundingClientRect();
+    if (input.top < bounds.top || input.bottom > bounds.bottom) revealComposer(field);
+  });
+  observer.observe(panel);
+  return () => observer.disconnect();
+}
+
 function workflowSummary(value: string) {
   try {
     return JSON.stringify(JSON.parse(value), null, 2);
@@ -4534,6 +4556,7 @@ export function App() {
                           : 'New task for this session'}
                       </label>
                       <textarea
+                        ref={observeComposer}
                         id="message"
                         name="message"
                         value={drafts[session.id] ?? ''}
@@ -5404,13 +5427,7 @@ export function App() {
                 const field = document.getElementById('message') as HTMLTextAreaElement | null;
                 if (field) {
                   field.focus({ preventScroll: true });
-                  const panel = field.closest('.panel-content');
-                  const form = field.form;
-                  if (form && panel && form.offsetHeight + 12 <= panel.clientHeight) {
-                    form.scrollIntoView({ block: 'center' });
-                  } else {
-                    field.scrollIntoView({ block: 'center' });
-                  }
+                  revealComposer(field);
                 }
               });
               dismissDialog();

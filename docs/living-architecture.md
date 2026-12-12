@@ -68,7 +68,7 @@ Compatibility: the desktop checks the architecture capability. The supervisor re
 - [x] Four viewport tests cover saved context, draft focus, and an explicit isolated-session review before sending. The map listens for workspace command transitions, not log output. A narrow map stacks its controls.
 - [x] Linux ARM64 WebKit under Xvfb: entered Architecture by keyboard, selected a file, resized the window from 1440 to 820 pixels, inspected overlap and stale validation, and appended the prompt without sending. The subsequent Rust build passed eight map/coordination tests and the three-session regression with a clean third worktree.
 - [ ] Recheck native composer visibility, the wide project title, the plus glyph and singular labels after fixes. Validate on Windows. Windows QA now stages the same SDK text retention fix as production, verifies both files extracted from the Node archive, and includes the same architecture fixture.
-- [ ] Initial full run at 0c7329e had 71/76 UI tests passing. Navigation exceeded the 100 ms p95 target in a separate run too. Retain the target, check the cost of closed inspector controls and rerun on the final candidate.
+- [x] Initial full run at 0c7329e had 71/76 UI tests passing. Navigation exceeded the 100 ms p95 target in a separate run too. Retain the target, check the cost of closed inspector controls and rerun on the final candidate.
 
 ### Runtime and interaction checks
 
@@ -80,11 +80,19 @@ Compatibility: the desktop checks the architecture capability. The supervisor re
 
 - [x] At 4cc9922 the runtime (3), Tauri (24) and supervisor (122) suites passed. Node passed 125 tests, skipping one Linux-only disk fixture. The 1,536-tool saturation test recovered the gap and final reply. Navigation p95 was 70.1 ms. Playwright passed 72 of 76, so this revision did not clear CI.
 - [x] macOS and Linux ARM64 WebKit with a local provider: chose an overlapping file, reviewed the stale-check warning and added a draft to the selected session. The matching session suffix and link to the other worktree were confirmed in the stacked build. Linux showed the toolbar clear of the title at wide and narrow sizes. The zoom symbol and singular label rendered.
-- [ ] Retest the inspector after expanding from a narrow window. It persisted a temporary position and the composer could sit below the fold. Recheck consistent session suffixes, including in the base build.
-- [ ] Recheck comparison reads, the refreshed branch and staged index, and Project Mission. One comparison hit the concurrency cap. Two assertions ran while Git was still loading. The mission reached the draft step before the three-minute test deadline. Preserve that deadline and the navigation target.
+- [x] Retest the inspector after expanding from a narrow window. It persisted a temporary position and the composer could sit below the fold. Recheck consistent session suffixes, including in the base build.
+- [x] Recheck comparison reads, the refreshed branch and staged index, and Project Mission. One comparison hit the concurrency cap. Two assertions ran while Git was still loading. The mission reached the draft step before the three-minute test deadline. Preserve that deadline and the navigation target.
 
 ### Focused recovery checks
 
 - [x] After the fixes, four map layouts passed, including full composer visibility and a resize from 1024 to 1440 px. Added a check for an untouched inspector following the right edge. Nine focused Rust checks including local-only fingerprint identity, Clippy with warnings denied and TypeScript passed.
 - [x] Selective staging, three-session parallel delivery and Project Mission passed in the focused run. The comparison test then passed with a single in-flight UI read, saved note, supervisor restart, verified proof and final integration. The form remains visible during a save. These focused runs do not replace full CI.
 - [ ] Repeat native resize, final CI and platform acceptance with the latest changes.
+
+### Live turn and resize regression
+
+- [x] A macOS ARM64 subscription turn on the staged SDK and supervisor returned the expected value and both correct source citations for an isolated two-file repository. The worktree remained clean. This exercised the prompt format with facts supplied in the question, not autonomous file discovery. The first harness expected the wrong receipt status. The repeat waited for completion after the accepted receipt.
+- [x] Linux ARM64 native WebKit, controlled provider. The inspector returned to the right edge on expansion. Shrinking again hid the focused field. A resize observer now follows the focused composer only when it would be clipped. Verified the complete composer and Start turn at 820 x 740, 1440 x 950 and 820 x 740 again. Confirmed session suffix, stale validation and another worktree's overlap. TypeScript and four Playwright sizes passed.
+- [x] Three-session packaged layout passed locally on macOS. Added the same controlled-provider fixture to native CI after packaging on all three operating systems.
+- [ ] Local CI at f1278da passed 124 Node tests and skipped the Linux-only disk test. The saturated stream was still connected with 24 provider requests when the 180 s batch deadline expired. The UI suite did not run. Repeat without concurrent QA builds. Keep the saturation workload and deadline intact.
+- [ ] Investigate variable idle CPU in Linux VM trials. In a 15 s debug sample with three sessions the supervisor used 0.2% of one core, desktop and WebKit 1.4% combined, broker under 0.1%. Those processes used about 343 MiB combined proportional memory. The three Muse hosts added about 386 MiB and 32% of a core. The earlier stacked trial had higher host CPU. These short samples under build load are not a release baseline.
