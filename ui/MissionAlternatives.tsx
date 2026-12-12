@@ -130,8 +130,20 @@ export function MissionAlternatives({
   const polling = data?.approaches?.some((side) =>
     ['working', 'checking', 'needsInput'].includes(side.state),
   );
+  // Share a read across effect remounts. A mutation must wait for that observation
+  // to settle and then read fresh evidence, even if its response arrived first.
+  const pendingRead = useRef<{ key: string; value: Promise<Comparison> } | undefined>(undefined);
   function read() {
-    return request<Comparison>('mission/alternativeGet', { projectId, taskId: task.id });
+    const key = JSON.stringify([projectId, task.id]);
+    if (pendingRead.current?.key === key) return pendingRead.current.value;
+    const value = request<Comparison>('mission/alternativeGet', {
+      projectId,
+      taskId: task.id,
+    }).finally(() => {
+      if (pendingRead.current?.value === value) pendingRead.current = undefined;
+    });
+    pendingRead.current = { key, value };
+    return value;
   }
   useEffect(() => {
     const dialog = heading.current?.closest('dialog');
@@ -152,10 +164,7 @@ export function MissionAlternatives({
       fetching = true;
       const observed = observation.current;
       try {
-        const value = await request<Comparison>('mission/alternativeGet', {
-          projectId,
-          taskId: task.id,
-        });
+        const value = await read();
         if (!disposed && observed === observation.current) setData(value);
       } catch (error) {
         if (!disposed && observed === observation.current) setError(String(error));
@@ -163,7 +172,8 @@ export function MissionAlternatives({
         fetching = false;
       }
     };
-    void update();
+    // The previous action just supplied a current snapshot when polling changes.
+    if (!data) void update();
     const timer = polling ? window.setInterval(() => void update(), 4100) : undefined;
     return () => {
       disposed = true;
@@ -176,8 +186,10 @@ export function MissionAlternatives({
     lock.current = true;
     observation.current += 1;
     setBusy(op);
+    let recorded = false;
     setError('');
     try {
+      if (pendingRead.current) await pendingRead.current.value.catch(() => {});
       if (op !== 'refresh') {
         const input = { projectId, taskId: task.id, revision: data?.revision, ...params };
         const key = JSON.stringify(input);
@@ -189,7 +201,7 @@ export function MissionAlternatives({
         if (['rejected', 'outcomeUnknown'].includes(result.status))
           throw Error(result.error?.message || 'Check the session before trying again.');
         requestKey.current = undefined;
-        applied?.();
+        recorded = true;
         // The comparison can recover the exact action even when the workspace status is briefly unavailable.
         void refreshStatus().catch(() => {});
       }
@@ -204,6 +216,9 @@ export function MissionAlternatives({
         }
       }
     } finally {
+      // Keep the current form visible until the confirmed result is available.
+      // If the read failed after a successful write, never invite a repeat write.
+      if (recorded) applied?.();
       lock.current = false;
       setBusy(undefined);
     }
@@ -530,18 +545,27 @@ export function MissionAlternatives({
                     >
                       <label>
                         Review note
-                        <textarea name="note" required maxLength={1600} rows={3} />
+                        <textarea
+                          readOnly={!!busy}
+                          name="note"
+                          required
+                          maxLength={1600}
+                          rows={3}
+                        />
                       </label>
                       <div className="mission-actions">
                         <button
                           type="button"
                           className="quiet-button"
+                          disabled={!!busy}
                           onClick={() => setNoting(undefined)}
                         >
                           Cancel
                         </button>
                         <button className="primary" disabled={!!busy}>
-                          Save review note
+                          {busy === 'alternativeReview'
+                            ? 'Saving review note…'
+                            : 'Save review note'}
                         </button>
                       </div>
                     </form>
@@ -551,7 +575,11 @@ export function MissionAlternatives({
                       <summary>More actions</summary>
                       <div className="mission-actions">
                         {side.head && (
-                          <button className="quiet-button" onClick={() => setNoting(index)}>
+                          <button
+                            disabled={!!busy}
+                            className="quiet-button"
+                            onClick={() => setNoting(index)}
+                          >
                             Add review note
                           </button>
                         )}

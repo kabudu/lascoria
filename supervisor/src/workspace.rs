@@ -280,16 +280,34 @@ pub(crate) async fn files_fingerprint(root: &Path) -> Result<String> {
     fingerprint(root, false).await
 }
 
+// A background comparison must only inspect objects already held locally.
+// Use the same object view as Architecture, including in a partial clone.
+async fn inventory_git(root: &Path, args: &[&str]) -> Result<String> {
+    Ok(String::from_utf8(
+        crate::git::run_with(
+            root,
+            args,
+            Duration::from_secs(8),
+            crate::git::Options {
+                read_only: true,
+                local_objects: true,
+                ..Default::default()
+            },
+        )
+        .await?,
+    )?)
+}
+
 async fn fingerprint(root: &Path, with_head: bool) -> Result<String> {
     let root = std::fs::canonicalize(root)?;
     let head = if with_head {
-        git(&root, &["rev-parse", "HEAD"]).await?
+        inventory_git(&root, &["rev-parse", "HEAD"]).await?
     } else {
         String::new()
     };
-    let mut names = git(&root, &["ls-tree", "-r", "--name-only", "-z", "HEAD"]).await?;
+    let mut names = inventory_git(&root, &["ls-tree", "-r", "--name-only", "-z", "HEAD"]).await?;
     names.push_str(
-        &git(
+        &inventory_git(
             &root,
             &[
                 "ls-files",
@@ -802,6 +820,33 @@ mod tests {
         )
         .await?;
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn fingerprints_ignore_replacement_objects() -> Result<()> {
+        let base = std::fs::canonicalize(std::env::temp_dir())?
+            .join(format!("lascoria-identity-{}", uuid::Uuid::new_v4()));
+        let result = async {
+            repo(&base, "old.txt").await?;
+            let old = git(&base, &["rev-parse", "HEAD"]).await?;
+            git(&base, &["mv", "old.txt", "current.txt"]).await?;
+            git(&base, &["commit", "-qm", "rename"]).await?;
+            let files = files_fingerprint(&base).await?;
+            let content = content_fingerprint(&base).await?;
+            git(&base, &["replace", "HEAD", old.trim()]).await?;
+            ensure!(
+                files == files_fingerprint(&base).await?,
+                "Test evidence followed a replacement"
+            );
+            ensure!(
+                content == content_fingerprint(&base).await?,
+                "Workspace identity followed a replacement"
+            );
+            Ok(())
+        }
+        .await;
+        std::fs::remove_dir_all(base)?;
+        result
     }
 
     #[tokio::test]

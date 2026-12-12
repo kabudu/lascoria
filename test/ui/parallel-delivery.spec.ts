@@ -301,6 +301,10 @@ esac
     ).toBeVisible();
     await cue.focus();
     await page.keyboard.press('Enter');
+    // Opening the conflict cue remounts the workspace and checks the branch again.
+    await expect(delivery.getByText('Checking this task branch…')).toHaveCount(0, {
+      timeout: 25_000,
+    });
     await expect(delivery.getByRole('button', { name: 'Update from base…' })).toBeVisible();
     await delivery.getByRole('button', { name: 'Update from base…' }).click();
     const baseReview = delivery.getByRole('region', { name: 'Review base update' });

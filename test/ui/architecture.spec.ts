@@ -206,6 +206,13 @@ for (const width of [1440, 640, 1024, 480]) {
     await page.getByRole('button', { name: 'Add to draft', exact: true }).click();
     await expect(page.locator('.architecture-dialog')).not.toBeVisible();
     await expect(page.locator('#message')).toBeFocused();
+    await expect(page.locator('#message')).toBeInViewport({ ratio: 0.99 });
+    if (width === 1024) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await expect
+        .poll(async () => (await page.locator('.inspector-window').boundingBox())?.x)
+        .toBeGreaterThan(950);
+    }
     await expect(page.locator('#message')).toHaveValue(
       /^Original draft\n\nExplain[\s\S]*auth\/login.ts/,
     );

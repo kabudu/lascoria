@@ -2053,13 +2053,12 @@ export function App() {
   }
   const panelChange = (name: string, value: PanelLayout) =>
     updatePrefs({ panels: { ...latestPrefs.current.panels, [name]: value } });
-  const openInspector = () =>
-    panelChange('inspector', {
-      x: window.innerWidth - 440,
-      y: 150,
-      ...latestPrefs.current.panels?.inspector,
-      collapsed: false,
-    });
+  const openInspector = () => {
+    // An untouched panel follows the right edge on resize. Only persist an
+    // expansion if there was actually a collapsed layout to change.
+    const saved = latestPrefs.current.panels?.inspector;
+    if (saved?.collapsed) panelChange('inspector', { ...saved, collapsed: false });
+  };
   useEffect(() => {
     // Plain success notices clear themselves; refusals and unknown outcomes stay.
     if (!/ (done|sent to Muse|saved|started)\.$/.test(notice)) return;
@@ -5405,7 +5404,13 @@ export function App() {
                 const field = document.getElementById('message') as HTMLTextAreaElement | null;
                 if (field) {
                   field.focus({ preventScroll: true });
-                  field.scrollIntoView({ block: 'nearest' });
+                  const panel = field.closest('.panel-content');
+                  const form = field.form;
+                  if (form && panel && form.offsetHeight + 12 <= panel.clientHeight) {
+                    form.scrollIntoView({ block: 'center' });
+                  } else {
+                    field.scrollIntoView({ block: 'center' });
+                  }
                 }
               });
               dismissDialog();

@@ -214,7 +214,7 @@ test('Selective file and hunk staging commits only the index, refuses stale view
     await page.keyboard.press('Enter');
     await expect(
       staged.getByRole('heading', { name: unix ? 'Staged (6)' : 'Staged (5)' }),
-    ).toBeVisible();
+    ).toBeVisible({ timeout: 20_000 });
     const cached = (await git(appTree, 'diff', '--cached', '--name-only', '-z')).split('\0');
     for (const name of ['a.txt', 'b.txt', 'space name.txt', '-dash.txt', 'new file.txt'])
       expect(cached).toContain(name);

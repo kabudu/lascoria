@@ -121,22 +121,30 @@ test('compare two isolated Muse approaches and carry one current result into a m
       await call('mission/accept', { ...input, preview });
     };
     await acceptUpstream('First retry contract.');
+    let inFlight = 0;
+    let peakComparisons = 0;
     await context.exposeBinding('alternativeBridge', async (_source, command, args) => {
       const input =
         command === 'connect_supervisor'
           ? { operation: 'status', params: {}, id: 'connect' }
           : args;
-      const { stdout } = await exec(
-        resolve('src-tauri/target/debug/spatial-constellation-desktop' + suffix),
-        ['--bridge-json', JSON.stringify(input)],
-        { env, timeout: 45000, maxBuffer: 12 * 1024 * 1024 },
-      ).catch((error) => {
-        if (error.code === 1 && error.stdout) return { stdout: error.stdout };
-        throw error;
-      });
-      const message = JSON.parse(stdout);
-      if (message.error) throw Error(message.error);
-      return message.result;
+      const comparing = input?.operation === 'mission/alternativeGet';
+      if (comparing) peakComparisons = Math.max(peakComparisons, ++inFlight);
+      try {
+        const { stdout } = await exec(
+          resolve('src-tauri/target/debug/spatial-constellation-desktop' + suffix),
+          ['--bridge-json', JSON.stringify(input)],
+          { env, timeout: 45000, maxBuffer: 12 * 1024 * 1024 },
+        ).catch((error) => {
+          if (error.code === 1 && error.stdout) return { stdout: error.stdout };
+          throw error;
+        });
+        const message = JSON.parse(stdout);
+        if (message.error) throw Error(message.error);
+        return message.result;
+      } finally {
+        if (comparing) inFlight--;
+      }
     });
     await context.addInitScript(() => {
       (window as any).__TAURI_INTERNALS__ = {
@@ -247,6 +255,9 @@ test('compare two isolated Muse approaches and carry one current result into a m
       .getByRole('textbox', { name: 'Review note' })
       .fill('The uniqueness constraint leaves retries unresolved.');
     await left.getByRole('button', { name: 'Save review note' }).click();
+    await expect(left.getByRole('textbox', { name: 'Review note' })).toHaveCount(0, {
+      timeout: 20_000,
+    });
     await expect(left.locator('summary').filter({ hasText: /^Review note$/ })).toBeVisible();
 
     const first = await comparison();
@@ -357,6 +368,7 @@ test('compare two isolated Muse approaches and carry one current result into a m
         .analyze();
       expect(axe.violations).toEqual([]);
     };
+    expect(peakComparisons).toBe(1);
     await expectLayout(1440, 900);
     await page.screenshot({ path: testInfo.outputPath('alternatives-wide.png') });
     await page.locator('html').evaluate((el) => el.setAttribute('data-theme', 'dark'));
