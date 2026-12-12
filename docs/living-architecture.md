@@ -76,19 +76,6 @@ Compatibility: the desktop checks the architecture capability. The supervisor re
 - [x] The packaged development worker passed the three-session controlled-provider workflow. Eight architecture and coordination Rust tests, supervisor Clippy with warnings denied, TypeScript and four browser layouts passed. Matching commit receipts are scoped to the session, folder and full hash.
 - [x] Avoid building hidden relationship options on navigation. The 40-selection synthetic benchmark measured 80.6 ms p95 after the change, down from 189.9 ms in the previous run. The target remains below 100 ms. Repeat in the full suite.
 
-### Full-run review and native findings
-
-- [x] At 4cc9922 the runtime (3), Tauri (24) and supervisor (122) suites passed. Node passed 125 tests, skipping one Linux-only disk fixture. The 1,536-tool saturation test recovered the gap and final reply. Navigation p95 was 70.1 ms. Playwright passed 72 of 76, so this revision did not clear CI.
-- [x] macOS and Linux ARM64 WebKit with a local provider: chose an overlapping file, reviewed the stale-check warning and added a draft to the selected session. The matching session suffix and link to the other worktree were confirmed in the stacked build. Linux showed the toolbar clear of the title at wide and narrow sizes. The zoom symbol and singular label rendered.
-- [ ] Retest the inspector after expanding from a narrow window. It persisted a temporary position and the composer could sit below the fold. Recheck consistent session suffixes, including in the base build.
-- [ ] Recheck comparison reads, the refreshed branch and staged index, and Project Mission. One comparison hit the concurrency cap. Two assertions ran while Git was still loading. The mission reached the draft step before the three-minute test deadline. Preserve that deadline and the navigation target.
-
-### Focused recovery checks
-
-- [x] After the fixes, four map layouts passed, including full composer visibility and a resize from 1024 to 1440 px. Added a check for an untouched inspector following the right edge. Nine focused Rust checks including local-only fingerprint identity, Clippy with warnings denied and TypeScript passed.
-- [x] Selective staging, three-session parallel delivery and Project Mission passed in the focused run. The comparison test then passed with a single in-flight UI read, saved note, supervisor restart, verified proof and final integration. The form remains visible during a save. These focused runs do not replace full CI.
-- [ ] Repeat native resize, final CI and platform acceptance with the latest changes.
-
 ### Continuous Intelligence implementation checkpoint
 
 - [x] Derive observations from the latest 100 receipts, bounded overlap and handoff summaries and a selected-session map. Group by command, folder and session. A successful unrelated command cannot clear a failing check. Separate inconsistent outcomes on identical files from possible regressions.
@@ -102,10 +89,24 @@ Compatibility: the desktop checks the architecture capability. The supervisor re
 - [x] macOS ARM64 controlled provider, three simultaneous isolated worktrees with matching session labels. WebKit showed the stale check and overlap separately. View impact opened the affected project folder. Selecting the shared file showed the same session suffix as Sessions, and the peer action opened the intended session with File overlap expanded. The prior build displayed the prefix instead.
 - [x] The three-session integration fixture ran a Git check, edited the file, reproduced a failure and restored the passing result. Verified the exact pair of receipts, disappearance of the suggestion and no additional provider requests. A separate browser test navigated to matching-named sessions for both overlap and dependent-task handoff.
 - [x] Nine focused Rust tests include local object identity. Fingerprint inventory now disables lazy Git retrieval and replacement objects to match Architecture. The project map only signals possible impact and cannot certify a commit for delivery.
-- [ ] Rerun UI checks after moving Dismiss beside its heading. Recheck final native builds and repeat the full suite after the comparison concurrency and branch-refresh findings in the base branch.
+- [x] Repeated seven focused browser checks after the heading and resize fixes. Linux native WebKit confirmed both actions but repeated the app name in a matching project folder. Removed the duplicate. Confirm against final native builds.
+- [ ] Repeat full CI including the three-session fixture against the packaged runtime on each platform.
 
 ### Stacked branch review
 
 - [x] TypeScript, seven local derivation tests and seven focused Playwright checks passed on the updated base. Reviewed both light and dark layouts after moving Dismiss. The receipt list now catches a slower operation finishing after a newer one. Removed folders do not receive suggestions.
 - [x] The stable SDK (1.4.28) and CLI (1.4.28-R10562.1) match the previous release and both upcoming branches. Recheck the npm and installer channels at candidate time without changing active hosts.
 - [ ] Complete final native and full-suite acceptance on each reviewed revision.
+
+### Full-run review and native findings
+
+- [x] At 4cc9922 the runtime (3), Tauri (24) and supervisor (122) suites passed. Node passed 125 tests, skipping one Linux-only disk fixture. The 1,536-tool saturation test recovered the gap and final reply. Navigation p95 was 70.1 ms. Playwright passed 72 of 76, so this revision did not clear CI.
+- [x] macOS and Linux ARM64 WebKit with a local provider: chose an overlapping file, reviewed the stale-check warning and added a draft to the selected session. The matching session suffix and link to the other worktree were confirmed in the stacked build. Linux showed the toolbar clear of the title at wide and narrow sizes. The zoom symbol and singular label rendered.
+- [ ] Retest the inspector after expanding from a narrow window. It persisted a temporary position and the composer could sit below the fold. Recheck consistent session suffixes, including in the base build.
+- [ ] Recheck comparison reads, the refreshed branch and staged index, and Project Mission. One comparison hit the concurrency cap. Two assertions ran while Git was still loading. The mission reached the draft step before the three-minute test deadline. Preserve that deadline and the navigation target.
+
+### Focused recovery checks
+
+- [x] After the fixes, four map layouts passed, including full composer visibility and a resize from 1024 to 1440 px. Added a check for an untouched inspector following the right edge. Nine focused Rust checks including local-only fingerprint identity, Clippy with warnings denied and TypeScript passed.
+- [x] Selective staging, three-session parallel delivery and Project Mission passed in the focused run. The comparison test then passed with a single in-flight UI read, saved note, supervisor restart, verified proof and final integration. The form remains visible during a save. These focused runs do not replace full CI.
+- [ ] Repeat native resize, final CI and platform acceptance with the latest changes.

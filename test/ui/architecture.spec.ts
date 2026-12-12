@@ -212,6 +212,12 @@ for (const width of [1440, 640, 1024, 480]) {
       await expect
         .poll(async () => (await page.locator('.inspector-window').boundingBox())?.x)
         .toBeGreaterThan(950);
+      await page.setViewportSize({ width: 820, height: 740 });
+      await expect
+        .poll(async () => (await page.locator('.inspector-window').boundingBox())?.height)
+        .toBeLessThan(450);
+      await expect(page.locator('#message')).toBeFocused();
+      await expect(page.locator('#message')).toBeInViewport({ ratio: 0.99 });
     }
     await expect(page.locator('#message')).toHaveValue(
       /^Original draft\n\nExplain[\s\S]*auth\/login.ts/,
