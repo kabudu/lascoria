@@ -39,7 +39,16 @@
   min-height: 2.375rem;
   text-align: start;
 }
-.insight-actions .insight-dismiss {
+.insight-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  justify-content: space-between;
+}
+.insight-heading .insight-dismiss {
+  font-size: 0.82rem;
+  padding: 0.35rem 0.45rem;
+  min-height: 2rem;
   background: transparent;
   color: var(--muted);
   border-color: transparent;

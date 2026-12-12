@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { insights, revisionInsight } from '../ui/deriveInsights.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, realpath, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -216,6 +217,32 @@ test(
         .validation.state,
       'missing',
     );
+    const risk = revisionInsight(await read(0), scope(0));
+    assert.equal(risk?.kind, 'revision');
+    assert.match(risk.detail, /1 other file/);
+    const grouped = insights(await status(), overlaps);
+    const shared = grouped.find((i) => i.kind === 'overlap');
+    assert.deepEqual(shared.targets.map((t) => t.sessionId).sort(), ids.slice(0, 2).sort());
+    const verify = async (id, outcome) => {
+      await request(
+        directory,
+        'workspace/run',
+        { ...scope(0), command: 'git grep -q key=4 -- shared.ts' },
+        id,
+      );
+      await until(status, (s) => s.commands.find((c) => c.id === id)?.result?.outcome === outcome);
+    };
+    await verify('check-pass', 'passed');
+    assert.equal(revisionInsight(await read(0), scope(0)), undefined);
+    await writeFile(join(row.workspace, 'shared.ts'), 'export const key=5;\n');
+    await verify('check-fail', 'failed');
+    const regression = insights(await status()).find((i) => i.kind === 'regression');
+    assert.deepEqual(regression?.runs, ['check-fail', 'check-pass']);
+    assert.equal(regression.targets[0].folderId, folders[0].id);
+    await writeFile(join(row.workspace, 'shared.ts'), 'export const key=4;\n');
+    await verify('check-fixed', 'passed');
+    assert.deepEqual(insights(await status()), []);
+    assert.equal(model.requests.length, before);
     assert.equal(await readFile(join(repos.app, 'shared.ts'), 'utf8'), 'export const key=1;\n');
   },
 );

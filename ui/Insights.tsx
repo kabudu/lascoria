@@ -148,7 +148,19 @@ export function Insights({
       )}
       {data.items.slice(0, limit).map((item) => (
         <article key={item.key}>
-          <h3>{item.title}</h3>
+          <div className="insight-heading">
+            <h3>{item.title}</h3>{' '}
+            <button
+              className="insight-dismiss"
+              aria-label={'Dismiss ' + item.title}
+              onClick={() => {
+                data.dismiss(item);
+                summary.current?.focus();
+              }}
+            >
+              Dismiss
+            </button>
+          </div>
           <p>{item.detail}</p>
           <div className="insight-actions">
             {item.targets.map((target, index) => (
@@ -171,16 +183,6 @@ export function Insights({
                 <span aria-hidden="true">↗</span>
               </button>
             ))}
-            <button
-              className="insight-dismiss"
-              aria-label={'Dismiss ' + item.title}
-              onClick={() => {
-                data.dismiss(item);
-                summary.current?.focus();
-              }}
-            >
-              Dismiss
-            </button>
           </div>
         </article>
       ))}

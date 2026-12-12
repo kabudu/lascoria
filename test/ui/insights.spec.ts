@@ -130,3 +130,79 @@ for (const width of [480, 1440]) {
     },
   );
 }
+
+test('distinguishes equal session names and opens the exact overlapping worktree and dependent task', async ({
+  page,
+}, info) => {
+  await page.addInitScript(() => {
+    const sessions = ['a', 'b', 'c'].map((id, i) => ({
+      id: 'local-session-' + id.repeat(8),
+      displayName: 'API',
+      workspace: '/repo/' + id,
+      generation: 1,
+      lifecycle: 'connected',
+      interruptions: [],
+      managedWorkspace: {
+        source: '/repo',
+        path: '/repo/' + id,
+        branch: 'work/' + id,
+        base: 'main',
+      },
+      state: {
+        current: true,
+        approvals: [],
+        userInputs: [],
+        items: [],
+        turns: [{ turnId: 'task-' + id, terminal: i === 2 ? 'failed' : 'completed' }],
+      },
+    }));
+    const refs = sessions.map((s) => ({ sessionId: s.id, turnId: s.state.turns[0].turnId }));
+    const link = { id: 'one', source: refs[0], target: refs[2] };
+    const state = {
+      pid: 7,
+      version: '7:1',
+      features: ['architecture', 'taskWorkspaces', 'parallelDelivery'],
+      commands: [],
+      sessions,
+    };
+    (window as any).__TAURI_INTERNALS__ = {
+      invoke: async (c: string, a: any) => {
+        if (c === 'connect_supervisor' || a?.operation === 'status') return state;
+        switch (a?.operation) {
+          case 'presentation/get':
+            return { revision: 0, value: { sessionId: sessions[0].id } };
+          case 'handoff/links':
+            return { links: [link] };
+          case 'handoff/list':
+            return { handoffs: [] };
+          case 'review/list':
+            return { artifacts: [], evidence: [] };
+          case 'workspace/overlap':
+            return {
+              matches: [{ path: 'routing.ts', owners: refs.slice(0, 2) }],
+              observedAtMillis: 100,
+            };
+          case 'architecture/read':
+            return { nodes: [], partial: false, revisionKey: 'key', observedAtMillis: 100 };
+          default:
+            throw Error('Fixture does not implement this operation');
+        }
+      },
+    };
+  });
+  await page.goto('/');
+  await page.locator('.insight-entry').click();
+  const panel = page.locator('.insights');
+  await expect(panel.getByText('Overlapping changes')).toBeVisible();
+  await expect(panel.getByText('Source task finished')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('coordination.png') });
+  await panel.getByRole('button', { name: /Compare · BBBBBBBB/ }).click();
+  await expect(page.locator('.file-overlaps[open]')).toContainText('routing.ts');
+  await expect(page.getByRole('heading', { name: 'work/b' })).toBeVisible();
+  await page.locator('.insight-entry').click();
+  await panel.getByRole('button', { name: /Dependent · CCCCCCCC/ }).click();
+  await expect(page.getByRole('heading', { name: 'work/c' })).toBeVisible();
+  await expect(
+    page.locator('details[open] > summary').filter({ hasText: 'Task handoffs' }),
+  ).toBeVisible();
+});

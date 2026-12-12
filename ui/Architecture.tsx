@@ -344,7 +344,7 @@ function MapView({
                             jump(row.id, owner.folderId ?? undefined, owner.turnId ?? undefined)
                           }
                         >
-                          {sessionName(row)} · {row.id.slice(0, 8)} ·{' '}
+                          {sessionName(row)} · {row.id.slice(-8).toUpperCase()} ·{' '}
                           {row.state.activeTurnId ? 'Working' : 'Open'} ↗
                         </button>
                       );
