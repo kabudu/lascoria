@@ -34,3 +34,13 @@ Goal: understand the effect of a change, shape a Muse request and review its out
 - [x] Session-scoped tracked source list, changed flags and inferred relative imports. One concurrent scan, 512 files, 8 MiB source budget. A1 still needs spatial layout, services and incremental refresh.
 - [x] Cycle-safe reverse traversal, source line references, editable question and explicit append to existing draft. A2/A4 need full integration and acceptance.
 - [x] Two focused supervisor tests, TypeScript and two mocked Playwright flows (640 and 1440 CSS pixels) passed locally. Native, dark mode, large repositories, genuine Muse and cross-session checks remain open.
+
+### Map and memory checkpoint
+
+- [x] Focus a file and follow incoming or outgoing inferred links, page through crowded neighbourhoods, zoom on desktop, browse package folders and preserve selection on refresh.
+- [x] Reuse parsed references when source bytes, path and tracked inventory match. Retain only one bounded generation of hashes and resolved links. The scan still reads files to detect changes. JS/TS relative imports and Rust module declarations are heuristics. Package folders do not establish service ownership.
+- [x] Save up to 12 pins and 32 file decisions per project folder or standalone session. Explicitly include notes in drafts. Reject stale saves. Purge standalone memory with removed sessions.
+- [x] Four mocked browser flows passed at 480, 640, 1024 and 1440 pixels, including two dark-theme accessibility scans. Fixed clipped controls and excessive graph width. Five focused Rust tests, strict supervisor Clippy and TypeScript passed.
+- [ ] Verify activity-triggered refresh, isolated worktree overlap navigation, editor and delivery navigation with genuine sessions. Add service discovery, revision evidence, history and grounded answer navigation. All native and broader acceptance gates remain open.
+
+Compatibility: the desktop checks the architecture capability. The supervisor resolves architecture/read, architecture/memory and architecture/save through the selected session and project revision. The existing local presentation store includes saved context in backups. A changed project folder path uses a different context. Closing the map discards unsaved selections and edits.

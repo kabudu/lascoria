@@ -1,3 +1,4 @@
+mod architecture;
 mod attachments;
 mod auth;
 mod base_update;
@@ -5,7 +6,6 @@ mod browser;
 mod browser_reproduction;
 mod browser_snapshot;
 mod computer_use;
-mod architecture;
 mod coordination;
 mod credentials;
 mod data;
@@ -1706,6 +1706,9 @@ async fn connection(
         }
         if request["operation"] == "session/rename" {
             return session_names::rename(&db.lock().unwrap(), &request["params"], request["id"].as_str().context("Request ID required")?);
+        }
+        if let Some(operation @ ("architecture/memory" | "architecture/save")) = request["operation"].as_str() {
+            return architecture::memory(&db.lock().unwrap(), &request["params"], operation == "architecture/save");
         }
         if request["operation"] == "architecture/read" {
             return timeout(Duration::from_secs(12), architecture::read(&db, &request["params"])).await

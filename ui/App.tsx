@@ -5322,6 +5322,20 @@ export function App() {
           <Architecture
             key={session.id}
             session={session}
+            sessions={status.sessions}
+            overlaps={overlaps}
+            refreshOverlap={() => void refreshOverlap()}
+            jump={(sessionId, folderId, turnId) => {
+              dismissDialog();
+              jumpWorkspace({ sessionId, folderId, turnId }, 'overlap');
+            }}
+            delivery={(folderId) => {
+              dismissDialog();
+              jumpWorkspace(
+                { sessionId: session.id, folderId, turnId: task?.turnId ?? undefined },
+                'delivery',
+              );
+            }}
             draft={drafts[session.id] ?? ''}
             open={(path, folder) => openInEditor(session, path, folder)}
             append={(text) => {

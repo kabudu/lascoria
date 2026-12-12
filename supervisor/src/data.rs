@@ -823,7 +823,11 @@ pub fn remove_archived(
              AND json_extract(value,'$.sessionId')=?1",
             [id],
         )?;
-        for key in [format!("draft:{id}"), format!("session-name:{id}")] {
+        for key in [
+            format!("draft:{id}"),
+            format!("session-name:{id}"),
+            format!("architecture-session:{id}"),
+        ] {
             transaction.execute("DELETE FROM presentation WHERE id=?1", [key])?;
         }
         transaction.execute(
@@ -1265,6 +1269,11 @@ mod tests {
     fn removing_archived_sessions_tombstones_requests_and_keeps_live_work() -> Result<()> {
         let root = Root::new();
         let db = seeded(&root.0)?;
+        db.put(
+            "presentation",
+            "architecture-session:old",
+            &json!({"pins":["old.rs"]}),
+        )?;
         let retained_handoff =
             json!({"id":"keep","source":{"sessionId":"live"},"target":{"sessionId":"other"}});
         db.put("presentation", crate::coordination::HANDOFFS, &json!([
@@ -1276,6 +1285,10 @@ mod tests {
         assert_eq!(receipt["retainedWorktrees"][0]["path"], "/tmp/worktree-old");
         assert!(db.get("sessions", "old")?.is_none());
         assert!(db.get("presentation", "draft:old")?.is_none());
+        assert!(
+            db.get("presentation", "architecture-session:old")?
+                .is_none()
+        );
         assert_eq!(
             db.get("presentation", crate::coordination::HANDOFFS)?,
             Some(json!([retained_handoff]))
