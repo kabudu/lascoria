@@ -14,6 +14,7 @@ type Props = {
   selected: string[];
   affected: Set<string>;
   collisions: Set<string>;
+  nearby?: Set<string>;
   historical?: boolean;
   pivot: string;
   focus: (path: string) => void;
@@ -30,6 +31,7 @@ export function ArchitectureMap({
   selected,
   affected,
   collisions,
+  nearby,
   historical,
   pivot,
   focus,
@@ -67,13 +69,15 @@ export function ArchitectureMap({
           <small>
             {collisions.has(path)
               ? 'Overlap'
-              : node.changed
-                ? 'Changed'
-                : affected.has(path) && !chosen
-                  ? 'Possible impact'
-                  : path.includes('/')
-                    ? path.slice(0, path.lastIndexOf('/'))
-                    : 'Root'}
+              : nearby?.has(path)
+                ? 'Changed elsewhere'
+                : node.changed
+                  ? 'Changed'
+                  : affected.has(path) && !chosen
+                    ? 'Possible impact'
+                    : path.includes('/')
+                      ? path.slice(0, path.lastIndexOf('/'))
+                      : 'Root'}
           </small>
           <strong>{short(path)}</strong>
         </button>

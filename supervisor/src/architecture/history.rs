@@ -35,7 +35,24 @@ pub(super) async fn commits(root: &Path) -> Result<Vec<Value>> {
             "--",
         ],
     )
-    .await?;
+    .await;
+    let bytes = match bytes {
+        Ok(data) => data,
+        Err(error) => {
+            // A fresh Git repository can still have staged files. Do not
+            // silently turn a failed history read on a valid HEAD into an empty history.
+            if local(root, &["symbolic-ref", "--quiet", "HEAD"])
+                .await
+                .is_ok()
+                && local(root, &["rev-parse", "--revs-only", "HEAD"])
+                    .await?
+                    .is_empty()
+            {
+                return Ok(Vec::new());
+            }
+            return Err(error);
+        }
+    };
     let mut commits = Vec::new();
     for line in String::from_utf8_lossy(&bytes).lines() {
         let parts: Vec<_> = line.splitn(4, '\0').collect();
@@ -211,6 +228,26 @@ pub(super) async fn tree(root: &Path, commit: &str, checks: bool) -> Result<Tree
     })
 }
 
+// A matching receipt proves which session recorded the commit. It does not
+// establish authorship by a particular turn, or attribute commits made outside Lascoria.
+pub(super) fn committed_here(
+    db: &Db,
+    id: &str,
+    folder: Option<&str>,
+    commit: &str,
+) -> Result<bool> {
+    Ok(db.0.query_row(
+        "SELECT EXISTS(SELECT 1 FROM (SELECT value FROM commands ORDER BY rowid DESC LIMIT 512)
+         WHERE json_extract(value,'$.operation')='workspace/commit'
+         AND json_extract(value,'$.status')='applied'
+         AND json_extract(value,'$.sessionId')=?1
+         AND json_extract(value,'$.params.folderId') IS ?2
+         AND json_extract(value,'$.result.head')=?3)",
+        rusqlite::params![id, folder, commit],
+        |row| row.get(0),
+    )?)
+}
+
 // Only projected metadata, never terminal output or shell text.
 pub(super) fn checks(db: &Db, id: &str, folder: Option<&str>) -> Result<Vec<Value>> {
     let mut query=db.0.prepare("SELECT json_object('id',id,'status',json_extract(value,'$.status'),
@@ -298,6 +335,15 @@ mod tests {
         std::fs::write(root.join("a.ts"), "import './b';\n")?;
         std::fs::write(root.join("b.ts"), "export const b=1;\n")?;
         git(root, &["add", "."]).await?;
+        let db = std::sync::Arc::new(Mutex::new(Db::open(Path::new(":memory:"))?));
+        db.lock().unwrap().put(
+            "sessions",
+            "s",
+            &json!({"id":"s","workspace":root,"lifecycle":"connected"}),
+        )?;
+        let staged = read(&db, &json!({"sessionId":"s"})).await?;
+        assert_eq!(staged["history"], json!([]));
+        assert_eq!(staged["nodes"][0]["changed"], true);
         git(root, &["commit", "-qm", "Module"]).await?;
         let identity = workspace::files_fingerprint(root).await?;
         let old = git(root, &["rev-parse", "HEAD"]).await?;
@@ -305,14 +351,17 @@ mod tests {
         git(root, &["commit", "-qam", "Remove import"]).await?;
         let before = git(root, &["rev-parse", "HEAD"]).await?;
         std::fs::write(root.join("a.ts"), "// unsaved")?;
-        let db = std::sync::Arc::new(Mutex::new(Db::open(Path::new(":memory:"))?));
-        db.lock().unwrap().put(
-            "sessions",
-            "s",
-            &json!({"id":"s","workspace":root,"lifecycle":"connected"}),
-        )?;
         db.lock().unwrap().put("commands","test",&json!({"operation":"workspace/run","sessionId":"s","status":"applied","result":{"contentUnchanged":true,"endFilesFingerprint":identity,"outcome":"passed","stdout":"private output"}}))?;
+        let receipt = json!({"sessionId":"s","operation":"workspace/commit","status":"applied","result":{"head":old.trim(),"output":"private output"}});
+        {
+            let guard = db.lock().unwrap();
+            guard.put("commands", "record", &receipt)?;
+            assert!(!committed_here(&guard, "s", Some("other"), old.trim())?);
+            assert!(!committed_here(&guard, "other", None, old.trim())?);
+            assert!(!committed_here(&guard, "s", None, before.trim())?);
+        }
         let previous = read(&db, &json!({"sessionId":"s","commit":old.trim()})).await?;
+        assert_eq!(previous["committedHere"], true);
         assert_eq!(previous["history"][1]["title"], "Module");
         assert_eq!(previous["nodes"][0]["links"][0]["path"], "b.ts");
         assert_eq!(previous["validation"]["state"], "passed");

@@ -10,7 +10,7 @@ for (const width of [1440, 640, 1024, 480]) {
         pid: 1,
         appVersion: '0.9.1',
         version: 'e1:1',
-        features: ['architecture'],
+        features: ['architecture', 'taskWorkspaces'],
         commands: [],
         sessions: [
           {
@@ -189,6 +189,7 @@ for (const width of [1440, 640, 1024, 480]) {
     await memory.getByLabel('Decision for auth/login.ts').fill('Keep cookies local');
     await memory.getByText('Save decision').click();
     await expect(memory.getByText('Keep cookies local')).toBeVisible();
+    await expect(memory.locator('summary')).toHaveText('Saved context · 1 pinned · 1 decision');
     await page.getByRole('button', { name: 'Close dialog' }).click();
     await button.click();
     await page.locator('.arch-memory summary').click();
@@ -204,8 +205,18 @@ for (const width of [1440, 640, 1024, 480]) {
     }
     await page.getByRole('button', { name: 'Add to draft', exact: true }).click();
     await expect(page.locator('.architecture-dialog')).not.toBeVisible();
+    await expect(page.locator('#message')).toBeFocused();
     await expect(page.locator('#message')).toHaveValue(
       /^Original draft\n\nExplain[\s\S]*auth\/login.ts/,
     );
+    if (width === 1440) {
+      await button.click();
+      await page.getByRole('button', { name: 'Select auth/login.ts' }).click();
+      await page.getByRole('button', { name: 'Prepare isolated session…' }).click();
+      await expect(page.getByLabel('Initial task')).toHaveValue(/auth\/login.ts/);
+      await expect(page.getByRole('button', { name: 'Start session and send' })).toBeVisible();
+      await expect(page.locator('[name=isolated]')).toBeChecked();
+      await expect(page.locator('[name=isolated]')).toBeDisabled();
+    }
   });
 }

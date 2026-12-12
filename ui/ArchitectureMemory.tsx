@@ -87,7 +87,11 @@ export function ArchitectureMemory({
       <summary>
         Saved context
         {pins.length || notes.length
-          ? ' · ' + pins.length + ' pinned · ' + notes.length + ' decisions'
+          ? ' · ' +
+            pins.length +
+            ' pinned · ' +
+            notes.length +
+            (notes.length === 1 ? ' decision' : ' decisions')
           : ''}
       </summary>
       <p>

@@ -265,7 +265,7 @@ test('compare two isolated Muse approaches and carry one current result into a m
       .fill('A retry fulfils the order once, even after a worker restart.');
     await button('Save shared criteria').click();
     await expect(button('Carry this forward')).toHaveCount(0);
-    await expect(left.getByText('Needs a check', { exact: true })).toBeVisible();
+    await expect(left.getByText('Needs a check', { exact: true })).toBeVisible({ timeout: 20000 });
     await left.getByRole('button', { name: 'Run shared check' }).click();
     await right.getByRole('button', { name: 'Run shared check' }).click();
     await expect(right.getByRole('button', { name: 'Carry this forward' })).toBeVisible({

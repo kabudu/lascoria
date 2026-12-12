@@ -331,6 +331,7 @@ export function Delivery({
         onObservation(value.pullRequestObservation ?? null);
       }
       setError('');
+      return value;
     } catch (e) {
       if (current === generation.current) {
         setError(String(e));
@@ -452,10 +453,12 @@ export function Delivery({
         return load(true);
       case 'openPullRequest':
         return invoke('open_pull_request', { url: openPr.url }).catch((e) => setError(String(e)));
-      case 'push':
-        // Review against what the remote holds now; the push checks again before sending.
-        await load(true);
-        return setConfirm('push');
+      case 'push': {
+        // Review against what the remote holds now. The push checks again before sending.
+        const checked = await load(true);
+        if (checked && deliveryStep(checked).action === 'push') setConfirm('push');
+        return;
+      }
       case 'pullRequest':
         setPr({
           title: d.suggestedTitle ?? '',
@@ -508,7 +511,7 @@ export function Delivery({
       <div className="staging-toolbar">
         <h3 id="delivery-heading">Deliver this work</h3>
         <button onClick={() => void load(true)} disabled={loading}>
-          Check again
+          {loading ? 'Checking…' : 'Check again'}
         </button>
       </div>
       {!(parallelDelivery && d.basePending?.owned) && (
@@ -521,7 +524,7 @@ export function Delivery({
       {refused && !confirm && <p role="alert">{refused}</p>}
       {step.action && !confirm && !offersBase && (
         <div className="row">
-          <button className="primary" disabled={blocked} onClick={() => void act()}>
+          <button className="primary" disabled={blocked || loading} onClick={() => void act()}>
             {step.label}
           </button>
         </div>
@@ -584,7 +587,7 @@ export function Delivery({
             changes stay in this worktree.
           </p>
           <div className="row">
-            <button className="primary" disabled={!ready || busy}>
+            <button className="primary" disabled={!ready || busy || loading}>
               Push to {d.remote.name}
             </button>
             <button type="button" onClick={() => setConfirm(null)}>
@@ -658,7 +661,7 @@ export function Delivery({
           <div className="row">
             <button
               className="primary"
-              disabled={!ready || busy || !pr.title.trim() || !pr.base.trim()}
+              disabled={!ready || busy || loading || !pr.title.trim() || !pr.base.trim()}
             >
               Open pull request
             </button>

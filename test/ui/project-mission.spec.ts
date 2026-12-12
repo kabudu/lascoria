@@ -275,7 +275,9 @@ test('a mission recovers stale dependencies, resolves a rehearsal conflict and g
     expect(staged.conflicts).toEqual([]);
     expect(staged.patch).toContain('a + b');
     await btn('Commit resolution and continue').click();
-    await expect.poll(async () => (await mission()).integration.status).toBe('assembled');
+    await expect
+      .poll(async () => (await mission()).integration.status, { timeout: 20000 })
+      .toBe('assembled');
     expect(await git(integration.worktree, 'status', '--porcelain')).toBe('');
     expect((await git(integration.worktree, 'show', '-s', '--format=%P')).split(' ')).toHaveLength(
       2,

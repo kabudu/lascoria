@@ -1,0 +1,221 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, rm, realpath, writeFile, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { spawn, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { pathToFileURL } from 'node:url';
+const installed = process.env.LASCORIA_PROJECT_APP;
+const supervisor = installed
+  ? join(
+      installed,
+      'runtime',
+      `constellation-supervisor${process.platform === 'win32' ? '.exe' : ''}`,
+    )
+  : resolve('supervisor/target/debug/constellation-supervisor');
+const { request } = await import(
+  installed ? pathToFileURL(join(installed, 'runtime/workers/client.js')).href : '../src/client.js'
+);
+const { bounded } = await import(
+  installed
+    ? pathToFileURL(join(installed, 'runtime/workers/runtime.js')).href
+    : '../src/runtime.js'
+);
+import { provider } from '../testing/provider.js';
+const exec = promisify(execFile);
+const git = async (cwd, ...args) => (await exec('git', args, { cwd })).stdout.trim();
+const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, predicate) {
+  let value;
+  for (let i = 0; i < 200; i++) {
+    try {
+      value = await fn();
+      if (predicate(value)) return value;
+    } catch (e) {
+      value = String(e);
+    }
+    await delay(50);
+  }
+  throw new Error('Architecture fixture did not converge');
+}
+
+test(
+  'Architecture scopes changes, decisions and validation across three isolated Muse sessions',
+  { timeout: 120000 },
+  async (t) => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'la-map-')));
+    const directory = join(root, 'state');
+    const repos = { app: join(root, 'app'), api: join(root, 'api') };
+    for (const path of Object.values(repos)) {
+      await mkdir(path);
+      await git(path, 'init', '-q');
+      await git(path, 'config', 'core.autocrlf', 'false');
+
+      await writeFile(join(path, 'app.ts'), "import './shared';\n");
+      await writeFile(join(path, 'shared.ts'), 'export const key=1;\n');
+      await git(path, 'add', '.');
+      await git(
+        path,
+        '-c',
+        'user.name=QA',
+        '-c',
+        'user.email=qa@example.test',
+        'commit',
+        '-qm',
+        'init',
+      );
+    }
+    const model = await provider(root, { responseDelayMs: 20 });
+    const daemon = spawn(supervisor, [], {
+      env: {
+        ...process.env,
+        ...model.env,
+        SCH_STATE_DIR: directory,
+        SCH_PROVIDER: 'meta',
+        SCH_AUTH_MANAGED: '0',
+        ...(installed
+          ? { SCH_RESOURCES: join(installed, 'runtime'), SCH_NODE: process.execPath }
+          : {}),
+        GIT_AUTHOR_NAME: 'QA',
+        GIT_AUTHOR_EMAIL: 'qa@example.test',
+        GIT_COMMITTER_NAME: 'QA',
+        GIT_COMMITTER_EMAIL: 'qa@example.test',
+        XDG_CONFIG_HOME: join(root, 'config'),
+        XDG_DATA_HOME: join(root, 'data'),
+        XDG_CACHE_HOME: join(root, 'cache'),
+      },
+      stdio: 'ignore',
+    });
+    t.after(async () => {
+      if (daemon.exitCode === null && daemon.signalCode === null) {
+        const exit = new Promise((r) => daemon.once('exit', r));
+        daemon.kill('SIGTERM');
+        await bounded(exit, 10000).catch(() => {});
+        if (daemon.exitCode === null && daemon.signalCode === null) daemon.kill('SIGKILL');
+      }
+      await model.close();
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    });
+    const status = () => request(directory, 'status');
+    await until(status, (s) => s.pid === daemon.pid);
+    assert.ok((await status()).features.includes('architecture'));
+    const folders = [
+      { id: randomUUID(), name: 'App', path: repos.app },
+      { id: randomUUID(), name: 'API', path: repos.api },
+    ];
+    const project = await request(
+      directory,
+      'project/save',
+      {
+        id: randomUUID(),
+        name: 'Isolated pair',
+        goal: 'Keep both in step',
+        expectedRevision: 0,
+        folders,
+      },
+      'save',
+    );
+
+    const ids = [];
+    for (let index = 0; index < 3; index++) {
+      const start = await request(
+        directory,
+        'start',
+        { projectId: project.id, projectRevision: 1, isolated: true },
+        'create-' + index,
+      );
+      assert.equal(start.status, 'applied', JSON.stringify(start));
+      const sessionId = start.sessionId;
+      ids.push(sessionId);
+      const find = (s) => s.sessions.find((row) => row.id === sessionId);
+      await until(status, (s) => find(s)?.state.current);
+      await request(
+        directory,
+        'turn',
+        { sessionId, text: 'Inspect shared.ts for task ' + index },
+        'prompt-' + index,
+      );
+      const state = await until(
+        status,
+        (s) => find(s)?.state.turns?.at(-1)?.terminal === 'completed',
+      );
+      if (index < 2)
+        await writeFile(
+          join(find(state).workspace, 'shared.ts'),
+          'export const key=' + (index + 2) + ';\n',
+        );
+    }
+    const scope = (index) => ({
+      sessionId: ids[index],
+      folderId: folders[0].id,
+      projectRevision: 1,
+    });
+    const read = (index) => request(directory, 'architecture/read', scope(index));
+    const overlaps = await request(directory, 'workspace/overlap');
+    assert.deepEqual(
+      overlaps.matches.map((m) => m.path),
+      ['shared.ts'],
+    );
+    assert.deepEqual(
+      overlaps.matches[0].owners.map((o) => o.sessionId).sort(),
+      ids.slice(0, 2).sort(),
+    );
+    assert.equal(overlaps.peersPartial, false);
+    const hint = overlaps.peers.find((m) => m.path === 'shared.ts');
+    assert.deepEqual(hint.owners, overlaps.matches[0].owners);
+    assert.equal(hint.readers.length, 1);
+    assert.equal(hint.readers[0].sessionId, ids[2]);
+    assert.equal(hint.readers[0].folderId, folders[0].id);
+    const first = await read(0);
+    assert.equal(first.nodes[0].links[0].path, 'shared.ts');
+    assert.equal(first.nodes[1].changed, true);
+    assert.equal((await read(2)).nodes[1].changed, false);
+    const before = model.requests.length;
+    await request(directory, 'architecture/save', {
+      ...scope(0),
+      pins: ['shared.ts'],
+      decisions: [{ path: 'shared.ts', note: 'local decision' }],
+      revision: 0,
+    });
+    assert.deepEqual((await request(directory, 'architecture/memory', scope(1))).pins, [
+      'shared.ts',
+    ]);
+    assert.deepEqual(
+      (await request(directory, 'architecture/memory', { ...scope(1), folderId: folders[1].id }))
+        .pins,
+      [],
+    );
+    assert.equal(model.requests.length, before);
+    await assert.rejects(
+      request(directory, 'architecture/read', { ...scope(0), projectRevision: 0 }),
+      /Refresh the project/,
+    );
+    await assert.rejects(
+      request(directory, 'architecture/read', { ...scope(0), commit: 'HEAD' }),
+      /recent commit/,
+    );
+    await request(
+      directory,
+      'workspace/run',
+      { ...scope(0), command: 'git status --short' },
+      'check-1',
+    );
+    await until(
+      status,
+      (s) => s.commands.find((c) => c.id === 'check-1')?.result?.outcome === 'passed',
+    );
+    assert.equal((await read(0)).validation.state, 'passed');
+    assert.equal((await read(1)).validation.state, 'missing');
+    const row = (await status()).sessions.find((s) => s.id === ids[0]);
+    await writeFile(join(row.workspace, 'shared.ts'), 'export const key=4;\n');
+    assert.equal((await read(0)).validation.state, 'stale');
+    assert.equal(
+      (await request(directory, 'architecture/read', { ...scope(0), commit: first.history[0].id }))
+        .validation.state,
+      'missing',
+    );
+    assert.equal(await readFile(join(repos.app, 'shared.ts'), 'utf8'), 'export const key=1;\n');
+  },
+);

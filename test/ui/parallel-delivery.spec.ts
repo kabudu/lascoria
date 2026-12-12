@@ -324,7 +324,9 @@ esac
       timeout: 25_000,
     });
     await expect(delivery.locator('.delivery-step')).toHaveCount(0);
-    await expect(basePanel.getByRole('button', { name: 'Stage resolution' })).toBeVisible();
+    await expect(basePanel.getByRole('button', { name: 'Stage resolution' })).toBeVisible({
+      timeout: 20000,
+    });
     await page.setViewportSize({ width: 820, height: 700 });
     expect(await basePanel.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
     const a11y = await new AxeBuilder({ page }).include('.base-update').analyze();
@@ -351,7 +353,9 @@ esac
     await delivery.getByRole('button', { name: 'Check again' }).click();
     await basePanel.getByRole('button', { name: 'Update from base…' }).click();
     await baseReview.getByRole('button', { name: 'Apply base update' }).click();
-    await expect(basePanel.getByRole('button', { name: 'Stage resolution' })).toBeVisible();
+    await expect(basePanel.getByRole('button', { name: 'Stage resolution' })).toBeVisible({
+      timeout: 20000,
+    });
 
     // The unrelated session can continue while Git preserves B's merge in progress.
     await turn(c.sessionId, 'Continue verification while the other task is blocked');

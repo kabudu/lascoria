@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { request } from './api';
-import type { SessionRow } from './types';
+import { nearbyChanges, workspaceActivity } from './architectureActivity';
+import type { Json, SessionRow } from './types';
 import './architecture.css';
 import { ArchitectureMemory, type Decision } from './ArchitectureMemory';
 
@@ -15,6 +16,9 @@ type Props = {
   draft: string;
   overlaps?: OverlapScan;
   sessions: SessionRow[];
+  commands: Json[];
+  sessionName: (session: SessionRow) => string;
+  isolate?: (prompt: string, folder?: string) => void;
   jump: (sessionId: string, folderId?: string, turnId?: string) => void;
   delivery: (folderId?: string) => void;
   refreshOverlap: () => void;
@@ -64,6 +68,9 @@ function MapView({
   folder,
   overlaps,
   sessions,
+  commands,
+  sessionName,
+  isolate,
   jump,
   delivery,
   refreshOverlap,
@@ -111,6 +118,7 @@ function MapView({
   }, [session.id, folder, session.projectContext?.revision, revision]);
   // Coalesce work signals. No timer when idle, hidden or unmounted.
   const activity = JSON.stringify([
+    workspaceActivity(commands, session.id, folder),
     session.generation,
     session.state.activeTurnId,
     session.state.totalItems,
@@ -159,12 +167,16 @@ function MapView({
     );
   if (!snapshot) return <p role="status">Mapping tracked files…</p>;
   const { nodes, partial } = snapshot;
-  const matches = (overlaps?.matches ?? []).filter((match) =>
-    match.owners.some(
-      (owner) => owner.sessionId === session.id && (owner.folderId ?? undefined) === folder,
-    ),
+  const { shared, nearby } = nearbyChanges(
+    overlaps,
+    sessions,
+    session.id,
+    folder,
+    new Set(nodes.map((n) => n.path)),
   );
-  const collisions = new Set(matches.map((m) => m.path));
+  const collisions = new Set(shared.map((m) => m.path));
+  const elsewhere = new Set(nearby.map((m) => m.path));
+  const matches = [...shared, ...nearby.filter((m) => selected.includes(m.path))];
   const groups = new Map<string, Source[]>();
   for (const node of nodes) {
     if (!node.path.toLowerCase().includes(filter.toLowerCase())) continue;
@@ -226,7 +238,8 @@ function MapView({
           </button>
           <small>
             {nodes.length} tracked source {nodes.length === 1 ? 'file' : 'files'} ·{' '}
-            {nodes.filter((n) => n.changed).length} changed since HEAD
+            {nodes.filter((n) => n.changed).length} changed{' '}
+            {snapshot.history?.length ? 'since HEAD' : 'before first commit'}
           </small>
           {!!snapshot.history?.length && (
             <button disabled={busy} onClick={() => browse(true)}>
@@ -259,6 +272,7 @@ function MapView({
               selected={selected}
               affected={affected}
               collisions={collisions}
+              nearby={elsewhere}
               toggle={toggle}
             />
           ) : (
@@ -288,6 +302,8 @@ function MapView({
                       {n.path}
                       {collisions.has(n.path) ? (
                         <small>Overlap</small>
+                      ) : elsewhere.has(n.path) ? (
+                        <small>Changed elsewhere</small>
                       ) : (
                         n.changed && <small>Changed</small>
                       )}
@@ -300,14 +316,16 @@ function MapView({
           <aside>
             {matches.length > 0 && (
               <details open={matches.some((m) => selected.includes(m.path))}>
-                <summary>Shared changes · {matches.length}</summary>
-                <p>
-                  These isolated worktrees changed the same paths. Check with the other session
-                  before editing.
-                </p>
+                <summary>Changes across sessions · {matches.length}</summary>
+                <p>Review the other session before editing. Each worktree keeps its own changes.</p>
                 {matches.map((m) => (
                   <div key={m.path}>
                     <strong>{m.path}</strong>
+                    <small>
+                      {collisions.has(m.path)
+                        ? 'Changed here and elsewhere'
+                        : 'Changed in another worktree'}
+                    </small>
                     {m.owners.map((owner) => {
                       const row = sessions.find(
                         (r) =>
@@ -323,7 +341,7 @@ function MapView({
                             jump(row.id, owner.folderId ?? undefined, owner.turnId ?? undefined)
                           }
                         >
-                          {row.displayName || row.id.slice(0, 8)} ·{' '}
+                          {sessionName(row)} · {row.id.slice(0, 8)} ·{' '}
                           {row.state.activeTurnId ? 'Working' : 'Open'} ↗
                         </button>
                       );
@@ -332,7 +350,9 @@ function MapView({
                 ))}
               </details>
             )}
-            {overlaps?.incomplete && <small>Some worktrees could not be checked.</small>}
+            {(overlaps?.incomplete || overlaps?.peersPartial) && (
+              <small>Some worktree changes could not be shown.</small>
+            )}
             <div className="arch-selection">
               <strong>
                 {selected.length ? 'Selected · ' + selected.length : 'Explore impact'}
@@ -341,7 +361,11 @@ function MapView({
                 <button
                   className="primary"
                   disabled={
-                    busy || error || !question.trim() || draft.length + text.length + 2 > 16000
+                    busy ||
+                    error ||
+                    needsScan ||
+                    !question.trim() ||
+                    draft.length + text.length + 2 > 16000
                   }
                   onClick={() => append(text)}
                 >
@@ -403,6 +427,28 @@ function MapView({
             />
             {selected.length > 0 && (
               <>
+                <label>
+                  Ask Muse
+                  <textarea
+                    maxLength={1200}
+                    rows={3}
+                    value={question}
+                    onChange={(event) => ask(event.target.value)}
+                  />
+                </label>
+                <details>
+                  <summary>Review prompt · about {Math.ceil(text.length / 4)} tokens</summary>
+                  <p>{text}</p>
+                </details>
+                {draft.length + text.length + 2 > 16000 && <p>Shorten the current draft first.</p>}
+                {isolate && (
+                  <button
+                    disabled={busy || error || needsScan || !question.trim() || text.length > 16000}
+                    onClick={() => isolate(text, folder)}
+                  >
+                    Prepare isolated session…
+                  </button>
+                )}
                 <strong>Possible dependants · {related.length}</strong>
                 <small>
                   Inferred from relative JS and TypeScript imports and Rust modules. Other links may
@@ -420,20 +466,6 @@ function MapView({
                       ))}
                   </details>
                 ))}
-                <label>
-                  Ask Muse
-                  <textarea
-                    maxLength={1200}
-                    rows={3}
-                    value={question}
-                    onChange={(event) => ask(event.target.value)}
-                  />
-                </label>
-                <details>
-                  <summary>Review prompt · about {Math.ceil(text.length / 4)} tokens</summary>
-                  <p>{text}</p>
-                </details>
-                {draft.length + text.length + 2 > 16000 && <p>Shorten the current draft first.</p>}
               </>
             )}
           </aside>

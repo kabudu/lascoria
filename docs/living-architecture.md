@@ -52,3 +52,26 @@ Compatibility: the desktop checks the architecture capability. The supervisor re
 - [x] Label Dockerfile folders as service candidates. Related tests are inferred from imports and filenames, never asserted coverage. Trace exact backtick path and line references from the selected task's latest completed Muse answer within the scanned range. A citation does not verify an explanation.
 - [x] All 122 supervisor tests passed locally. The 600-file debug fixture produced 512 nodes and a 206,447-byte partial map. Three scans during the concurrent suite took 1.14, 1.14 and 0.41 seconds. Strict Clippy, TypeScript and four mocked viewport flows passed. Inspected history and fixed compressed file rows, with row geometry assertions.
 - [ ] Complete native and live checks, including task provenance, three concurrent sessions and revision transitions. The component fixture does not measure production CPU, memory or end-to-end latency. Historical author is Git metadata, not agent identity.
+
+### Three-session and native checkpoint
+
+- [x] Verified the development runtime against the stable channel. Muse SDK 1.4.28 and CLI 1.4.28-R10562.1 match the pinned schema. Check both again before each release candidate. Keep active hosts on their original build.
+- [x] macOS and Linux ARM64 with the real CLI, SDK and a controlled local provider: three isolated sessions in a two-folder project, two editing the same path. Verified isolation, saved context across worktrees, stale project and revision rejection, stale validation after another edit, and read-only history. The fixture creates the sessions sequentially and keeps all three open.
+- [x] macOS development WebKit window: opened Architecture from the command palette, selected the overlapping file, confirmed the stale-check cue and read-only history with Git author and matching-check state. The test window used a prestarted supervisor and omitted setup resources. It does not validate installation or subscription sign-in.
+- [x] Linux ARM64 ran seven architecture tests. The debug dense fixture returned 512 nodes within 206,447 bytes, taking 172, 88 and 121 ms across three samples. These are component measurements.
+- [x] Focused Rust tests cover new branches without commits and hints for untouched worktrees sharing repository identity. Hints are separate from actual overlaps and have independent count and byte limits.
+- [ ] Finish native UI coverage and validate the latest changes. The first full macOS suite missed the navigation latency target during concurrent compilation and timed out on delivery and mission checks. Reproduce under isolated load before drawing conclusions.
+
+### Pre-edit coordination and Linux UI
+
+- [x] Show separate labels for actual overlap and work elsewhere, scoped to the same local Git repository. Keep active and unrelated folders separate. A read-only scan can suggest reviewing another session, never assigns authorship to a turn, and never starts a turn.
+- [x] Four viewport tests cover saved context, draft focus, and an explicit isolated-session review before sending. The map listens for workspace command transitions, not log output. A narrow map stacks its controls.
+- [x] Linux ARM64 WebKit under Xvfb: entered Architecture by keyboard, selected a file, resized the window from 1440 to 820 pixels, inspected overlap and stale validation, and appended the prompt without sending. The subsequent Rust build passed eight map/coordination tests and the three-session regression with a clean third worktree.
+- [ ] Recheck native composer visibility, the wide project title, the plus glyph and singular labels after fixes. Validate on Windows. Windows QA now stages the same SDK text retention fix as production, verifies both files extracted from the Node archive, and includes the same architecture fixture.
+- [ ] Initial full run at 0c7329e had 71/76 UI tests passing. Navigation exceeded the 100 ms p95 target in a separate run too. Retain the target, check the cost of closed inspector controls and rerun on the final candidate.
+
+### Runtime and interaction checks
+
+- [x] Rechecked both stable channels. The app stages SDK 1.4.28 with installer build 1.4.28-R10562.1. Runtime provenance records the schema and patched SDK digest. Rejected a wrong installed SDK, runtime version and installer schema in the packaging test. No upgrade of active hosts.
+- [x] The packaged development worker passed the three-session controlled-provider workflow. Eight architecture and coordination Rust tests, supervisor Clippy with warnings denied, TypeScript and four browser layouts passed. Matching commit receipts are scoped to the session, folder and full hash.
+- [x] Avoid building hidden relationship options on navigation. The 40-selection synthetic benchmark measured 80.6 ms p95 after the change, down from 189.9 ms in the previous run. The target remains below 100 ms. Repeat in the full suite.

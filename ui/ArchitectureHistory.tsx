@@ -19,6 +19,8 @@ export type Snapshot = {
   history?: Revision[];
   validation?: Check;
   commit?: string;
+  committedHere?: boolean;
+  revisionKey?: string;
   observedAtMillis?: number;
 };
 
@@ -128,6 +130,7 @@ export function ArchitectureHistory({
           <small>
             Read only · {entry.author} · {new Date(entry.at * 1000).toLocaleString()} · {changed}{' '}
             mapped {changed === 1 ? 'file' : 'files'} changed in this commit
+            {current.committedHere && ' · Recorded in this session'}
           </small>
           {current.partial && (
             <p role="status">Partial map. Some files or links are unavailable.</p>

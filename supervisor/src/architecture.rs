@@ -1,6 +1,7 @@
 //! Read-only working copy inventory. Only resolved local references leave the supervisor.
 use crate::{git, worker::SharedDb, workspace};
 use anyhow::{Context, Result, ensure};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -13,6 +14,8 @@ use std::{
 use tokio::sync::Semaphore;
 
 mod history;
+// One active scan and one waiting request for a folder or revision switch.
+static ADMISSION: Semaphore = Semaphore::const_new(2);
 static SCAN: Semaphore = Semaphore::const_new(1);
 const EXT: &[&str] = &[
     "ts", "tsx", "js", "jsx", "mjs", "rs", "py", "go", "vue", "svelte",
@@ -20,9 +23,10 @@ const EXT: &[&str] = &[
 const LIMIT: usize = 512;
 
 pub async fn read(db: &SharedDb, p: &Value) -> Result<Value> {
-    let lease = SCAN
+    let slot = ADMISSION
         .try_acquire()
         .context("A map is already being prepared")?;
+    let lease = (slot, SCAN.acquire().await?);
     let row = scope(&db.lock().unwrap(), p)?;
     let scoped = workspace::scoped(&row, p["folderId"].as_str())?;
     workspace::check_trusted_root(&scoped)?;
@@ -81,16 +85,21 @@ pub async fn read(db: &SharedDb, p: &Value) -> Result<Value> {
             )
         };
         let names = run(&["ls-files", "-z", "--cached"]).await?;
-        let changes = run(&[
-            "diff",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--name-only",
-            "-z",
-            "HEAD",
-            "--",
-        ])
-        .await?;
+        // An unborn branch has no base. Every staged source is new.
+        let changes = if timeline.is_empty() {
+            names.clone()
+        } else {
+            run(&[
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--name-only",
+                "-z",
+                "HEAD",
+                "--",
+            ])
+            .await?
+        };
         let files = if checks.is_empty() {
             None
         } else {
@@ -110,6 +119,14 @@ pub async fn read(db: &SharedDb, p: &Value) -> Result<Value> {
     );
     result["history"] = json!(timeline);
     result["commit"] = json!(selected);
+    if let Some(commit) = selected {
+        result["committedHere"] = json!(history::committed_here(
+            &db.lock().unwrap(),
+            row["id"].as_str().context("Session ID missing")?,
+            p["folderId"].as_str(),
+            commit
+        )?);
+    }
     result["validation"] = validation;
     result["observedAtMillis"] = json!(crate::db::now_ms());
     Ok(result)
@@ -287,6 +304,9 @@ fn index(
     let dirty: BTreeSet<_> = changes.split(|b| *b == 0).collect();
     let mut nodes = Vec::new();
     let mut budget = 8 * 1024 * 1024u64;
+    // A signal for changed observations, never a delivery fingerprint: the
+    // source budget can truncate large files and omit files outside the map.
+    let mut revision = seed.clone().chain_update(changes);
     let mut output_budget = 800_000usize;
     for path in &paths {
         let mut bytes = Vec::new();
@@ -321,6 +341,7 @@ fn index(
                     .chain_update(&bytes)
                     .finalize()
                     .into();
+                revision.update(key);
                 let (found, truncated) = previous
                     .remove(&key)
                     .unwrap_or_else(|| references(&paths, path, &bytes));
@@ -346,7 +367,9 @@ fn index(
         nodes.push(node);
     }
     *previous = next;
-    Ok(json!({"nodes":nodes,"partial":partial}))
+    Ok(
+        json!({"nodes":nodes,"partial":partial,"revisionKey":URL_SAFE_NO_PAD.encode(revision.finalize())}),
+    )
 }
 
 #[cfg(test)]
@@ -369,6 +392,8 @@ mod tests {
         let edited = index(&root, names, b"core/lib.rs\0", &mut cache, None)?;
         std::fs::remove_dir_all(&root)?;
         assert_eq!(first, repeated);
+        assert_ne!(first["revisionKey"], removed["revisionKey"]);
+        assert_ne!(first["revisionKey"], edited["revisionKey"]);
         assert_eq!(first["nodes"][1]["package"], "core");
         assert_eq!(first["nodes"][1]["service"], "core");
         assert_eq!(first["nodes"][1]["lines"], 1);
@@ -479,8 +504,6 @@ fn scope(db: &crate::db::Db, p: &Value) -> Result<Value> {
 // Project memories follow the source folder, including across isolated worktrees.
 // A folder repointed at another repository must not inherit its predecessor's notes.
 fn memory_key(row: &Value, p: &Value) -> Result<String> {
-    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-
     if let Some(project) = row["projectContext"].as_object() {
         let folder = project
             .get("folders")
