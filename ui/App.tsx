@@ -1,3 +1,4 @@
+import { Architecture } from './Architecture';
 import { ComputerUseSettings, ComputerWindowCard, useComputerUse } from './ComputerUse';
 import {
   BrowserScreenshots,
@@ -456,6 +457,7 @@ export function App() {
       | 'mission'
       | 'stop'
       | 'palette'
+      | 'architecture'
       | 'storageCleanup'
       | 'diagnostics'
       | 'settings'
@@ -2686,6 +2688,9 @@ export function App() {
                 </button>
               </div>
               <div className="canvas-tools" hidden={!!prefs.canvasControlsCollapsed}>
+                {session && status.features?.includes('architecture') && (
+                  <button onClick={() => setModal('architecture')}>Architecture</button>
+                )}
                 {status.features?.includes('relayMap') && (
                   <button
                     onClick={() => {
@@ -4673,54 +4678,58 @@ export function App() {
         }}
         aria-labelledby="dialog-heading"
         className={
-          isSettingsSection(modal)
-            ? 'settings-dialog'
-            : modal === 'update'
-              ? 'update-dialog'
-              : modal === 'mission'
-                ? 'mission-dialog'
-                : modal === 'start' && startKind === 'session'
-                  ? 'start-session-dialog'
-                  : modal === 'storageCleanup'
-                    ? 'storage-dialog'
-                    : undefined
+          modal === 'architecture'
+            ? 'architecture-dialog'
+            : isSettingsSection(modal)
+              ? 'settings-dialog'
+              : modal === 'update'
+                ? 'update-dialog'
+                : modal === 'mission'
+                  ? 'mission-dialog'
+                  : modal === 'start' && startKind === 'session'
+                    ? 'start-session-dialog'
+                    : modal === 'storageCleanup'
+                      ? 'storage-dialog'
+                      : undefined
         }
       >
         <div className="dialog-heading">
           <h2 id="dialog-heading">
-            {isSettingsSection(modal)
-              ? 'Settings'
-              : modal === 'mission'
-                ? 'Project Mission'
-                : modal === 'update'
-                  ? 'Update Lascoria'
-                  : modal === 'archive'
-                    ? 'Archive session'
-                    : modal === 'rename'
-                      ? 'Rename session'
-                      : modal === 'inbox'
-                        ? 'New local messages'
-                        : modal === 'help'
-                          ? 'Lascoria help'
-                          : modal === 'search'
-                            ? 'Search history'
-                            : modal === 'relay'
-                              ? 'Local session messages'
-                              : modal === 'account'
-                                ? 'Your Muse connection'
-                                : modal === 'start'
-                                  ? 'Start a Muse session'
-                                  : modal === 'stop'
-                                    ? 'Log out of Lascoria'
-                                    : modal === 'diagnostics'
-                                      ? 'Performance diagnostics'
-                                      : modal === 'permissions'
-                                        ? 'Session permissions'
-                                        : modal === 'settings'
-                                          ? 'Session model and effort'
-                                          : modal === 'storageCleanup'
-                                            ? 'Clean up storage'
-                                            : 'Command palette'}
+            {modal === 'architecture'
+              ? 'Architecture'
+              : isSettingsSection(modal)
+                ? 'Settings'
+                : modal === 'mission'
+                  ? 'Project Mission'
+                  : modal === 'update'
+                    ? 'Update Lascoria'
+                    : modal === 'archive'
+                      ? 'Archive session'
+                      : modal === 'rename'
+                        ? 'Rename session'
+                        : modal === 'inbox'
+                          ? 'New local messages'
+                          : modal === 'help'
+                            ? 'Lascoria help'
+                            : modal === 'search'
+                              ? 'Search history'
+                              : modal === 'relay'
+                                ? 'Local session messages'
+                                : modal === 'account'
+                                  ? 'Your Muse connection'
+                                  : modal === 'start'
+                                    ? 'Start a Muse session'
+                                    : modal === 'stop'
+                                      ? 'Log out of Lascoria'
+                                      : modal === 'diagnostics'
+                                        ? 'Performance diagnostics'
+                                        : modal === 'permissions'
+                                          ? 'Session permissions'
+                                          : modal === 'settings'
+                                            ? 'Session model and effort'
+                                            : modal === 'storageCleanup'
+                                              ? 'Clean up storage'
+                                              : 'Command palette'}
           </h2>
           <button onClick={dismissDialog} disabled={storageCleaning} aria-label="Close dialog">
             ×
@@ -5307,6 +5316,21 @@ export function App() {
             busy={busy}
             onExit={(choice, remember) => void exitLascoria(choice, remember)}
             onCancel={() => setModal(null)}
+          />
+        )}
+        {modal === 'architecture' && session && (
+          <Architecture
+            key={session.id}
+            session={session}
+            draft={drafts[session.id] ?? ''}
+            open={(path, folder) => openInEditor(session, path, folder)}
+            append={(text) => {
+              setDrafts((previous) => ({
+                ...previous,
+                [session.id]: [previous[session.id], text].filter(Boolean).join('\n\n'),
+              }));
+              dismissDialog();
+            }}
           />
         )}
         {modal === 'storageCleanup' && (

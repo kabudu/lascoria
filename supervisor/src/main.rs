@@ -5,6 +5,7 @@ mod browser;
 mod browser_reproduction;
 mod browser_snapshot;
 mod computer_use;
+mod architecture;
 mod coordination;
 mod credentials;
 mod data;
@@ -36,6 +37,7 @@ mod workspace;
 
 /// Capabilities this supervisor offers the desktop app, reported in every status snapshot.
 const FEATURES: &[&str] = &[
+    "architecture",
     "storageCleanup",
     "browserVerification",
     "browserEvidence",
@@ -1704,6 +1706,10 @@ async fn connection(
         }
         if request["operation"] == "session/rename" {
             return session_names::rename(&db.lock().unwrap(), &request["params"], request["id"].as_str().context("Request ID required")?);
+        }
+        if request["operation"] == "architecture/read" {
+            return timeout(Duration::from_secs(12), architecture::read(&db, &request["params"])).await
+                .context("Architecture scan timed out")?;
         }
         if request["operation"] == "workspace/overlap" {
             return timeout(Duration::from_secs(15), coordination::overlaps(&db)).await

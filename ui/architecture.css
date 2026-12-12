@@ -1,0 +1,77 @@
+dialog.architecture-dialog {
+  width: min(58rem, 94vw);
+}
+.architecture,
+.architecture aside {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.architecture header,
+.architecture .arch-file {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.architecture header select {
+  min-width: 0;
+}
+.architecture small {
+  color: var(--muted);
+}
+.arch-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 20px;
+}
+.arch-grid > div,
+.arch-grid > aside {
+  max-height: 50vh;
+  overflow: auto;
+  padding: 8px;
+}
+.arch-grid aside {
+  background: var(--bg);
+  padding: 18px;
+  border-radius: 16px;
+}
+.arch-grid button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.arch-grid .arch-file {
+  width: 100%;
+  background: transparent;
+  border-color: transparent;
+  font-size: 0.86rem;
+}
+.arch-grid .arch-file:is(:hover, [aria-pressed='true']) {
+  background: var(--accent-surface);
+  color: var(--accent);
+}
+.arch-grid .arch-file[aria-pressed='true'] {
+  border-color: var(--accent);
+}
+.arch-grid summary {
+  cursor: pointer;
+  padding: 10px 0;
+}
+.arch-grid p {
+  margin: 0;
+  line-height: 1.5;
+  font-size: 0.9rem;
+  white-space: pre-wrap;
+}
+@media (max-width: 720px) {
+  .arch-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .arch-grid > div {
+    max-height: 30vh;
+  }
+}
