@@ -440,6 +440,11 @@ These publication checks do not change the scope of earlier native acceptance ev
 
 - [x] Ship visible session permissions, direct model/effort controls, working-node activity and the Muse 1.4.14 / 1.4.14-R7309.1 pin as [v0.1.9](https://github.com/kabudu/lascoria/releases/tag/v0.1.9). Implementation PR #25 merged as `3ca8658`; release PR #26 merged as `0d7a993`, which annotated tag `v0.1.9` points to. [Production run 41588667199](https://github.com/kabudu/lascoria/actions/runs/41588667199) passed validation, four platform builds and publication. Independent verification passed for all 13 assets and checksums, four production-key updater signatures, five manifest platform entries, universal Mac slices/signatures/notarization/Gatekeeper, an isolated packaged-runtime Echo lifecycle, Windows PE/version and Linux x64/ARM64 AppImage/Deb/runtime metadata. All 11 binary/signature files match the original build artifacts; stable, version-specific and beta manifests match; website release routing passes. See [implementation progress](implementation-progress.md#v019-release-checklist-3-november). These package checks do not establish new physical Windows or Linux acceptance; R18 platform acceptance stays open.
 
+## Living Architecture release
+
+- [x] Merge the ten workflows from [#55](https://github.com/kabudu/lascoria/pull/55) after local and hosted validation.
+- [x] Prepare v0.10.0 manifests, changelog and [release notes](releases/v0.10.0.md). Track candidate builds, signed packages, public feeds and the next branch transition in the release PR.
+
 ## Upcoming versions
 
 [Living Architecture and Continuous Intelligence](living-architecture.md) have separate implementation and verification checklists. See [#55](https://github.com/kabudu/lascoria/pull/55) for the ten architecture workflows and [#56](https://github.com/kabudu/lascoria/pull/56) for the four insight workflows. Final CI evidence belongs to each reviewed revision. Signed release acceptance remains separate.
