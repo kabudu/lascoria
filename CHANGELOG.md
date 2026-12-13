@@ -6,7 +6,12 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 - Open Workspace insights from Attention or the command palette to compare failing checks, see likely impact and find sessions working on the same files.
 
-- Explore inferred local imports from Canvas tools, trace possible impact, pin files and add selected decisions to an editable Muse draft.
+## 0.10.0 - 2026-12-13
+
+- Open Architecture from Canvas tools to trace imports, find related tests and spot overlapping changes across sessions.
+- Pin files and save project decisions. Choose which details to include in an editable Muse draft.
+- Follow source references in answers, explore earlier commits and check whether validation still applies.
+- Keep the workspace usable while a session starts, preserve your position during staging and keep push reviews open through status refreshes.
 
 ## 0.9.1 - 2026-12-11
 

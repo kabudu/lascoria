@@ -27,6 +27,7 @@ These workflows are implemented. Their platform-by-platform release acceptance i
 
 | Work                         | What Lascoria provides                                                                                                                                                                                              |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Trace a change** | Open Architecture from Canvas tools to follow imports, inspect past revisions and choose files and project decisions for a Muse draft. |
 | **Arrange your workspace**   | A full canvas with curved connections, direct node dragging, fit-to-view, cursor-centred zoom, trackpad gestures and floating, collapsible panels.                                                                  |
 | **Work across repositories** | Named standalone sessions and reusable Projects with multiple folder references. Isolated tasks can use separate Git worktrees, including one per repository in a Project.                                          |
 | **Notice what needs you**    | An attention queue for questions, approvals, failures and completed work, plus busy-node feedback and optional desktop notifications.                                                                               |

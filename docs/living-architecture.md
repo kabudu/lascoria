@@ -138,4 +138,4 @@ Compatibility: the desktop checks the architecture capability. The supervisor re
 - [x] Five architecture browser checks passed, including the editor request, activity-driven refresh with selection retained and partial results.
 - [x] At 8013d3d all 77 browser tests passed locally. The stacked run at df9de31 exposed a launch race in three real-bridge tests. Treat absent turns and transcript items as pending during startup. Never infer a completed handoff from missing history. Eleven focused browser tests and seven insight tests passed after the fix with unchanged timeouts.
 - [x] Keep push review open through superseding status reads for the same destination. A forced refresh test passed twice with the reviewed branch absent on the remote until confirmation. The keyboard check now waits for the action to be enabled.
-- [ ] Verify final local and hosted CI at the reviewed revisions. Track results on the PRs.
+- [x] Living Architecture passed full local CI and all three hosted jobs at 046f49a. See [#55](https://github.com/kabudu/lascoria/pull/55) for rerun details. Track release validation separately.
