@@ -277,7 +277,7 @@ export function Delivery({
   ready: boolean;
   busy: boolean;
   commands: Json[];
-  version: number;
+  version?: { committed: boolean };
   mutate: (operation: string, params: Json) => Promise<Json>;
   changed: () => void;
   runTests: (command: string) => void;
@@ -314,7 +314,11 @@ export function Delivery({
   const scope = folderId ? { folderId } : {};
   const params = { sessionId, ...scope, ...(remoteName ? { remote: remoteName } : {}) };
 
+  // A receipt update can supersede a user-initiated check. Carry the request
+  // to review (never to send) into the latest read for this destination only.
+  const reviewPush = useRef(false);
   async function load(checkRemote: boolean) {
+    checkRemote ||= reviewPush.current;
     const current = ++generation.current;
     setLoading(true);
     if (checkRemote) {
@@ -326,11 +330,13 @@ export function Delivery({
       const value = await request('workspace/delivery', { ...params, checkRemote });
       if (current !== generation.current) return;
       setD(value);
+      if (reviewPush.current && deliveryStep(value).action === 'push') setConfirm('push');
       if (checkRemote) {
         setObservation(value.pullRequestObservation ?? null);
         onObservation(value.pullRequestObservation ?? null);
       }
       setError('');
+      return value;
     } catch (e) {
       if (current === generation.current) {
         setError(String(e));
@@ -340,7 +346,10 @@ export function Delivery({
         }
       }
     } finally {
-      if (current === generation.current) setLoading(false);
+      if (current === generation.current) {
+        reviewPush.current = false;
+        setLoading(false);
+      }
     }
   }
 
@@ -366,6 +375,7 @@ export function Delivery({
     setComments(null);
     setFeedback(undefined);
     return () => {
+      reviewPush.current = false;
       generation.current += 1;
     };
   }, [sessionId, folderId, remoteName]);
@@ -376,17 +386,21 @@ export function Delivery({
   useEffect(() => {
     if (deliveryWatch && !first.current) void load(true);
   }, [deliveryWatch]);
-  // After a commit or staging change below, bring the next step back into view once it has
-  // reloaded and rendered, so the position does not depend on layout settling first.
-  const reveal = useRef(false);
+  // Only a new, successful commit advances to delivery. Keep the current
+  // position while staging files, correcting a rejected commit or changing folders.
+  const previous = useRef(version);
   useEffect(() => {
-    if (version) reveal.current = true;
-  }, [version]);
-  useEffect(() => {
-    if (!reveal.current || loading || !d) return;
-    reveal.current = false;
-    requestAnimationFrame(() => section.current?.scrollIntoView({ block: 'nearest' }));
-  }, [loading, d]);
+    if (previous.current === version || loading || !d) return;
+    if (!version?.committed || error) {
+      previous.current = version;
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      previous.current = version;
+      section.current?.scrollIntoView({ block: 'nearest' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [version, loading, d, error]);
   // A review form takes focus so keyboard users start reading it at its heading.
   useEffect(() => {
     if (confirm) formHeading.current?.focus();
@@ -452,10 +466,11 @@ export function Delivery({
         return load(true);
       case 'openPullRequest':
         return invoke('open_pull_request', { url: openPr.url }).catch((e) => setError(String(e)));
-      case 'push':
-        // Review against what the remote holds now; the push checks again before sending.
-        await load(true);
-        return setConfirm('push');
+      case 'push': {
+        // Review against what the remote holds now. The push checks again before sending.
+        reviewPush.current = true;
+        return load(true);
+      }
       case 'pullRequest':
         setPr({
           title: d.suggestedTitle ?? '',
@@ -508,7 +523,7 @@ export function Delivery({
       <div className="staging-toolbar">
         <h3 id="delivery-heading">Deliver this work</h3>
         <button onClick={() => void load(true)} disabled={loading}>
-          Check again
+          {loading ? 'Checking…' : 'Check again'}
         </button>
       </div>
       {!(parallelDelivery && d.basePending?.owned) && (
@@ -521,7 +536,7 @@ export function Delivery({
       {refused && !confirm && <p role="alert">{refused}</p>}
       {step.action && !confirm && !offersBase && (
         <div className="row">
-          <button className="primary" disabled={blocked} onClick={() => void act()}>
+          <button className="primary" disabled={blocked || loading} onClick={() => void act()}>
             {step.label}
           </button>
         </div>
@@ -584,7 +599,7 @@ export function Delivery({
             changes stay in this worktree.
           </p>
           <div className="row">
-            <button className="primary" disabled={!ready || busy}>
+            <button className="primary" disabled={!ready || busy || loading}>
               Push to {d.remote.name}
             </button>
             <button type="button" onClick={() => setConfirm(null)}>
@@ -658,7 +673,7 @@ export function Delivery({
           <div className="row">
             <button
               className="primary"
-              disabled={!ready || busy || !pr.title.trim() || !pr.base.trim()}
+              disabled={!ready || busy || loading || !pr.title.trim() || !pr.base.trim()}
             >
               Open pull request
             </button>

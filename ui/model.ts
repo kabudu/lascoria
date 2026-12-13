@@ -8,10 +8,13 @@ export function desktopToolApproval(
   if (name === 'mcp__lascoria_local__press_shared_window_button') return 'press';
 }
 export function tasks(session: SessionRow, prefs: Pick<Prefs, 'labels'>): Task[] {
+  const prompts = new Map<string, NonNullable<typeof session.state.items>[number]>();
+  for (const item of session.state.items ?? []) {
+    if (item.kind === 'userMessage' && item.turnId != null && !prompts.has(item.turnId))
+      prompts.set(item.turnId, item);
+  }
   const turns = (session.state.turns ?? []).map((turn) => {
-    const prompt = session.state.items?.find(
-      (i) => i.turnId === turn.turnId && i.kind === 'userMessage',
-    );
+    const prompt = prompts.get(turn.turnId);
     const id = `${session.id}:${turn.turnId}`;
     const browserCheck = session.browserChecks?.find((check) => check.turnId === turn.turnId);
     return {
@@ -876,6 +879,7 @@ export function descendants(nodes: Task[], id: string): Task[] {
  */
 export function groupHidden(nodes: Task[], collapsed: string[] = [], keep: Set<string>) {
   const hidden = new Set<string>();
+  if (!collapsed.length) return hidden;
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const kept = new Set<string>();
   for (const id of keep) {

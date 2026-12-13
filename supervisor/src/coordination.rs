@@ -359,9 +359,21 @@ async fn changed_paths(folder: &Folder) -> Result<(PathBuf, BTreeSet<String>)> {
         ],
         vec!["ls-files", "-z", "--others", "--exclude-standard"],
     ] {
-        for path in String::from_utf8(git::run(root, &args, Duration::from_secs(2), true).await?)?
-            .split('\0')
-            .filter(|p| !p.is_empty())
+        for path in String::from_utf8(
+            git::run_with(
+                root,
+                &args,
+                Duration::from_secs(2),
+                git::Options {
+                    read_only: true,
+                    local_objects: true,
+                    ..Default::default()
+                },
+            )
+            .await?,
+        )?
+        .split('\0')
+        .filter(|p| !p.is_empty())
         {
             ensure!(
                 path.len() <= 1024,
@@ -413,6 +425,9 @@ pub async fn overlaps(db: &SharedDb) -> Result<Value> {
         (folders, incomplete)
     };
     let mut index: BTreeMap<(PathBuf, String), Vec<Value>> = BTreeMap::new();
+    // Include clean peers so a developer can see competing work before editing.
+    // Common directories identify repositories locally and never leave this process.
+    let mut repositories: BTreeMap<PathBuf, Vec<Value>> = BTreeMap::new();
     let mut scans = tokio::task::JoinSet::new();
     for folder in folders {
         scans.spawn(async move { (folder.task.clone(), changed_paths(&folder).await) });
@@ -420,6 +435,10 @@ pub async fn overlaps(db: &SharedDb) -> Result<Value> {
     while let Some(result) = scans.join_next().await {
         match result? {
             (owner, Ok((common, paths))) => {
+                repositories
+                    .entry(common.clone())
+                    .or_default()
+                    .push(owner.clone());
                 for path in paths {
                     index
                         .entry((common.clone(), path))
@@ -431,8 +450,36 @@ pub async fn overlaps(db: &SharedDb) -> Result<Value> {
         }
     }
     let mut matches = Vec::new();
-    for ((_, path), mut owners) in index {
+    let mut peers = Vec::new();
+    let mut peer_bytes = 0;
+    let mut peers_partial = false;
+    for ((common, path), mut owners) in index {
         owners.sort_by_cached_key(Value::to_string);
+        // Keep the pre-edit hints independent of the existing collision budget.
+        // Only include workspaces in this repository that have not touched this path.
+        if !peers_partial {
+            let readers: Vec<_> = repositories[&common]
+                .iter()
+                .filter(|candidate| {
+                    owners
+                        .iter()
+                        .all(|owner| owner["sessionId"] != candidate["sessionId"])
+                })
+                .collect();
+            if !readers.is_empty() {
+                if peers.len() < 128 && peer_bytes < 128 * 1024 {
+                    let hint = json!({"path":path,"owners":owners,"readers":readers});
+                    peer_bytes += serde_json::to_vec(&hint)?.len();
+                    if peer_bytes <= 128 * 1024 {
+                        peers.push(hint);
+                    } else {
+                        peers_partial = true;
+                    }
+                } else {
+                    peers_partial = true;
+                }
+            }
+        }
         if owners
             .iter()
             .all(|owner| owner["sessionId"] == owners[0]["sessionId"])
@@ -441,11 +488,13 @@ pub async fn overlaps(db: &SharedDb) -> Result<Value> {
         }
         if matches.len() == MAX_OVERLAPS {
             incomplete = true;
-            break;
+            continue;
         }
         matches.push(json!({"path":path,"owners":owners}));
     }
-    Ok(json!({"matches":matches,"incomplete":incomplete,"observedAtMillis":crate::db::now_ms()}))
+    Ok(
+        json!({"matches":matches,"peers":peers,"peersPartial":peers_partial,"incomplete":incomplete,"observedAtMillis":crate::db::now_ms()}),
+    )
 }
 
 #[cfg(test)]
@@ -474,10 +523,17 @@ mod tests {
                 workspace::git(source, &["add", "."]).await?;
                 workspace::git(source, &["commit", "-qm", "initial"]).await?;
             }
-            for (id, source) in [("a", &repo), ("b", &repo), ("other", &unrelated)] {
+            for (id, source) in [
+                ("a", &repo),
+                ("b", &repo),
+                ("clean", &repo),
+                ("other", &unrelated),
+            ] {
                 let target = directory.join(id);
                 let managed = workspace::create(source, &target, id).await?;
-                std::fs::write(target.join("shared.txt"), format!("change {id}\n"))?;
+                if id != "clean" {
+                    std::fs::write(target.join("shared.txt"), format!("change {id}\n"))?;
+                }
                 database.lock().unwrap().put(
                     "sessions",
                     id,
@@ -489,6 +545,12 @@ mod tests {
             }
             let observed = overlaps(&database).await?;
             assert_eq!(observed["incomplete"], false);
+            assert_eq!(observed["peers"].as_array().unwrap().len(), 1);
+            let hint = &observed["peers"][0];
+            assert_eq!(hint["readers"].as_array().unwrap().len(), 1);
+            assert_eq!(hint["readers"][0]["sessionId"], "clean");
+            assert_eq!(hint["owners"], observed["matches"][0]["owners"]);
+            assert!(!observed.to_string().contains(directory.to_str().unwrap()));
             assert_eq!(observed["matches"].as_array().unwrap().len(), 1);
             assert_eq!(observed["matches"][0]["path"], "shared.txt");
             let owners = observed["matches"][0]["owners"].as_array().unwrap();
@@ -505,7 +567,10 @@ mod tests {
                 row["lifecycle"] = json!("archived");
                 db.put("sessions", "b", &row)?;
             }
-            assert_eq!(overlaps(&database).await?["matches"], json!([]));
+            let single = overlaps(&database).await?;
+            assert_eq!(single["matches"], json!([]));
+            assert_eq!(single["peers"][0]["owners"].as_array().unwrap().len(), 1);
+            assert_eq!(single["peers"][0]["owners"][0]["sessionId"], "a");
             Ok::<_, anyhow::Error>(())
         }
         .await;

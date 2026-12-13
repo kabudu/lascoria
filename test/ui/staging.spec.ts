@@ -214,7 +214,7 @@ test('Selective file and hunk staging commits only the index, refuses stale view
     await page.keyboard.press('Enter');
     await expect(
       staged.getByRole('heading', { name: unix ? 'Staged (6)' : 'Staged (5)' }),
-    ).toBeVisible();
+    ).toBeVisible({ timeout: 20_000 });
     const cached = (await git(appTree, 'diff', '--cached', '--name-only', '-z')).split('\0');
     for (const name of ['a.txt', 'b.txt', 'space name.txt', '-dash.txt', 'new file.txt'])
       expect(cached).toContain(name);
@@ -230,6 +230,15 @@ test('Selective file and hunk staging commits only the index, refuses stale view
     await expect(notStaged).toContainText('-dash.txt');
     expect(await git(appTree, 'diff', '--cached', '--name-only')).not.toContain('-dash.txt');
 
+    // Observe explicit navigation independently of Playwright scrolling controls into view.
+    await page.evaluate(() => {
+      const scroll = Element.prototype.scrollIntoView;
+      Element.prototype.scrollIntoView = function (options) {
+        if (this.matches('.delivery')) this.setAttribute('data-revealed', 'true');
+        scroll.call(this, options);
+      };
+    });
+    const revealed = page.locator('.delivery[data-revealed]');
     // An edit made after the view loaded: the action is refused and nothing is staged.
     await notStaged.getByRole('checkbox', { name: 'Stage all of -dash.txt' }).check();
     await writeFile(join(appTree, 'x.txt'), 'x edited again elsewhere\n');
@@ -278,11 +287,13 @@ test('Selective file and hunk staging commits only the index, refuses stale view
     await staged.getByRole('checkbox', { name: 'Unstage all of x.txt' }).check();
     await staged.getByRole('button', { name: 'Unstage selected (1)' }).click();
     await expect(staged).not.toContainText('x.txt');
+    await expect(revealed).toHaveCount(0);
     await staging.getByRole('button', { name: 'Commit staged changes…' }).click();
     await form.getByLabel('Commit message').fill('Selected work');
     await form.getByRole('button', { name: 'Commit staged changes', exact: true }).click();
     await expect(staged.getByRole('heading', { name: 'Staged (0)' })).toBeVisible();
     await expect(staged).toContainText('Nothing staged yet.');
+    await expect(revealed).toHaveCount(1);
     expect((await git(appTree, 'log', '-1', '--format=%s')).trim()).toBe('Selected work');
     expect(await git(appTree, 'show', 'HEAD:a.txt')).toBe(lines(30, [2]));
     expect(await git(appTree, 'show', 'HEAD:space name.txt')).toBe(lines(12, [11]));

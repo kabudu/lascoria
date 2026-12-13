@@ -160,6 +160,9 @@ test('Stage C synthetic projection benchmark: 10 sessions, 50 nodes, paged 10000
     await composer.fill('');
 
     // Open inspector with its collapse toggle after node clicks, and page history.
+    const targets = page.locator('.layout-controls select[name="target"]');
+    await expect(targets).toHaveCount(1);
+    await expect(targets.locator('option')).toHaveCount(0);
     const historyButton = page.getByRole('button', { name: 'Browse history', exact: true });
     await historyButton.click();
     await expect(page.getByRole('button', { name: 'Next page' })).toBeVisible();

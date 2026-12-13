@@ -67,6 +67,11 @@ jobs:
         run: |
           node scripts/package-native-qa.js
           node .dev/native-qa/testing/subscription-smoke.js .dev/native-qa
+      - name: Verify the packaged three-session Architecture workflow
+        env:
+          LASCORIA_PROJECT_APP: ${{ github.workspace }}/.dev/native-qa
+          MUSE_NO_AUTO_UPDATE: '1'
+        run: node --test .dev/native-qa/testing/architecture.test.js
       - name: Windows native control, process-tree and vault integration
         if: runner.os == 'Windows'
         shell: pwsh

@@ -399,6 +399,7 @@ export function ProjectMission({
   if (exploring && task)
     return (
       <MissionAlternatives
+        key={JSON.stringify([projectId, task.id])}
         projectId={projectId}
         task={task}
         canStart={canStart}

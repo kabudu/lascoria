@@ -156,6 +156,7 @@ test('Delivery pauses on conflicts, recovers an unconfirmed push without repeati
     await git(app.tree, 'merge', '--abort');
     await git(app.tree, 'branch', '-D', 'side');
     await delivery.getByRole('button', { name: 'Check again' }).click();
+    await expect(delivery).toHaveAttribute('aria-busy', 'false', { timeout: 20000 });
     await expect(step).toContainText('Ready to push');
 
     // 2. The remote accepts the push, then cannot be reached to confirm it.
@@ -207,6 +208,7 @@ test('Delivery pauses on conflicts, recovers an unconfirmed push without repeati
       'Api change',
     );
     await delivery.getByRole('button', { name: 'Check again' }).click();
+    await expect(delivery).toHaveAttribute('aria-busy', 'false', { timeout: 20000 });
     await expect(step).toContainText('Ready to push');
     await primary.click();
     await delivery.locator('form.decision').getByRole('button', { name: 'Push to origin' }).click();

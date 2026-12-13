@@ -1,0 +1,445 @@
+dialog.architecture-dialog {
+  width: min(58rem, 94vw);
+}
+.architecture,
+.architecture aside {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.architecture header,
+.architecture .arch-file {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.architecture header select {
+  min-width: 0;
+}
+.architecture small {
+  color: var(--muted);
+}
+.arch-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 20px;
+}
+.arch-grid > div,
+.arch-grid > aside {
+  max-height: 50vh;
+  overflow: auto;
+  padding: 8px;
+}
+.arch-grid aside {
+  background: var(--bg);
+  padding: 18px;
+  border-radius: 16px;
+}
+.arch-grid button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.arch-grid .arch-file {
+  width: 100%;
+  background: transparent;
+  border-color: transparent;
+  font-size: 0.86rem;
+}
+.arch-grid .arch-file:is(:hover, [aria-pressed='true']) {
+  background: var(--accent-surface);
+  color: var(--accent);
+}
+.arch-grid .arch-file[aria-pressed='true'] {
+  border-color: var(--accent);
+}
+.arch-grid summary {
+  cursor: pointer;
+  padding: 10px 0;
+}
+.arch-grid p {
+  margin: 0;
+  line-height: 1.5;
+  font-size: 0.9rem;
+  white-space: pre-wrap;
+}
+@media (max-width: 720px) {
+  .arch-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .arch-grid > div {
+    max-height: 30vh;
+  }
+}
+dialog.architecture-dialog {
+  width: min(74rem, 96vw);
+}
+.arch-actions,
+.arch-zoom,
+.arch-page {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.arch-actions small,
+.arch-zoom strong {
+  margin-right: auto;
+}
+.arch-actions button,
+.arch-zoom button,
+.arch-page button {
+  font-size: 0.82rem;
+  padding: 7px 12px;
+}
+.arch-actions [aria-pressed='true'] {
+  background: var(--accent-surface);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.arch-grid {
+  grid-template-columns: minmax(0, 2fr) minmax(18rem, 1fr);
+}
+.arch-map {
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+.arch-zoom strong {
+  font-size: 0.86rem;
+  flex: 1;
+  min-width: 8rem;
+}
+.arch-scroll {
+  min-width: 0;
+  overflow: auto;
+  max-height: max(390px, 45vh);
+  border-radius: 16px;
+  background:
+    radial-gradient(var(--line) 1px, transparent 1px) 0 0/18px 18px,
+    var(--bg);
+}
+.arch-plane {
+  min-width: 540px;
+  padding: 32px 16px 12px;
+}
+.arch-graph {
+  position: relative;
+}
+.arch-graph svg {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.arch-graph path {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+  opacity: 0.65;
+}
+.arch-side,
+.arch-center {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  gap: 22px;
+  width: 28.48%;
+}
+.arch-side.side-1 {
+  right: 0;
+}
+.arch-center {
+  left: 35.76%;
+}
+.arch-side > span {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  width: 100%;
+  text-align: center;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.arch-node {
+  display: flex;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 4px 12px #15183608;
+  height: 76px;
+}
+.arch-node[data-pivot='true'] {
+  border-color: var(--accent);
+}
+.arch-node:has([aria-pressed='true']) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  background: var(--accent-surface);
+}
+.arch-node[data-impact='true'] strong {
+  color: var(--accent);
+}
+.arch-node button {
+  background: transparent;
+  border: 0;
+  padding: 0 10px;
+  font-size: 0.88rem;
+  border-radius: 12px;
+}
+.arch-node .arch-pick {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  align-content: center;
+  gap: 5px;
+}
+.arch-pick strong,
+.arch-pick small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.arch-node .arch-focus {
+  color: var(--accent);
+  font-size: 1.15rem;
+}
+.arch-grid aside details > div {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+}
+.arch-grid aside label {
+  display: grid;
+  gap: 8px;
+}
+@media (max-width: 950px) {
+  .arch-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .arch-grid > div {
+    max-height: 30vh;
+  }
+  .arch-grid > aside {
+    max-height: none;
+  }
+}
+@media (max-width: 760px) {
+  .arch-plane {
+    min-width: 0;
+  }
+  .arch-graph {
+    height: auto !important;
+    display: grid;
+    gap: 24px;
+  }
+  .arch-side,
+  .arch-center {
+    position: relative;
+    top: auto;
+    left: auto;
+    transform: none;
+    width: auto;
+    gap: 12px;
+  }
+  .arch-center {
+    order: -1;
+  }
+  .arch-graph svg {
+    display: none;
+  }
+  .arch-side > span {
+    position: static;
+    text-align: left;
+  }
+  .arch-plane {
+    padding: 14px;
+  }
+  .arch-node {
+    height: 62px;
+  }
+}
+
+.arch-selection {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  position: sticky;
+  top: 0;
+  background: var(--bg);
+  padding-block: 8px;
+  z-index: 1;
+}
+.arch-grid aside {
+  scroll-padding-top: 72px;
+  padding-top: 8px;
+}
+.arch-grid aside button.primary {
+  font-size: 0.86rem;
+}
+.arch-grid aside > .arch-selected-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.arch-grid aside > .arch-selected-file button:first-child {
+  min-width: 0;
+}
+.arch-grid aside > .arch-selected-file button + button {
+  flex-shrink: 0;
+}
+.arch-grid > aside > button {
+  background: transparent;
+  color: var(--accent);
+  border: 0;
+  padding: 0;
+  font-size: 0.86rem;
+  justify-self: start;
+}
+@media (max-width: 950px) {
+  .arch-selection {
+    position: static;
+  }
+}
+.arch-memory fieldset,
+.arch-memory section {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+  border: 0;
+  padding: 0;
+  margin: 12px 0 0;
+}
+.arch-memory fieldset > div,
+.arch-memory section > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+}
+.arch-memory section {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  font-size: 0.86rem;
+}
+.arch-memory button {
+  font-size: 0.84rem;
+}
+.arch-memory [aria-pressed='true'] {
+  background: var(--accent-surface);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+@media (max-width: 760px) {
+  .arch-actions small {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .arch-actions button:last-child {
+    margin-left: auto;
+  }
+  .arch-zoom button {
+    display: none;
+  }
+  .arch-scroll {
+    max-height: none;
+  }
+  .arch-graph .arch-side:has(> span:only-child) {
+    display: none;
+  }
+  .arch-grid aside {
+    border-radius: 12px;
+  }
+}
+.arch-grid aside details:not(.arch-memory) summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.arch-grid aside details[open] summary {
+  white-space: normal;
+}
+.architecture aside,
+.arch-grid aside details,
+.arch-grid aside details > summary,
+.arch-map,
+.arch-memory fieldset {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.arch-grid aside > * {
+  min-width: 0;
+}
+.arch-current:not([hidden]) {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.arch-history-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.arch-history-actions select {
+  min-width: 0;
+  flex: 1;
+}
+.arch-check summary[data-state='passed'] {
+  color: var(--success);
+}
+.arch-check summary[data-state='failed'] {
+  color: var(--error);
+}
+.arch-check summary[data-state='stale'] {
+  color: var(--attention);
+}
+.arch-grid aside .arch-check p {
+  font-size: 0.83rem;
+  color: var(--muted);
+}
+@media (max-width: 600px) {
+  .arch-history-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+  .arch-history-actions select {
+    width: 100%;
+  }
+}
+
+.arch-history-files {
+  display: grid;
+  gap: 5px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.arch-history-files .arch-file span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.arch-history-files .arch-file small {
+  flex: none;
+}
+.arch-history-files .arch-file:is(:focus-visible, [aria-pressed='true']) span {
+  white-space: normal;
+}
+.arch-references > button {
+  display: block;
+  margin-block: 8px;
+  font-size: 0.84rem;
+}
+.arch-references details {
+  padding: 8px;
+}

@@ -1,3 +1,4 @@
+import { Architecture } from './Architecture';
 import { ComputerUseSettings, ComputerWindowCard, useComputerUse } from './ComputerUse';
 import {
   BrowserScreenshots,
@@ -108,6 +109,28 @@ const empty: Status = { pid: 0, sessions: [], commands: [] };
 const text = (value: Json) => (typeof value === 'string' ? value : JSON.stringify(value, null, 2));
 const short = (value: string) => value.slice(-8);
 const readBrowserSetup = (sessionId: string) => request('browserSetupRead', { sessionId });
+
+function revealComposer(field: HTMLTextAreaElement) {
+  const panel = field.closest('.panel-content');
+  const form = field.form;
+  const target = form && panel && form.offsetHeight + 12 <= panel.clientHeight ? form : field;
+  target.scrollIntoView({ block: 'center' });
+}
+
+// WebKit can shrink the inspector after focus has settled. Only follow the
+// focused field, never scroll a transcript just because the user is reading it.
+function observeComposer(field: HTMLTextAreaElement | null) {
+  const panel = field?.closest('.panel-content');
+  if (!field || !panel) return;
+  const observer = new ResizeObserver(() => {
+    if (document.activeElement !== field || !panel.clientHeight) return;
+    const bounds = panel.getBoundingClientRect();
+    const input = field.getBoundingClientRect();
+    if (input.top < bounds.top || input.bottom > bounds.bottom) revealComposer(field);
+  });
+  observer.observe(panel);
+  return () => observer.disconnect();
+}
 
 function workflowSummary(value: string) {
   try {
@@ -423,6 +446,7 @@ export function App() {
     };
   }, []);
   const [startFolder, setStartFolder] = useState('');
+  const [isolatedStart, setIsolatedStart] = useState<{ workspace: string; prompt: string }>();
   const [reproductionStart, setReproductionStart] = useState<{
     id: string;
     workspace: string;
@@ -456,6 +480,7 @@ export function App() {
       | 'mission'
       | 'stop'
       | 'palette'
+      | 'architecture'
       | 'storageCleanup'
       | 'diagnostics'
       | 'settings'
@@ -492,6 +517,7 @@ export function App() {
       setStartProfileConfirmed(false);
     } else {
       setReproductionStart(undefined);
+      setIsolatedStart(undefined);
     }
   }, [modal]);
   const [updateCheckRequest, setUpdateCheckRequest] = useState(0);
@@ -588,7 +614,13 @@ export function App() {
   const newMessageCount = newMessages.reduce((total, entry) => total + entry.count, 0);
   const selectedSession = useRef<string | undefined>(session?.id);
   selectedSession.current = session?.id;
-  const nodes = session ? tasks(session, prefs) : [];
+  const { labels, acknowledgedTaskFacts, acknowledgedInterruptions, showRuntimeReminders } = prefs;
+  const nodes = useMemo(() => (session ? tasks(session, { labels }) : []), [session, labels]);
+  const [relationshipsOpen, setRelationshipsOpen] = useState(false);
+  const relationshipTasks = useMemo(
+    () => (relationshipsOpen ? status.sessions.flatMap((s) => tasks(s, { labels })) : []),
+    [relationshipsOpen, status.sessions, labels],
+  );
   const activeTask =
     nodes.find((n) => !n.item && n.turnId === session?.state.activeTurnId) ??
     nodes.findLast((n) => !n.item && n.status === 'running');
@@ -829,13 +861,15 @@ export function App() {
   const prTaskTargets = new Set(
     prAttention.flatMap(({ linkedTask }) => (linkedTask ? [linkedTask] : [])),
   );
-  const queue = [
-    ...attention(
-      { ...status, sessions: status.sessions.filter((s) => s.lifecycle !== 'archived') },
-      prefs,
-    ),
-    ...prAttention,
-  ];
+  const queued = useMemo(
+    () =>
+      attention(
+        { ...status, sessions: status.sessions.filter((s) => s.lifecycle !== 'archived') },
+        { labels, acknowledgedTaskFacts, acknowledgedInterruptions, showRuntimeReminders },
+      ),
+    [status, labels, acknowledgedTaskFacts, acknowledgedInterruptions, showRuntimeReminders],
+  );
+  const queue = prAttention.length ? [...queued, ...prAttention] : queued;
   // Desktop notifications (D4): announce attention that appears after the first real status,
   // so reopening Lascoria never replays what was already waiting. The native side shows at
   // most one notification per key and only while no Lascoria window has focus.
@@ -1588,9 +1622,10 @@ export function App() {
       !folded.has(n.id) &&
       n.label.toLowerCase().includes((prefs.search ?? '').toLowerCase()),
   );
+  const visibleIndex = new Map(visible.map((node, index) => [node.id, index]));
   // Scene coordinates belong to the constellation, not floating panels or the viewport.
   // Keep filtered nodes in the layout so disclosure/search cannot move their neighbours.
-  const layout = constellationLayout(nodes, 1800);
+  const layout = useMemo(() => constellationLayout(nodes, 1800), [nodes]);
   const zoom = Math.max(0.02, Math.min(2, prefs.zoom ?? 1));
   const canvasOffset = prefs.canvasOffset ?? { x: 0, y: 0 };
   const { outside, reveal, noticeHeight, automatic, temporary } = useConstellation(
@@ -1762,7 +1797,7 @@ export function App() {
   }
   const jump = useRef(goToAttention);
   jump.current = goToAttention;
-  const waiting = attentionOrder(queue);
+  const waiting = useMemo(() => attentionOrder(queue), [queue]);
   const decisionsWaiting = waiting.filter(({ kind }) => kind === 'approval' || kind === 'question');
   const firstDecision = decisionsWaiting[0];
   const decisionSession = status.sessions.find((row) => row.id === firstDecision?.sessionId);
@@ -1814,11 +1849,18 @@ export function App() {
       setPanelViewportHeight(window.innerHeight);
       const inset = Math.ceil(chrome.getBoundingClientRect().bottom) + 8;
       setInspectorTopInset(inset);
-      setPanelTopInset(window.matchMedia('(max-width: 1100px)').matches ? inset : 76);
+      const title = chrome.querySelector('.workspace-title');
+      setPanelTopInset(
+        window.matchMedia('(max-width: 1100px)').matches || !title
+          ? inset
+          : Math.ceil(title.getBoundingClientRect().bottom) + 8,
+      );
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(chrome);
+    const title = chrome.querySelector('.workspace-title');
+    if (title) observer.observe(title);
     if (topbarRef.current) observer.observe(topbarRef.current);
     window.addEventListener('resize', measure);
     return () => {
@@ -2034,13 +2076,12 @@ export function App() {
   }
   const panelChange = (name: string, value: PanelLayout) =>
     updatePrefs({ panels: { ...latestPrefs.current.panels, [name]: value } });
-  const openInspector = () =>
-    panelChange('inspector', {
-      x: window.innerWidth - 440,
-      y: 150,
-      ...latestPrefs.current.panels?.inspector,
-      collapsed: false,
-    });
+  const openInspector = () => {
+    // An untouched panel follows the right edge on resize. Only persist an
+    // expansion if there was actually a collapsed layout to change.
+    const saved = latestPrefs.current.panels?.inspector;
+    if (saved?.collapsed) panelChange('inspector', { ...saved, collapsed: false });
+  };
   useEffect(() => {
     // Plain success notices clear themselves; refusals and unknown outcomes stay.
     if (!/ (done|sent to Muse|saved|started)\.$/.test(notice)) return;
@@ -2435,7 +2476,7 @@ export function App() {
             <div className="section-heading">
               <h2>Sessions</h2>
               <button onClick={() => setModal('start')} aria-label="Start a session">
-                ＋
+                +
               </button>
             </div>
             <label className="toggle-switch">
@@ -2686,6 +2727,16 @@ export function App() {
                 </button>
               </div>
               <div className="canvas-tools" hidden={!!prefs.canvasControlsCollapsed}>
+                {session && status.features?.includes('architecture') && (
+                  <button
+                    onClick={() => {
+                      setEditorError('');
+                      setModal('architecture');
+                    }}
+                  >
+                    Architecture
+                  </button>
+                )}
                 {status.features?.includes('relayMap') && (
                   <button
                     onClick={() => {
@@ -3158,7 +3209,9 @@ export function App() {
                             />
                           ))}
                           {visible.flatMap((node, index) => {
-                            const parent = visible.findIndex((n) => n.id === node.parentId);
+                            const parent = node.parentId
+                              ? (visibleIndex.get(node.parentId) ?? -1)
+                              : -1;
                             if (parent < 0) return [];
                             const a = position(visible[parent], parent),
                               b = position(node, index);
@@ -3171,8 +3224,8 @@ export function App() {
                             ];
                           })}
                           {(prefs.edges ?? []).map((edge) => {
-                            const a = visible.findIndex((n) => n.id === edge.from),
-                              b = visible.findIndex((n) => n.id === edge.to);
+                            const a = visibleIndex.get(edge.from) ?? -1,
+                              b = visibleIndex.get(edge.to) ?? -1;
                             if (a < 0 || b < 0) return null;
                             const p = position(visible[a], a),
                               q = position(visible[b], b);
@@ -3382,7 +3435,8 @@ export function App() {
                 )}
                 <div className="surface-foot">
                   <span>
-                    {visible.length} tasks · {nodes.length - visible.length} hidden
+                    {visible.length} {visible.length === 1 ? 'task' : 'tasks'} ·{' '}
+                    {nodes.length - visible.length} hidden
                   </span>
                   <details className="connection-legend">
                     <summary>Connections · dotted lines show session order</summary>
@@ -4158,7 +4212,11 @@ export function App() {
                     )}
                   </div>
                   {task && (
-                    <details className="layout-controls">
+                    <details
+                      className="layout-controls"
+                      open={relationshipsOpen}
+                      onToggle={(e) => setRelationshipsOpen(e.currentTarget.open)}
+                    >
                       <summary>Task label, notes and relationships</summary>
                       {!status.features?.includes('sessionNames') && (
                         <label>
@@ -4270,8 +4328,7 @@ export function App() {
                         <label>
                           Target task
                           <select name="target">
-                            {status.sessions
-                              .flatMap((s) => tasks(s, prefs))
+                            {relationshipTasks
                               .filter((n) => n.id !== task.id)
                               .map((n) => (
                                 <option key={n.id} value={n.id}>
@@ -4280,9 +4337,7 @@ export function App() {
                               ))}
                           </select>
                         </label>
-                        <button
-                          disabled={status.sessions.flatMap((s) => tasks(s, prefs)).length < 2}
-                        >
+                        <button disabled={relationshipTasks.length < 2}>
                           Record user assertion
                         </button>
                       </form>
@@ -4291,10 +4346,7 @@ export function App() {
                           ?.filter((e) => e.from === task.id)
                           .map((e) => (
                             <li key={e.id}>
-                              {e.kind}{' '}
-                              {status.sessions
-                                .flatMap((s) => tasks(s, prefs))
-                                .find((n) => n.id === e.to)?.label ?? e.to}{' '}
+                              {e.kind} {relationshipTasks.find((n) => n.id === e.to)?.label ?? e.to}{' '}
                               · user asserted r{e.revision}
                               <button
                                 onClick={() =>
@@ -4507,6 +4559,7 @@ export function App() {
                           : 'New task for this session'}
                       </label>
                       <textarea
+                        ref={observeComposer}
                         id="message"
                         name="message"
                         value={drafts[session.id] ?? ''}
@@ -4673,54 +4726,58 @@ export function App() {
         }}
         aria-labelledby="dialog-heading"
         className={
-          isSettingsSection(modal)
-            ? 'settings-dialog'
-            : modal === 'update'
-              ? 'update-dialog'
-              : modal === 'mission'
-                ? 'mission-dialog'
-                : modal === 'start' && startKind === 'session'
-                  ? 'start-session-dialog'
-                  : modal === 'storageCleanup'
-                    ? 'storage-dialog'
-                    : undefined
+          modal === 'architecture'
+            ? 'architecture-dialog'
+            : isSettingsSection(modal)
+              ? 'settings-dialog'
+              : modal === 'update'
+                ? 'update-dialog'
+                : modal === 'mission'
+                  ? 'mission-dialog'
+                  : modal === 'start' && startKind === 'session'
+                    ? 'start-session-dialog'
+                    : modal === 'storageCleanup'
+                      ? 'storage-dialog'
+                      : undefined
         }
       >
         <div className="dialog-heading">
           <h2 id="dialog-heading">
-            {isSettingsSection(modal)
-              ? 'Settings'
-              : modal === 'mission'
-                ? 'Project Mission'
-                : modal === 'update'
-                  ? 'Update Lascoria'
-                  : modal === 'archive'
-                    ? 'Archive session'
-                    : modal === 'rename'
-                      ? 'Rename session'
-                      : modal === 'inbox'
-                        ? 'New local messages'
-                        : modal === 'help'
-                          ? 'Lascoria help'
-                          : modal === 'search'
-                            ? 'Search history'
-                            : modal === 'relay'
-                              ? 'Local session messages'
-                              : modal === 'account'
-                                ? 'Your Muse connection'
-                                : modal === 'start'
-                                  ? 'Start a Muse session'
-                                  : modal === 'stop'
-                                    ? 'Log out of Lascoria'
-                                    : modal === 'diagnostics'
-                                      ? 'Performance diagnostics'
-                                      : modal === 'permissions'
-                                        ? 'Session permissions'
-                                        : modal === 'settings'
-                                          ? 'Session model and effort'
-                                          : modal === 'storageCleanup'
-                                            ? 'Clean up storage'
-                                            : 'Command palette'}
+            {modal === 'architecture'
+              ? 'Architecture'
+              : isSettingsSection(modal)
+                ? 'Settings'
+                : modal === 'mission'
+                  ? 'Project Mission'
+                  : modal === 'update'
+                    ? 'Update Lascoria'
+                    : modal === 'archive'
+                      ? 'Archive session'
+                      : modal === 'rename'
+                        ? 'Rename session'
+                        : modal === 'inbox'
+                          ? 'New local messages'
+                          : modal === 'help'
+                            ? 'Lascoria help'
+                            : modal === 'search'
+                              ? 'Search history'
+                              : modal === 'relay'
+                                ? 'Local session messages'
+                                : modal === 'account'
+                                  ? 'Your Muse connection'
+                                  : modal === 'start'
+                                    ? 'Start a Muse session'
+                                    : modal === 'stop'
+                                      ? 'Log out of Lascoria'
+                                      : modal === 'diagnostics'
+                                        ? 'Performance diagnostics'
+                                        : modal === 'permissions'
+                                          ? 'Session permissions'
+                                          : modal === 'settings'
+                                            ? 'Session model and effort'
+                                            : modal === 'storageCleanup'
+                                              ? 'Clean up storage'
+                                              : 'Command palette'}
           </h2>
           <button onClick={dismissDialog} disabled={storageCleaning} aria-label="Close dialog">
             ×
@@ -5119,16 +5176,25 @@ export function App() {
         {modal === 'start' && account?.managed && !account.authenticated && (
           <p role="alert">Sign in from Muse account before starting a session.</p>
         )}
-        {modal === 'start' && !reproductionStart && status.features?.includes('projects') && (
-          <div className="segmented" role="group" aria-label="Start type">
-            <button aria-pressed={startKind === 'session'} onClick={() => setStartKind('session')}>
-              Session
-            </button>
-            <button aria-pressed={startKind === 'project'} onClick={() => setStartKind('project')}>
-              Project
-            </button>
-          </div>
-        )}
+        {modal === 'start' &&
+          !reproductionStart &&
+          !isolatedStart &&
+          status.features?.includes('projects') && (
+            <div className="segmented" role="group" aria-label="Start type">
+              <button
+                aria-pressed={startKind === 'session'}
+                onClick={() => setStartKind('session')}
+              >
+                Session
+              </button>
+              <button
+                aria-pressed={startKind === 'project'}
+                onClick={() => setStartKind('project')}
+              >
+                Project
+              </button>
+            </div>
+          )}
         {modal === 'start' && startKind === 'project' && status.features?.includes('projects') && (
           <ProjectStart
             openMission={
@@ -5175,11 +5241,15 @@ export function App() {
                 const form = new FormData(e.currentTarget);
                 const modelId = String(form.get('model') ?? '');
                 const result = await mutate('start', {
-                  workspace: reproductionStart?.workspace ?? String(form.get('workspace')),
+                  workspace:
+                    isolatedStart?.workspace ??
+                    reproductionStart?.workspace ??
+                    String(form.get('workspace')),
                   ...(status.features?.includes('sessionNames')
                     ? { name: String(form.get('sessionName') ?? '') }
                     : {}),
-                  isolated: Boolean(reproductionStart) || form.get('isolated') === 'on',
+                  isolated:
+                    Boolean(reproductionStart || isolatedStart) || form.get('isolated') === 'on',
                   ...(reproductionStart ? { browserReproductionId: reproductionStart.id } : {}),
                   ...(status.features?.includes('sessionPermissions')
                     ? {
@@ -5214,9 +5284,9 @@ export function App() {
                   label="Existing repository path"
                   browseLabel="Browse for repository"
                   name="workspace"
-                  value={reproductionStart?.workspace ?? startFolder}
+                  value={isolatedStart?.workspace ?? reproductionStart?.workspace ?? startFolder}
                   onChange={setStartFolder}
-                  disabled={busy || Boolean(reproductionStart)}
+                  disabled={busy || Boolean(reproductionStart || isolatedStart)}
                   onPicking={setFolderPicking}
                 />
                 <label className="row">
@@ -5225,7 +5295,8 @@ export function App() {
                     name="isolated"
                     defaultChecked={status.features?.includes('taskWorkspaces')}
                     disabled={
-                      Boolean(reproductionStart) || !status.features?.includes('taskWorkspaces')
+                      Boolean(reproductionStart || isolatedStart) ||
+                      !status.features?.includes('taskWorkspaces')
                     }
                   />{' '}
                   Create an isolated task worktree from committed HEAD
@@ -5271,7 +5342,7 @@ export function App() {
                     name="initial"
                     required
                     maxLength={16000}
-                    defaultValue={reproductionStart?.prompt}
+                    defaultValue={isolatedStart?.prompt ?? reproductionStart?.prompt}
                     placeholder="What should Muse work on?"
                   />
                 </label>
@@ -5293,7 +5364,7 @@ export function App() {
                     (account?.managed && !account.authenticated)
                   }
                 >
-                  Start session
+                  {isolatedStart ? 'Start session and send' : 'Start session'}
                 </button>
               </div>
             </form>
@@ -5309,11 +5380,78 @@ export function App() {
             onCancel={() => setModal(null)}
           />
         )}
+        {modal === 'architecture' && session && (
+          <Architecture
+            editorError={editorError}
+            turn={task?.turnId ?? undefined}
+            key={session.id}
+            session={session}
+            sessions={status.sessions}
+            commands={status.commands}
+            sessionName={sessionName}
+            isolate={
+              status.features?.includes('taskWorkspaces') &&
+              !session.managedWorkspace &&
+              !session.managedWorkspaces?.length
+                ? (prompt, folder) => {
+                    const source = folder
+                      ? session.projectContext?.folders.find((f) => f.id === folder)?.path
+                      : session.workspace;
+                    if (!source) return;
+                    setStartKind('session');
+                    setIsolatedStart({ workspace: source, prompt });
+                    setModal('start');
+                  }
+                : undefined
+            }
+            overlaps={overlaps}
+            refreshOverlap={() => void refreshOverlap()}
+            jump={(sessionId, folderId, turnId) => {
+              dismissDialog();
+              jumpWorkspace({ sessionId, folderId, turnId }, 'overlap');
+            }}
+            delivery={(folderId) => {
+              dismissDialog();
+              jumpWorkspace(
+                { sessionId: session.id, folderId, turnId: task?.turnId ?? undefined },
+                'delivery',
+              );
+            }}
+            draft={drafts[session.id] ?? ''}
+            open={(path, folder) => openInEditor(session, path, folder)}
+            append={(text) => {
+              setDrafts((previous) => ({
+                ...previous,
+                [session.id]: [previous[session.id], text].filter(Boolean).join('\n\n'),
+              }));
+              openInspector();
+              setTab('transcript');
+              requestAnimationFrame(() => {
+                const field = document.getElementById('message') as HTMLTextAreaElement | null;
+                if (field) {
+                  field.focus({ preventScroll: true });
+                  revealComposer(field);
+                }
+              });
+              dismissDialog();
+            }}
+          />
+        )}
         {modal === 'storageCleanup' && (
           <StorageCleanup close={dismissDialog} onCleaning={setStorageCleaning} />
         )}
         {modal === 'palette' && (
           <>
+            {session && status.features?.includes('architecture') && (
+              <button
+                onClick={() => {
+                  setEditorError('');
+                  setModal('architecture');
+                }}
+              >
+                Explore architecture
+              </button>
+            )}
             {status.features?.includes('storageCleanup') && (
               <button onClick={() => setModal('storageCleanup')}>Clean up storage…</button>
             )}

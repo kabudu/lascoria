@@ -307,6 +307,8 @@ export interface FileOverlap {
   owners: Array<{ sessionId: string; folderId?: string | null; turnId?: string | null }>;
 }
 export interface OverlapScan {
+  peers?: Array<FileOverlap & { readers: FileOverlap['owners'] }>;
+  peersPartial?: boolean;
   matches: FileOverlap[];
   incomplete: boolean;
   observedAtMillis?: number;
