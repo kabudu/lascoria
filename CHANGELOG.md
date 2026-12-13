@@ -4,7 +4,11 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
-- Open Workspace insights from Attention or the command palette to compare failing checks, see likely impact and find sessions working on the same files.
+## 0.11.0 - 2026-12-13
+
+- Open Workspace insights from Attention or the command palette to compare a failing check with an earlier pass and review the likely impact of file changes.
+- Jump to sessions working on the same files or review a handoff when a linked task finishes.
+- Dismiss suggestions and bring them back without interrupting active work.
 
 ## 0.10.0 - 2026-12-13
 

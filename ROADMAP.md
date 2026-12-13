@@ -2,9 +2,13 @@
 
 Updated 13 December 2026. The source and binary releases are public. The [release-readiness backlog](docs/release-readiness.md) tracks implementation and acceptance.
 
+## Continuous Intelligence (v0.11.0)
+
+Workspace insights uses local activity to surface possible regressions, affected files, overlapping work and completed dependencies. Choose which suggestion to investigate or dismiss.
+
 ## Living Architecture (v0.10.0)
 
-Trace dependencies, review the impact of a change and select context for Muse. The [implementation checklist](docs/living-architecture.md) covers the ten workflows. Workspace insights are planned separately for v0.11.0.
+Trace dependencies, review the impact of a change and select context for Muse. The [implementation checklist](docs/living-architecture.md) covers the ten workflows.
 
 ## Project Mission (v0.6.0)
 
