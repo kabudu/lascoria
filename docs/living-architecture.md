@@ -17,10 +17,10 @@ Goal: understand the effect of a change, shape a Muse request and review its out
 
 ## v0.11.0
 
-- [ ] I1. Derive bounded local risk observations on revision change. Explain evidence and uncertainty.
-- [ ] I2. Compare comparable check results, distinguish regression from stale or absent evidence.
-- [ ] I3. Surface cross-session interference and handoff opportunities with direct navigation.
-- [ ] I4. Group, dismiss and reopen on changed evidence. No idle polling while hidden. Preserve existing approval priority.
+- [x] I1. Derive bounded local risk observations on revision change. Explain evidence and uncertainty.
+- [x] I2. Compare comparable check results, distinguish regression from stale or absent evidence.
+- [x] I3. Surface cross-session interference and handoff opportunities with direct navigation.
+- [x] I4. Group, dismiss and reopen on changed evidence. No idle polling while hidden. Preserve existing approval priority.
 
 ## Gates for each version
 
@@ -75,6 +75,34 @@ Compatibility: the desktop checks the architecture capability. The supervisor re
 - [x] Rechecked both stable channels. The app stages SDK 1.4.28 with installer build 1.4.28-R10562.1. Runtime provenance records the schema and patched SDK digest. Rejected a wrong installed SDK, runtime version and installer schema in the packaging test. No upgrade of active hosts.
 - [x] The packaged development worker passed the three-session controlled-provider workflow. Eight architecture and coordination Rust tests, supervisor Clippy with warnings denied, TypeScript and four browser layouts passed. Matching commit receipts are scoped to the session, folder and full hash.
 - [x] Avoid building hidden relationship options on navigation. The 40-selection synthetic benchmark measured 80.6 ms p95 after the change, down from 189.9 ms in the previous run. The target remains below 100 ms. Repeat in the full suite.
+
+### Workspace insights review
+
+- [x] Linux WebKit at 19d3582 showed both suggestions after the three reviews, distinct session suffixes and one folder label per action. Followed View impact to the correct folder at 820 px and returned to Workspace at 1440 px. Windows x64 passed the extended three-session test, including check regression and recovery. WebView2 opened the second matching session from Compare after recovery. Other windows obscured part of the left side during Windows inspection.
+- [x] Measured 500 synthetic derivations with 512 nodes, 100 receipts, 64 handoffs and 32 overlaps. The 95th percentile was 1.004 ms. This excludes Git, UI rendering and host costs. Reviewed scan cancellation, hidden-window behaviour, receipt comparisons, dismissal bounds and destinations. No additional provider requests were observed in the recovery fixture.
+- [x] Separate feature coverage from exact revision CI in the PR checklist.
+
+### Continuous Intelligence implementation checkpoint
+
+- [x] Derive observations from the latest 100 receipts, bounded overlap and handoff summaries and a selected-session map. Group by command, folder and session. A successful unrelated command cannot clear a failing check. Separate inconsistent outcomes on identical files from possible regressions.
+- [x] Coalesce changes for 900 ms, scan project folders sequentially, ignore streamed output and suppress automatic work while hidden, waiting on a decision or viewing Architecture. Do not trigger model turns or notifications. Discard results for an obsolete selection. Keep only suggestion text and destinations after scanning.
+- [x] Put suggestions after the existing Attention queue without changing approval counts. Open via the palette, dismiss for the current connection or restore. Compare checks opens the two matching records. View impact goes to the affected folder. Disambiguate sessions with matching names.
+- [x] Six unit checks. The 480 px dark and 1440 px light Playwright flows exercised hidden windows, no idle rescan, dismissal, changed revision, refresh failure, accessibility and opening both checks. Long target names now truncate inside the action with a full accessible name.
+- [x] Review command grouping and repeated names, overlap navigation, recovery, handoff priority, stale folders and resource limits. See native and focused results below.
+
+### Native evidence and follow-up review
+
+- [x] macOS ARM64 controlled provider, three simultaneous isolated worktrees with matching session labels. WebKit showed the stale check and overlap separately. View impact opened the affected project folder. Selecting the shared file showed the same session suffix as Sessions, and the peer action opened the intended session with File overlap expanded. The prior build displayed the prefix instead.
+- [x] The three-session integration fixture ran a Git check, edited the file, reproduced a failure and restored the passing result. Verified the exact pair of receipts, disappearance of the suggestion and no additional provider requests. A separate browser test navigated to matching-named sessions for both overlap and dependent-task handoff.
+- [x] Nine focused Rust tests include local object identity. Fingerprint inventory now disables lazy Git retrieval and replacement objects to match Architecture. The project map only signals possible impact and cannot certify a commit for delivery.
+- [x] Repeated seven focused browser checks after the heading and resize fixes. Linux native WebKit confirmed both actions but repeated the app name in a matching project folder. Removed the duplicate. Confirm against final native builds.
+- [x] The packaged three-session fixture passed on all three platforms at df9de31. Track subsequent revisions on the PR.
+
+### Stacked branch review
+
+- [x] TypeScript, seven local derivation tests and seven focused Playwright checks passed on the updated base. Reviewed both light and dark layouts after moving Dismiss. The receipt list now catches a slower operation finishing after a newer one. Removed folders do not receive suggestions.
+- [x] The stable SDK (1.4.28) and CLI (1.4.28-R10562.1) match the previous release and both upcoming branches. Recheck the npm and installer channels at candidate time without changing active hosts.
+- [x] Recorded native observations separately from full-suite results. See the PR for current results.
 
 ### Full-run review and native findings
 

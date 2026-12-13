@@ -4,6 +4,8 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+- Open Workspace insights from Attention or the command palette to compare failing checks, see likely impact and find sessions working on the same files.
+
 ## 0.10.0 - 2026-12-13
 
 - Open Architecture from Canvas tools to trace imports, find related tests and spot overlapping changes across sessions.

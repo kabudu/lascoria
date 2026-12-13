@@ -39,6 +39,7 @@ export function Workspace({
   attach,
   openInEditor,
   initialFolderId,
+  checkIds,
   onPrObservation,
   revealPullRequest,
   linkedTaskId,
@@ -51,6 +52,7 @@ export function Workspace({
   mutate: (operation: string, params: Json) => Promise<Json>;
   attach: (text: string) => void;
   initialFolderId?: string;
+  checkIds?: string[];
   revealPullRequest?: boolean;
   linkedTaskId?: string;
   missionIntegration?: boolean;
@@ -100,6 +102,14 @@ export function Workspace({
   const runs = commands.filter(
     (c) => c.sessionId === session.id && c.operation === 'workspace/run',
   );
+  const selectedCheck = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (!checkIds) return;
+    const frame = requestAnimationFrame(() =>
+      selectedCheck.current?.scrollIntoView({ block: 'nearest' }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [checkIds]);
   const running = runs.some((c) => c.status === 'running');
   const archived = session.lifecycle === 'archived';
   const removed = session.workspaceDiscarded === true;
@@ -436,7 +446,11 @@ export function Workspace({
           </div>
         )}
         {runs.map((run) => (
-          <details key={run.id} open={run.status === 'running'}>
+          <details
+            key={run.id}
+            ref={checkIds?.[0] === run.id ? selectedCheck : undefined}
+            open={run.status === 'running' || checkIds?.includes(run.id)}
+          >
             <summary>
               {run.result?.outcome ?? run.status} · {run.params.command}
               {run.params.folderId

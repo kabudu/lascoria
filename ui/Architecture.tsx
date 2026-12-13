@@ -10,6 +10,7 @@ import type { OverlapScan } from './TaskHandoffs';
 import { ArchitectureHistory, CheckState, type Snapshot } from './ArchitectureHistory';
 import { ArchitectureReferences } from './ArchitectureReferences';
 type Props = {
+  initialFolder?: string;
   editorError?: string;
   turn?: string;
   session: SessionRow;
@@ -28,7 +29,9 @@ type Props = {
 
 export function Architecture(props: Props) {
   const folders = props.session.projectContext?.folders;
-  const [folder, setFolder] = useState(folders?.[0]?.id);
+  const [folder, setFolder] = useState(
+    folders?.find((f) => f.id === props.initialFolder)?.id ?? folders?.[0]?.id,
+  );
 
   return (
     <section className="architecture">
