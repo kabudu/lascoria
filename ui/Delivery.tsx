@@ -314,7 +314,11 @@ export function Delivery({
   const scope = folderId ? { folderId } : {};
   const params = { sessionId, ...scope, ...(remoteName ? { remote: remoteName } : {}) };
 
+  // A receipt update can supersede a user-initiated check. Carry the request
+  // to review (never to send) into the latest read for this destination only.
+  const reviewPush = useRef(false);
   async function load(checkRemote: boolean) {
+    checkRemote ||= reviewPush.current;
     const current = ++generation.current;
     setLoading(true);
     if (checkRemote) {
@@ -326,6 +330,7 @@ export function Delivery({
       const value = await request('workspace/delivery', { ...params, checkRemote });
       if (current !== generation.current) return;
       setD(value);
+      if (reviewPush.current && deliveryStep(value).action === 'push') setConfirm('push');
       if (checkRemote) {
         setObservation(value.pullRequestObservation ?? null);
         onObservation(value.pullRequestObservation ?? null);
@@ -341,7 +346,10 @@ export function Delivery({
         }
       }
     } finally {
-      if (current === generation.current) setLoading(false);
+      if (current === generation.current) {
+        reviewPush.current = false;
+        setLoading(false);
+      }
     }
   }
 
@@ -367,6 +375,7 @@ export function Delivery({
     setComments(null);
     setFeedback(undefined);
     return () => {
+      reviewPush.current = false;
       generation.current += 1;
     };
   }, [sessionId, folderId, remoteName]);
@@ -459,9 +468,8 @@ export function Delivery({
         return invoke('open_pull_request', { url: openPr.url }).catch((e) => setError(String(e)));
       case 'push': {
         // Review against what the remote holds now. The push checks again before sending.
-        const checked = await load(true);
-        if (checked && deliveryStep(checked).action === 'push') setConfirm('push');
-        return;
+        reviewPush.current = true;
+        return load(true);
       }
       case 'pullRequest':
         setPr({
