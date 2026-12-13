@@ -445,6 +445,11 @@ These publication checks do not change the scope of earlier native acceptance ev
 - [x] Merge the ten workflows from [#55](https://github.com/kabudu/lascoria/pull/55) after local and hosted validation.
 - [x] Prepare v0.10.0 manifests, changelog and [release notes](releases/v0.10.0.md). Track candidate builds, signed packages, public feeds and the next branch transition in the release PR.
 
-## Upcoming versions
+## Continuous Intelligence release
+
+- [x] Verify the four insight workflows on [#56](https://github.com/kabudu/lascoria/pull/56). Local CI and all three hosted jobs passed at a20b6ae.
+- [x] Prepare v0.11.0 manifests, changelog and [release notes](releases/v0.11.0.md). Track signed builds, publication and public updater verification in the release PR.
+
+## Implementation evidence
 
 [Living Architecture and Continuous Intelligence](living-architecture.md) have separate implementation and verification checklists. See [#55](https://github.com/kabudu/lascoria/pull/55) for the ten architecture workflows and [#56](https://github.com/kabudu/lascoria/pull/56) for the four insight workflows. Final CI evidence belongs to each reviewed revision. Signed release acceptance remains separate.
