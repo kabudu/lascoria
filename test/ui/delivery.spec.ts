@@ -108,11 +108,38 @@ esac
     await writeFile(join(appTree, 'a.txt'), 'changed by Muse\n');
 
     const pollResults: Array<{ head?: string; error?: string }> = [];
+    // Hold the next push review until a status poll delivers a new local
+    // receipt. The superseding read must still check the remote before review.
+    let race: 'idle' | 'armed' | 'reading' | 'refreshed' = 'idle';
+    let releaseRead: (() => void) | undefined;
     await context.exposeBinding('nativeBridge', async (_s, command, args) => {
       const input =
         command === 'connect_supervisor'
           ? { operation: 'status', params: {}, id: 'connect' }
           : args;
+      if (race === 'reading' && input.operation === 'status') {
+        const fresh = await status();
+        fresh.commands.unshift({
+          id: 'concurrent-stage',
+          operation: 'workspace/stage',
+          sessionId,
+          params: { folderId: folders[0].id },
+          status: 'applied',
+        });
+        return fresh;
+      }
+      if (input.operation === 'workspace/delivery') {
+        if (race === 'armed' && input.params.checkRemote) {
+          race = 'reading';
+          await new Promise<void>((resolve) => {
+            releaseRead = resolve;
+          });
+        } else if (race === 'reading') {
+          race = 'refreshed';
+          releaseRead?.();
+          expect(input.params.checkRemote).toBe(true);
+        }
+      }
       const { stdout } = await exec(
         resolve('src-tauri/target/debug/spatial-constellation-desktop'),
         ['--bridge-json', JSON.stringify(input)],
@@ -164,6 +191,7 @@ esac
     phase('run first check');
     // 2. A failing check becomes the finding to resolve, sent to Muse with its output.
     await expect(step).toContainText('Tests fail on these changes', { timeout: 20000 });
+    await expect(primary).toBeEnabled();
     await primary.focus();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('tab', { name: 'transcript', exact: true })).toHaveAttribute(
@@ -278,8 +306,11 @@ esac
     await expect(git(remotes.app, 'rev-parse', '--verify', branch)).rejects.toThrow();
     await expect(primary).toHaveText('Push to origin…');
     await expect(primary).toBeEnabled();
+    race = 'armed';
     await primary.click();
     await expect(confirmPush.getByRole('heading')).toHaveText('Push 2 commits to origin?');
+    expect(race).toBe('refreshed');
+    await expect(git(remotes.app, 'rev-parse', '--verify', branch)).rejects.toThrow();
     await expect(confirmPush).toContainText('Late commit');
     await confirmPush.screenshot({ path: 'test-results/delivery-push-review.png' });
     await confirmPush.getByRole('button', { name: 'Push to origin' }).click();
