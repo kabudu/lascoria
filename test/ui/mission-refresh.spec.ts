@@ -25,6 +25,11 @@ test('mission snapshots survive activity changes while pausing and resuming', as
   const resumes: number[] = [];
   let pauseReads = 0;
   let resumeReads = 0;
+  let readCount = 0;
+  let finishClosingRead!: () => void;
+  const closing = new Promise<void>((resolve) => {
+    finishClosingRead = resolve;
+  });
   let staleStarted = false;
   let rejectStale!: () => void;
   const stale = new Promise<void>((resolve) => {
@@ -92,6 +97,11 @@ test('mission snapshots survive activity changes while pausing and resuming', as
     }
     if (operation === 'mission/advance') return { revision, stop: false };
     if (operation === 'mission/get') {
+      readCount++;
+      if (stage === 'closing') {
+        await closing;
+        throw Error('Dialog closed');
+      }
       if (stage === 'loading') {
         await pending;
         throw Error('Mission unavailable. Please try again.');
@@ -155,10 +165,16 @@ test('mission snapshots survive activity changes while pausing and resuming', as
   stage = 'stale';
   await progress();
   await expect.poll(() => staleStarted).toBe(true);
+  const beforeBurst = readCount;
   stage = 'empty';
   await progress();
-  await expect(dialog.getByText('Start with a task')).toBeVisible();
+  await progress();
+  await progress();
+  await capture('pending-refresh');
+  expect(readCount).toBe(beforeBurst);
   rejectStale();
+  await expect(dialog.getByText('Start with a task')).toBeVisible();
+  expect(readCount).toBe(beforeBurst + 1);
   await expect(dialog.getByRole('alert')).toHaveCount(0);
   await capture('empty');
   await expect(dialog.getByRole('alert')).toHaveCount(0);
@@ -188,4 +204,19 @@ test('mission snapshots survive activity changes while pausing and resuming', as
   await expect(button('Pause new starts')).toBeEnabled();
   await expect(dialog.getByRole('alert')).toHaveCount(0);
   expect(resumes).toEqual([2, 3]);
+
+  await button('Pause new starts').click();
+  await expect(button('Resume saved limits')).toBeEnabled();
+  stage = 'closing';
+  const beforeClose = readCount;
+  await progress();
+  await expect.poll(() => readCount).toBe(beforeClose + 1);
+  await progress();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  stage = 'empty';
+  finishClosingRead();
+  await trigger.click();
+  await expect(dialog.getByText('Start with a task')).toBeVisible();
+  expect(readCount).toBe(beforeClose + 2);
 });

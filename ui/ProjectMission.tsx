@@ -316,26 +316,43 @@ export function ProjectMission({
       !state.review.terminal &&
       ['sending', 'accepted', 'applied'].includes(state.review.commandStatus));
 
+  const reading = useRef<Promise<Json> | null>(null);
   const observation = useRef(0);
-  const currentProject = useRef(projectId);
-  currentProject.current = projectId;
+  const currentProject = useRef<string | null>(projectId);
+  useEffect(() => {
+    currentProject.current = projectId;
+    return () => {
+      currentProject.current = null;
+      pendingRefresh.current = false;
+    };
+  }, [projectId]);
   async function load() {
+    // A write may overtake a background read. Wait for its slot before
+    // requesting the post-write revision, without delaying the write itself.
+    if (reading.current) await reading.current.catch(() => {});
+    if (currentProject.current !== projectId) return;
     pendingRefresh.current = false;
     const observed = ++observation.current;
     const current = () => observed === observation.current && currentProject.current === projectId;
     try {
-      const value = await request('mission/get', { projectId });
+      reading.current = request('mission/get', { projectId });
+      const value = await reading.current;
       if (current()) {
         setData(value);
         setReadError('');
       }
     } catch (e) {
-      if (current()) setReadError(e instanceof Error ? e.message : String(e));
+      if (current() && !pendingRefresh.current)
+        setReadError(e instanceof Error ? e.message : String(e));
+    } finally {
+      reading.current = null;
+      if (pendingRefresh.current && !inFlight.current) void load();
     }
   }
   function refreshMission() {
     // One follow-up read covers all notifications during a write or its snapshot.
-    if (inFlight.current) pendingRefresh.current = true;
+    if (currentProject.current !== projectId) return;
+    if (inFlight.current || reading.current) pendingRefresh.current = true;
     else void load();
   }
   useEffect(() => {
@@ -415,6 +432,8 @@ export function ProjectMission({
   ) {
     if (!data || inFlight.current) return;
     inFlight.current = true;
+    // Previews invalidate a snapshot but do not normally request another one.
+    if (inspect && reading.current) pendingRefresh.current = true;
     observation.current++;
     setBusy(true);
     setError('');
@@ -427,11 +446,14 @@ export function ProjectMission({
     )
       action = { operation, params: wire, id: crypto.randomUUID() };
     try {
+      if (operation === 'mission/get') {
+        await load();
+        return;
+      }
       const result = await request(operation, wire, action.id);
       setRetry(undefined);
       if (result.status === 'rejected' || result.status === 'outcomeUnknown')
         throw Error(result.error?.message ?? 'Refresh and check the recorded result.');
-      if (operation === 'mission/get') setReadError('');
       if (inspect) inspect(result);
       else {
         setReview(undefined);
@@ -446,7 +468,7 @@ export function ProjectMission({
     } finally {
       inFlight.current = false;
       setBusy(false);
-      if (pendingRefresh.current) void load();
+      if (pendingRefresh.current) refreshMission();
     }
   }
   function preview(operation: string, params: Json) {
@@ -566,7 +588,7 @@ export function ProjectMission({
             className="quiet-button"
             disabled={busy}
             onClick={() => {
-              void act('mission/get', {}, setData);
+              void act('mission/get');
             }}
           >
             Refresh mission

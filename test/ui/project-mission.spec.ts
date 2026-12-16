@@ -399,7 +399,12 @@ test('a mission recovers stale dependencies, resolves a rehearsal conflict and g
     expect((await act('advance', { runId: previous.runId })).stop).toBe(true);
     await act('control', { action: 'manual' });
     const scope = { sessionId: integration.sessionId };
-    expect((await row(integration.sessionId)).state.current).toBe(false);
+    // The recovery worker may already have reconnected. The integration
+    // reservation must still reject ordinary turns while the conflict is open.
+    await expect(call('turn', { ...scope, text: 'Unexpected edit after restart' })).rejects.toThrow(
+      /reserved/i,
+    );
+    expect((await row(integration.sessionId)).state.turns).toHaveLength(0);
     const conflict = await act('conflictPreview', scope);
     expect(conflict.conflicts).toEqual([file]);
     await refresh();
