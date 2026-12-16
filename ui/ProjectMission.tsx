@@ -267,7 +267,10 @@ export function ProjectMission({
   const [view, setView] = useState<'plan' | 'integration'>('plan');
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
-  const [error, setError] = useState('');
+  const pendingRefresh = useRef(false);
+  const [readError, setReadError] = useState('');
+  const [actionError, setError] = useState('');
+  const error = actionError || readError;
   const [retry, setRetry] = useState<MissionAction>();
   const [newSession, setNewSession] = useState<{ name: string; reviewer: boolean }>();
   const [review, setReview] = useState<{ operation: string; params: Json; data: Json }>();
@@ -317,19 +320,27 @@ export function ProjectMission({
   const currentProject = useRef(projectId);
   currentProject.current = projectId;
   async function load() {
+    pendingRefresh.current = false;
     const observed = ++observation.current;
     const current = () => observed === observation.current && currentProject.current === projectId;
     try {
       const value = await request('mission/get', { projectId });
-      if (current()) setData(value);
-    } catch (error) {
-      if (current()) throw error;
+      if (current()) {
+        setData(value);
+        setReadError('');
+      }
+    } catch (e) {
+      if (current()) setReadError(e instanceof Error ? e.message : String(e));
     }
+  }
+  function refreshMission() {
+    // One follow-up read covers all notifications during a write or its snapshot.
+    if (inFlight.current) pendingRefresh.current = true;
+    else void load();
   }
   useEffect(() => {
     const refresh = (event: Event) => {
-      if ((event as CustomEvent).detail === projectId)
-        void load().catch((e) => setError(String(e)));
+      if ((event as CustomEvent).detail === projectId) refreshMission();
     };
     const sample = (event: Event) => {
       const { projectId: id, run, status, revision } = (event as CustomEvent).detail;
@@ -365,10 +376,7 @@ export function ProjectMission({
         )
       : '';
   useEffect(() => {
-    if (inFlight.current) return;
-    // A session refresh can commit during an action's post-write read. Only a
-    // newer read or action can invalidate that snapshot, never effect cleanup.
-    void load().catch((e) => setError(e instanceof Error ? e.message : String(e)));
+    refreshMission();
   }, [projectId, activity, exploring]);
   useEffect(() => {
     setDirection('');
@@ -403,7 +411,7 @@ export function ProjectMission({
     operation: string,
     params: Json = {},
     inspect?: (result: Json) => void,
-    saved?: () => void,
+    saved?: (result: Json) => void,
   ) {
     if (!data || inFlight.current) return;
     inFlight.current = true;
@@ -423,26 +431,22 @@ export function ProjectMission({
       setRetry(undefined);
       if (result.status === 'rejected' || result.status === 'outcomeUnknown')
         throw Error(result.error?.message ?? 'Refresh and check the recorded result.');
+      if (operation === 'mission/get') setReadError('');
       if (inspect) inspect(result);
       else {
         setReview(undefined);
-        saved?.();
+        saved?.(result);
         await refreshStatus();
         await load();
       }
     } catch (e) {
       setRetry(action);
       setError(String(e instanceof Error ? e.message : e));
-      if (!inspect) {
-        try {
-          await load();
-        } catch {
-          /* keep the action error */
-        }
-      }
+      if (!inspect) await load();
     } finally {
       inFlight.current = false;
       setBusy(false);
+      if (pendingRefresh.current) void load();
     }
   }
   function preview(operation: string, params: Json) {
@@ -510,7 +514,7 @@ export function ProjectMission({
         onBack={() => {
           rememberAlternative();
           setExploring(false);
-          void load().catch((e) => setError(String(e)));
+          refreshMission();
           window.requestAnimationFrame(() => exploreButton.current?.focus());
         }}
       />
@@ -521,8 +525,8 @@ export function ProjectMission({
         <p role="alert">{error}</p>
         <button
           onClick={() => {
-            setError('');
-            void load().catch((e) => setError(e instanceof Error ? e.message : String(e)));
+            setReadError('');
+            refreshMission();
           }}
         >
           Try again

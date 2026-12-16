@@ -60,6 +60,8 @@ Native trials used the application at `c15aea1` on 16 December 2026. The live tr
 
 Reviewed the plan, limits, playback, review and report in light and dark layouts, including narrow widths, keyboard focus and accessibility checks. The first full run exposed an ordering bug. A session update could discard the latest mission read during pause. Resume then sent an older revision and the supervisor rejected it. The UI now keeps the newer read. A regression blocks the response while changing session activity and verifies the revision used to resume. It failed before the fix and passed in Chromium and WebKit afterwards. The same test checks loading, failed reads, keyboard retry and the empty map. The supervisor still rejects stale requests.
 
+Neon also identified an early unlock on resume. Start and resume now wait for the updated mission, including a recovery read after rejection. Notifications received during a pending snapshot request one follow-up read. A successful read clears a previous read error while preserving the action error. The regression covers a slow resume, a conflicting revision, overlapping reads and repeated failed reads.
+
 ### Recovery, security and performance
 
 The controlled desktop workflow covers a question and answer, adding work without changing a started task, steering, stale evidence, conflict recovery across restart, independent review, a push to an isolated local repository and correction. A stale run cannot restart work.

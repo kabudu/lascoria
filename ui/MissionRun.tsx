@@ -14,7 +14,7 @@ type Action = (
   op: string,
   params: Json,
   inspect?: (result: Json) => void,
-  saved?: () => void,
+  saved?: (result: Json) => void,
 ) => Promise<void>;
 type Props = {
   data: Json;
@@ -111,9 +111,8 @@ export function MissionRun({
   );
   const permissions = Object.fromEntries(assigned.map((s) => [s.id, s.state.permissions?.key]));
   const start = (action: string) =>
-    void act('mission/control', { action, limits, permissions }, (result) => {
+    void act('mission/control', { action, limits, permissions }, undefined, (result) => {
       drive(projectId, result.runId, result.revision, request);
-      window.dispatchEvent(new CustomEvent('mission-progress', { detail: projectId }));
     });
   const recorded = run?.history ?? [];
   const position = Math.min(frame ?? recorded.length - 1, recorded.length - 1);

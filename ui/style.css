@@ -4779,6 +4779,7 @@ dialog.mission-dialog {
   color: var(--success);
 }
 .mission-error {
+  overflow-wrap: anywhere;
   color: var(--error);
 }
 .mission-confirm {
