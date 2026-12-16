@@ -343,6 +343,8 @@ test('a mission recovers stale dependencies, resolves a rehearsal conflict and g
     await taskState(1, 'readyToAccept');
     await btn('Pause new starts').click();
     await btn('Return to manual').click();
+    // Wait for the new revision before the independent client replays the receipt.
+    await expect(btn('Enable guided run')).toBeEnabled();
     await act('launch', bParams, implementation);
     const nativeTurns = (await row(b.sessionId)).state.turns;
     const steering = (await status()).commands.find((c: any) => c.operation === 'steer');
