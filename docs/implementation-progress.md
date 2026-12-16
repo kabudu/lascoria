@@ -1083,3 +1083,8 @@ The [two-milestone checklist](browser-reproduction-roadmap.md) records feature a
 ## Architecture foundations
 
 The [implementation checklist](living-architecture.md) tracks scoped maps, opt-in context, evidence and cross-session navigation. It records the isolated Muse citation trial, cross-platform desktop checks, restart, bounded scan and idle resource measurements. The draft PRs track final revision checks.
+
+
+## Autonomous Missions
+
+All 25 [Autonomous Missions behaviours](autonomous-missions.md) have focused coverage. An isolated live Muse trial on macOS and controlled native workflows on macOS, Windows and Linux passed. [PR #59](https://github.com/kabudu/lascoria/pull/59) tracks CI for the reviewed revision.

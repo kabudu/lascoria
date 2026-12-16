@@ -15,7 +15,7 @@ const exec = promisify(execFile);
 test('a mission recovers stale dependencies, resolves a rehearsal conflict and gates delivery', async ({
   browser,
 }, testInfo) => {
-  test.setTimeout(180_000);
+  test.setTimeout(240_000);
   const root = await mkdtemp(join(tmpdir(), 'lsc-mission-'));
   const repo = join(root, 'source');
   const remote = join(root, 'origin.git');
@@ -37,7 +37,20 @@ test('a mission recovers stale dependencies, resolves a rehearsal conflict and g
   await git(repo, 'push', '-q', 'origin', 'main');
   const base = await git(repo, 'rev-parse', 'HEAD');
 
-  const model = await provider(root, { stageB: true });
+  const model = await provider(root, {
+    stageB: true,
+    responseDelayFor: (body: string) =>
+      body.includes('Implement sum\\n\\nMission goal:') ? 6500 : 2000,
+    missionProposal: [
+      {
+        title: 'Check rounding',
+        brief: 'Review the fractional case.',
+        criteria: '0.5 plus 0.5 is 1.',
+        dependsOn: [2],
+        sessionId: 'untrusted',
+      },
+    ],
+  });
   const env = {
     ...process.env,
     ...model.env,
@@ -110,7 +123,7 @@ test('a mission recovers stale dependencies, resolves a rehearsal conflict and g
     });
     const a = await start('Addition design');
     const b = await start('Implementation isolate');
-    const verify = await start('Verification isolate');
+    const verify = await start('Verification isolate', ':read-only');
     const integration = await start('Integration isolate');
     const [aId, bId, verifyId] = [randomUUID(), randomUUID(), randomUUID()];
     const tasks = [
@@ -132,6 +145,15 @@ test('a mission recovers stale dependencies, resolves a rehearsal conflict and g
       act('save', { goal, tasks: [{ ...tasks[0], dependsOn: [verifyId] }, ...tasks.slice(1)] }),
     ).rejects.toThrow(/cycl/i);
     await act('save', { goal, tasks });
+    await expect(act('plan', { sessionId: a.sessionId, text: 'Plan' })).rejects.toThrow(
+      /read-only/,
+    );
+    await expect(
+      act('plan', { sessionId: verify.sessionId, revision: 0, text: 'Outdated' }),
+    ).rejects.toThrow(/changed/);
+    await expect(
+      act('plan', { sessionId: verify.sessionId, projectId: randomUUID(), text: 'Wrong project' }),
+    ).rejects.toThrow(/project/i);
     await expect(act('save', { revision: 0, goal, tasks })).rejects.toThrow(/changed/i);
     await expect(act('launch', { taskId: verifyId, sessionId: verify.sessionId })).rejects.toThrow(
       /upstream/i,
@@ -169,6 +191,28 @@ test('a mission recovers stale dependencies, resolves a rehearsal conflict and g
     const refresh = () => btn('Refresh mission').click();
     await expect(dialog.getByRole('heading', { name: goal })).toBeVisible();
     await expect(dialog.locator('.mission-connector')).toHaveCount(2);
+    const limits = { parallel: 2, minutes: 30, tokens: 10000, launches: 3, guided: false };
+    await expect(act('control', { action: 'start', limits, permissions: {} })).rejects.toThrow(
+      /access changed/,
+    );
+    await dialog.getByText('Mission brief', { exact: true }).click();
+    await dialog.getByLabel('Planning session').selectOption(verify.sessionId);
+    await dialog.getByLabel('Plan around').selectOption(verifyId);
+    await dialog.getByLabel('What changed?').fill('Check rounding first.');
+    await btn('Suggest next tasks').click();
+    await expect(btn('Review proposed tasks')).toBeVisible({ timeout: 30000 });
+    await btn('Review proposed tasks').click();
+    await expect(pick('Check rounding')).toBeVisible();
+    expect((await mission()).plan.tasks).toHaveLength(3);
+    await btn('Cancel edit').click();
+    await dialog.getByText('Decisions · 0').click();
+    await dialog
+      .getByLabel('Include in future briefs')
+      .fill('Keep the arithmetic contract explicit.');
+    await dialog.getByLabel('Share with').selectOption(aId);
+    await btn('Save decision').click();
+    await expect(dialog.getByText('Decisions · 1')).toBeVisible();
+    await dialog.getByText('Decisions · 1').click();
     await btn('Edit plan').click();
     await pick('Design the sum').click();
     await dialog
@@ -189,10 +233,72 @@ test('a mission recovers stale dependencies, resolves a rehearsal conflict and g
     );
     await page.setViewportSize({ width: 1440, height: 960 });
     await pick('Design the sum').click();
-    await btn('Start this task').click();
+    await btn('Critical path').click();
+    await expect(dialog.locator('.mission-node[data-route=true]')).toHaveCount(2);
+    await btn('Zoom out').click();
+    await expect(dialog.locator('.mission-owner:visible')).toHaveCount(0);
+    await btn('80% · Reset map zoom').click();
+    await pick('Implement sum').click();
+    await btn('Hold before starting').click();
+    await expect(btn('Release checkpoint')).toBeVisible();
+    await expect(pick('Implement sum')).toHaveAccessibleName(/Waiting at checkpoint/);
+    await expect(detail.getByText('Waiting at checkpoint')).toBeVisible();
+    await dialog.getByText('Run mission', { exact: true }).click();
+    await dialog.getByLabel('Autonomy').selectOption('auto');
+    await dialog.getByLabel('Minutes').fill('');
+    await expect(btn('Start ready tasks')).toBeDisabled();
+    await dialog.getByLabel('Minutes').fill('60');
+    await page.screenshot({ path: testInfo.outputPath('run-limits.png') });
+    await page.setViewportSize({ width: 760, height: 710 });
+    await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
+    await page.screenshot({ path: testInfo.outputPath('limits-dark.png') });
+    expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    expect(
+      (await new AxeBuilder({ page }).include('.mission-dialog').analyze()).violations,
+    ).toEqual([]);
+    await page.evaluate(() => (document.documentElement.dataset.theme = 'light'));
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await btn('Start ready tasks').click();
     await taskState(0, 'needsInput');
+    const firstLaunch = (await mission()).plan.tasks[0].launch.requestId;
+    expect((await command(firstLaunch)).params.text).toContain(
+      'Keep the arithmetic contract explicit.',
+    );
+    await taskState(1, 'ready');
+    await expect.poll(async () => (await mission()).plan.run.attempts.length).toBe(1);
+    await btn('Follow').click();
+    await expect(btn('Follow')).toHaveAttribute('aria-pressed', 'true');
+    await pick('Implement sum').focus();
+    await expect(btn('Follow')).toHaveAttribute('aria-pressed', 'false');
+    await btn('Pause new starts').first().click();
+    await expect(btn('Return to manual')).toBeVisible();
+    await btn('Resume saved limits').click();
+    await expect(btn('Pause new starts')).toBeVisible();
+    await btn('Pause new starts').click();
+    await btn('Return to manual').click();
+    await expect(btn('Start ready tasks')).toBeVisible();
+    const editing = (await mission()).plan.tasks.map((t: any) => t.spec);
+    const followUp = { ...tasks[2], id: randomUUID(), title: 'Check edge cases', sessionId: null };
+    await act('save', { goal, tasks: [...editing, followUp] });
+    const expanded = await mission();
+    expect(expanded.plan.tasks[0].launch.requestId).toBe(firstLaunch);
+    expect(expanded.tasks[0].state).toBe('needsInput');
+    expect(expanded.runStatus.armed).toBe(false);
+    await expect(act('save', { goal, tasks: tasks })).rejects.toThrow(/Reopen started/);
+    await act('save', { goal, tasks: editing });
     await refresh();
-    await btn('Needs your input').click();
+    await btn('Release checkpoint').click();
+    await expect(btn('Hold before starting')).toBeVisible();
+    await refresh();
+    await dialog.getByText('Mission report', { exact: true }).click();
+    const playback = dialog.getByRole('slider', { name: /Playback/ });
+    await playback.press('Home');
+    await expect(playback).toHaveValue('0');
+    await playback.press('End');
+    await expect(playback).toHaveAttribute('aria-valuetext', /Checkpoint released/);
+    await page.screenshot({ path: testInfo.outputPath('playback.png') });
+    await dialog.getByRole('button', { name: /^Inbox/ }).click();
+    await btn('Needs input · Design the sum').click();
     await expect(dialog).toHaveCount(0);
     const focusedAnswer = page.locator('form.decision:focus-within');
     await expect(
@@ -211,10 +317,44 @@ test('a mission recovers stale dependencies, resolves a rehearsal conflict and g
     await taskState(0, 'accepted');
 
     const bParams = { taskId: bId, sessionId: b.sessionId };
-    await act('launch', bParams, 'mission-implementation');
+    await dialog.getByText('Run mission', { exact: true }).click();
+    await dialog.getByLabel('Autonomy').selectOption('guided');
+    await btn('Enable guided run').click();
+    await expect(btn('Pause new starts')).toBeVisible();
+    await pick('Implement sum').click();
+    await btn('Start this task').click();
+    await dialog.getByText('Steer this task', { exact: true }).click();
+    await dialog.getByLabel('New direction').fill('Cover negative values.');
+    await btn('Send steering').click();
+    const implementation = (await mission()).plan.tasks[1].launch.requestId;
+    await expect
+      .poll(
+        async () =>
+          (await status()).commands.find((c: any) => c.operation === 'steer')?.result?.turnId,
+      )
+      .toEqual((await command(implementation)).result.turnId);
+    await expect
+      .poll(async () => (await row(b.sessionId)).state.turns.length, { timeout: 20000 })
+      .toBe(2);
+    await taskState(1, 'running');
+    await expect(act('evidencePreview', { ...bParams, note: 'Too early' })).rejects.toThrow(
+      /finish/,
+    );
     await taskState(1, 'readyToAccept');
-    await act('launch', bParams, 'mission-implementation');
-    expect((await row(b.sessionId)).state.turns).toHaveLength(1);
+    await btn('Pause new starts').click();
+    await btn('Return to manual').click();
+    await act('launch', bParams, implementation);
+    const nativeTurns = (await row(b.sessionId)).state.turns;
+    const steering = (await status()).commands.find((c: any) => c.operation === 'steer');
+    expect(nativeTurns.map((t: any) => t.commandId)).toEqual([
+      (await command(implementation)).commandId,
+      steering.commandId,
+    ]);
+    expect((await mission()).tasks[1].turnId).toBe(nativeTurns.at(-1).turnId);
+    expect((await mission()).plan.run.attempts[0].tokens).toBe(4);
+    expect((await command(implementation)).params.text).not.toContain(
+      'Keep the arithmetic contract explicit.',
+    );
     const headB = await commit(b.worktree, 'a * b');
     await accept(bId, b.sessionId, 'Compared the implementation interface.');
     const verifyParams = { taskId: verifyId, sessionId: verify.sessionId };
@@ -246,11 +386,16 @@ test('a mission recovers stale dependencies, resolves a rehearsal conflict and g
       call('turn', { sessionId: integration.sessionId, text: 'Unexpected Muse edit' }),
     ).rejects.toThrow(/reserved/i);
 
+    const previous = await act('control', { action: 'start', limits, permissions: {} });
+    expect((await mission()).runStatus.armed).toBe(true);
     // Restart with Git's pending merge still on disk and no reliance on the WebView.
     await stop();
     daemon = launchSupervisor();
     await expect.poll(async () => (await status().catch(() => ({}))).pid).toBe(daemon.pid);
     expect((await mission()).integration.status).toBe('conflict');
+    expect((await mission()).runStatus.armed).toBe(false);
+    expect((await act('advance', { runId: previous.runId })).stop).toBe(true);
+    await act('control', { action: 'manual' });
     const scope = { sessionId: integration.sessionId };
     expect((await row(integration.sessionId)).state.current).toBe(false);
     const conflict = await act('conflictPreview', scope);
@@ -345,12 +490,35 @@ test('a mission recovers stale dependencies, resolves a rehearsal conflict and g
     const finding = (await mission()).plan.rehearsal.review.findings[0];
     await act('resolveFinding', { findingId: finding.id });
     await act('acceptReview');
+    await page.getByRole('button', { name: 'Project Mission', exact: true }).click();
+    await dialog.getByText('Mission report', { exact: true }).click();
+    await expect(dialog.getByText(/Ready for delivery review/)).toBeVisible();
+    await expect(
+      dialog.getByText(/The current upstream interface was verified/).first(),
+    ).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('completion-report.png') });
     await call('workspace/push', push, 'push-reviewed-mission');
     await expect.poll(async () => (await command('push-reviewed-mission'))?.status).toBe('applied');
     expect(await git(remote, 'rev-parse', delivery.branch)).toBe(delivery.head);
     expect(await git(a.worktree, 'rev-parse', 'HEAD')).toBe(revisedA);
     expect(await git(b.worktree, 'rev-parse', 'HEAD')).toBe(headB);
     expect(await readFile(join(repo, file), 'utf8')).toBe(change('0'));
+    await act('finding', { taskId: bId, note: 'Cover negative values in the tests.' });
+    const repair = (await mission()).plan.rehearsal.review.findings.at(-1);
+    await expect(
+      act('launch', { taskId: aId, sessionId: a.sessionId, findingId: repair.id }),
+    ).rejects.toThrow(/open finding/);
+    const run = await act('control', {
+      action: 'start',
+      limits: { parallel: 1, tokens: 1000, minutes: 1, launches: 1, guided: true },
+    });
+    expect((await act('advance', { runId: run.runId })).stop).toBe(true);
+    await expect(act('launch', { ...bParams, findingId: repair.id })).rejects.toThrow(/manual/);
+    await act('launch', { ...bParams, findingId: repair.id, returnToManual: true });
+    await taskState(1, 'readyToAccept');
+    await taskState(2, 'stale');
+    expect((await mission()).integration.reviewCurrent).toBe(false);
+    expect((await row(b.sessionId)).state.turns).toHaveLength(3);
   } finally {
     await context.close();
     await stop();
