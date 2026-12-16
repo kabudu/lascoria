@@ -1,5 +1,6 @@
 //! Project-owned plans. Muse task and Git facts come from their existing authorities.
 pub(crate) mod alternatives;
+pub(crate) mod autonomy;
 mod rehearsal;
 
 use crate::{coordination, db::Db, worker::SharedDb, workspace};
@@ -19,6 +20,8 @@ static SNAPSHOTS: Semaphore = Semaphore::const_new(2);
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Plan {
+    #[serde(default)]
+    run: autonomy::Run,
     revision: u64,
     goal: String,
     tasks: Vec<Task>,
@@ -123,6 +126,18 @@ fn project_session(db: &Db, project: &str, session: &str) -> Result<Value> {
                 && row["workspaceDiscarded"] != true
         })
         .context("Choose an open session in this project")
+}
+
+pub(crate) fn planning_turn(db: &SharedDb, params: &Value) -> Result<Value> {
+    let project = uuid(&params["projectId"])?;
+    let session = uuid(&params["sessionId"])?;
+    let row = {
+        let guard = db.lock().unwrap();
+        verify_revision(&load(&guard, project)?.0, params)?;
+        project_session(&guard, project, session)?
+    };
+    workspace::idle(db, &row)?;
+    Ok(json!({"sessionId":session,"text":required(&params["text"], 12000, "Planning brief")?}))
 }
 
 fn validate_graph(specs: &[TaskSpec]) -> Result<()> {
@@ -266,6 +281,7 @@ fn save(db: &Db, project: &str, params: &Value) -> Result<Value> {
                 })
         })
         .collect();
+    plan.run.edit(project, &plan.tasks);
     plan.alternatives
         .retain(|id, _| plan.tasks.iter().any(|t| &t.spec.id == id));
     store(db, project, &mut plan)?;
@@ -287,6 +303,52 @@ fn turn(db: &Db, row: &Value, launch: &Launch) -> Result<(Option<Value>, Option<
             .cloned()
     });
     Ok((command, matched))
+}
+
+// A steer acknowledged on the original turn can materialise as a native follow-up.
+// Only follow command receipts tied to this session and an already matched turn.
+fn mission_turn(db: &Db, row: &Value, launch: &Launch) -> Result<(Option<Value>, Option<Value>)> {
+    let (command, mut observed) = turn(db, row, launch)?;
+    let Some(first) = observed.as_ref().and_then(|v| v["turnId"].as_str()) else {
+        return Ok((command, observed));
+    };
+    let first = first.to_owned();
+    let mut ids = BTreeSet::from([first.clone()]);
+    let turns = row["state"]["turns"]
+        .as_array()
+        .context("Missing task turns")?;
+    let later = turns.iter().skip_while(|t| t["turnId"] != first).skip(1);
+    let candidates: Vec<_> = later
+        .clone()
+        .filter_map(|t| t["commandId"].as_str())
+        .collect();
+    if !candidates.is_empty() {
+        let session = row["id"].as_str().context("Missing task session")?;
+        let commands = db.commands_matching(
+            "json_extract(value,'$.sessionId')=?1 AND json_extract(value,'$.commandId') IN (SELECT value FROM json_each(?2)) AND json_extract(value,'$.operation')='steer'",
+            &[&session, &serde_json::to_string(&candidates)?],
+        )?;
+        let parents: BTreeMap<_, _> = commands
+            .iter()
+            .filter_map(|c| Some((c["commandId"].as_str()?, c["params"]["turnId"].as_str()?)))
+            .collect();
+        for entry in later {
+            if let Some(parent) = entry["commandId"].as_str().and_then(|id| parents.get(id))
+                && ids.contains(*parent)
+                && let Some(next) = entry["turnId"].as_str()
+            {
+                ids.insert(next.to_owned());
+                observed = Some(entry.clone());
+            }
+        }
+    }
+    if let Some(last) = &mut observed {
+        let total = ids.iter().try_fold(0u64, |sum, id| {
+            Some(sum.saturating_add(row["state"]["tokens"]["byTurn"][id]["totalTokens"].as_u64()?))
+        });
+        last["missionTokens"] = json!(total);
+    }
+    Ok((command, observed))
 }
 
 fn load_rows(db: &Db, project: &str, plan: &Plan) -> Result<BTreeMap<String, Value>> {
@@ -381,7 +443,7 @@ fn task_state(
         &task.launch,
         task.spec.session_id.as_ref().and_then(|id| rows.get(id)),
     ) {
-        (Some(launch), Some(row)) => turn(db, row, launch)?,
+        (Some(launch), Some(row)) => mission_turn(db, row, launch)?,
         _ => (None, None),
     };
     let waiting: Vec<_> = task
@@ -457,8 +519,9 @@ async fn snapshot(db: &SharedDb, project: &str) -> Result<Value> {
         .context("A mission refresh is already running")?;
     let (plan, project_row, rows) = {
         let guard = db.lock().unwrap();
-        let (plan, saved) = load(&guard, project)?;
+        let (mut plan, saved) = load(&guard, project)?;
         let rows = load_rows(&guard, project, &plan)?;
+        autonomy::reconcile(&guard, &mut plan, &rows)?;
         (plan, saved, rows)
     };
     let facts = ready_proofs(db, &plan, &rows).await;
@@ -483,6 +546,7 @@ async fn snapshot(db: &SharedDb, project: &str) -> Result<Value> {
         .filter(|(_, e)| e.chosen())
         .map(|(id, _)| id.clone())
         .collect();
+    let run_status = plan.run.view(project);
     let mut visible = serde_json::to_value(plan)?;
     visible
         .as_object_mut()
@@ -505,7 +569,7 @@ async fn snapshot(db: &SharedDb, project: &str) -> Result<Value> {
         launch.remove("upstream");
     }
     Ok(
-        json!({"plan":visible,"tasks":observed,"projectName":project_row["name"],"projectRevision":project_row["revision"],"singleRepository":project_row["folders"].as_array().is_some_and(|f| f.len() == 1),"integration":rehearsal,"alternativeTasks":alternative_tasks,"exploringTasks":exploring_tasks,"chosenTasks":chosen_tasks}),
+        json!({"plan":visible,"runStatus":run_status,"tasks":observed,"projectName":project_row["name"],"projectRevision":project_row["revision"],"singleRepository":project_row["folders"].as_array().is_some_and(|f| f.len() == 1),"integration":rehearsal,"alternativeTasks":alternative_tasks,"exploringTasks":exploring_tasks,"chosenTasks":chosen_tasks}),
     )
 }
 
@@ -527,7 +591,7 @@ async fn evidence(
             project,
             t.spec.session_id.as_deref().context("Assign a session")?,
         )?;
-        let (_, observed) = turn(
+        let (_, observed) = mission_turn(
             &guard,
             &row,
             t.launch.as_ref().context("Start this task first")?,
@@ -591,6 +655,9 @@ async fn evidence(
     let guard = db.lock().unwrap();
     let (mut latest, _) = load(&guard, project)?;
     verify_revision(&latest, params)?;
+    latest
+        .run
+        .event("Evidence accepted", Some(&latest.tasks[index].spec.id));
     latest.tasks[index].evidence = Some(Evidence {
         turn_id,
         revision: fingerprint,
@@ -625,6 +692,9 @@ fn reopen(db: &SharedDb, project: &str, params: &Value) -> Result<Value> {
     let guard = db.lock().unwrap();
     let (mut plan, _) = load(&guard, project)?;
     verify_revision(&plan, params)?;
+    let rows = load_rows(&guard, project, &plan)?;
+    autonomy::reconcile(&guard, &mut plan, &rows)?;
+    plan.run.invalidate(project, "Task reopened");
     plan.tasks[index].launch = None;
     plan.tasks[index].evidence = None;
     if row.is_none() {
@@ -659,7 +729,10 @@ pub(crate) async fn launch(db: &SharedDb, params: &Value, id: &str) -> Result<Va
         .context("Assign a session first")?;
     ensure!(params["sessionId"] == session, "Task session changed");
     let row = rows.get(session).context("Choose an open session")?;
-    if let Some(launch) = &task.launch {
+    let repair = params.get("findingId");
+    if let Some(launch) = &task.launch
+        && (repair.is_none() || launch.request_id == id)
+    {
         ensure!(
             launch.request_id == id,
             "This task was started. Reopen it before starting again."
@@ -667,6 +740,10 @@ pub(crate) async fn launch(db: &SharedDb, params: &Value, id: &str) -> Result<Va
         ensure!(
             !launch.text.is_empty(),
             "Upstream evidence was removed. Reopen this task."
+        );
+        ensure!(
+            db.lock().unwrap().get("commands", id)?.is_some(),
+            "Start unconfirmed. Check session history before reopening."
         );
         return Ok(json!({"sessionId":session,"text":launch.text}));
     }
@@ -679,11 +756,25 @@ pub(crate) async fn launch(db: &SharedDb, params: &Value, id: &str) -> Result<Va
         task.spec.title, plan.goal, task.spec.brief, task.spec.criteria
     );
     for key in &task.spec.depends_on {
-        let id = facts
-            .get(key)
-            .context("Accept current evidence from each upstream task first")?;
+        let Some(id) = facts.get(key) else {
+            if params.get("runId").is_some() {
+                autonomy::hold_stale(&db.lock().unwrap(), project, params)?;
+            }
+            anyhow::bail!("Accept current evidence from each upstream task first")
+        };
         upstream.insert(key.clone(), id.clone());
     }
+    if let Some(finding) = repair {
+        ensure!(
+            !plan.alternatives.contains_key(&task.spec.id) && facts.contains_key(&task.spec.id),
+            "Revisit the chosen approach or refresh the evidence first"
+        );
+        let note =
+            rehearsal::repair_note(db, &plan, project, &facts, &task.spec.id, finding).await?;
+        text.push_str("\n\nAddress this independent review finding and verify the change:\n");
+        text.push_str(note);
+    }
+    plan.run.context(&task.spec.id, &mut text);
     append_upstream(db, &plan, &task.spec.depends_on, &upstream, &mut text).await?;
     ensure!(
         text.len() <= 40_000,
@@ -694,8 +785,20 @@ pub(crate) async fn launch(db: &SharedDb, params: &Value, id: &str) -> Result<Va
         guard.get("commands", id)?.is_none(),
         "Request identity was already used"
     );
-    let (mut latest, _) = load(&guard, project)?;
+    let (mut latest, saved) = load(&guard, project)?;
     verify_revision(&latest, params)?;
+    let current = load_rows(&guard, project, &latest)?;
+    autonomy::reconcile(&guard, &mut latest, &current)?;
+    if repair.is_some() {
+        latest.run.manual_correction(project, params)?;
+        latest.tasks[index].launch = None;
+        latest.tasks[index].evidence = None;
+        latest
+            .run
+            .event("Review finding sent for correction", Some(&task.spec.id));
+    }
+    autonomy::admit(&latest, project, &saved, params, &current, index)?;
+    latest.run.reserve(&task.spec.id, id);
     latest.tasks[index].launch = Some(Launch {
         request_id: id.into(),
         text: text.clone(),
@@ -759,6 +862,9 @@ pub(crate) async fn handle(db: &SharedDb, op: &str, params: &Value, id: &str) ->
     );
     match op {
         "mission/get" => snapshot(db, project).await,
+        "mission/advance" => autonomy::advance(&db.lock().unwrap(), project, params),
+        "mission/failed" => autonomy::failed(&db.lock().unwrap(), params),
+        "mission/control" => autonomy::control(&db.lock().unwrap(), project, params),
         "mission/save" => save(&db.lock().unwrap(), project, params),
         "mission/evidencePreview" => evidence(db, project, params, id, false).await,
         "mission/accept" => evidence(db, project, params, id, true).await,
@@ -923,6 +1029,7 @@ pub(crate) fn forget_session(
     plan.superseded_integrations.retain(|id| id != session);
     changed |= prior_count != plan.superseded_integrations.len();
     if changed {
+        plan.run.invalidate(project, "Session removed");
         plan.revision = plan
             .revision
             .checked_add(1)

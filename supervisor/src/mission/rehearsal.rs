@@ -938,3 +938,32 @@ pub(super) async fn handle(
         _ => anyhow::bail!("Unsupported mission operation"),
     }
 }
+
+/// A review note can only reopen its own contributing task at the tested revision.
+pub(super) async fn repair_note<'a>(
+    db: &SharedDb,
+    plan: &'a Plan,
+    project: &str,
+    facts: &BTreeMap<String, String>,
+    owner: &str,
+    id: &Value,
+) -> Result<&'a str> {
+    let stage = plan.rehearsal.as_ref().context("Rehearsal unavailable")?;
+    ensure!(
+        sources_current(stage, facts),
+        "Review the changed sources first"
+    );
+    let review = stage.review.as_ref().context("Review unavailable")?;
+    let finding = review
+        .findings
+        .iter()
+        .find(|f| f.id == *id && f.task_id == owner && !f.resolved)
+        .context("Choose an open finding for this task")?;
+    let row = project_session(&db.lock().unwrap(), project, &stage.session_id)?;
+    let (fingerprint, test) = tested(db, stage, &row).await?;
+    ensure!(
+        fingerprint == review.fingerprint && test["id"] == review.test_id,
+        "Review is out of date"
+    );
+    Ok(&finding.note)
+}

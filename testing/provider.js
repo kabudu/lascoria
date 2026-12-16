@@ -289,7 +289,10 @@ export async function provider(root, options = {}) {
         output_index: 0,
         item_id: 'msg_stage_a',
         content_index: 0,
-        delta: 'stage-a reply',
+        delta:
+          options.missionProposal && body.includes('Existing tasks and blockers:')
+            ? JSON.stringify(options.missionProposal)
+            : 'stage-a reply',
       });
     if (
       options.saturation &&
@@ -347,7 +350,7 @@ export async function provider(root, options = {}) {
           response.end();
         }
       },
-      tool || input ? 100 : (options.responseDelayMs ?? 2000),
+      tool || input ? 100 : (options.responseDelayFor?.(body) ?? options.responseDelayMs ?? 2000),
     );
     timers.add(timer);
   });

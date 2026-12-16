@@ -5265,3 +5265,119 @@ dialog.storage-dialog {
 .storage-actions {
   justify-content: flex-end;
 }
+
+.mission-viewport,
+.mission-run .run-body {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  align-content: start;
+}
+.mission-run {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+}
+.mission-run details[open] {
+  order: 1;
+  flex: 1 0 100%;
+  min-width: 0;
+}
+.mission-run summary {
+  color: var(--accent);
+  cursor: pointer;
+  padding: 9px 0;
+  font-size: 0.86rem;
+  font-weight: 550;
+}
+.mission-run .run-body {
+  row-gap: 14px;
+  padding: 16px;
+  border-radius: 14px;
+  background: var(--bg);
+  overflow-wrap: anywhere;
+}
+.run-body label,
+.run-body small {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.run-body :is(input, select, textarea) {
+  width: 100%;
+  min-width: 0;
+}
+.run-body p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+.run-body > button {
+  justify-self: start;
+}
+.run-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+  gap: 12px;
+}
+.map-options button {
+  padding: 6px 10px;
+  font-size: 0.8rem;
+}
+.map-options [aria-pressed='true'],
+.mission-node[data-route='true'] {
+  background: var(--accent-surface);
+  border-color: var(--accent);
+}
+.mission-connector[data-route='true'] {
+  stroke-width: 3;
+  opacity: 1;
+}
+.mission-node {
+  grid-template-columns: minmax(0, 1fr);
+}
+.mission-navigation {
+  justify-content: space-between;
+}
+.project-mission > .mission-browser-library:not([open]) {
+  padding: 6px 0;
+  border: none;
+  margin: 0;
+  background: transparent;
+}
+.mission-dialog .run-body label {
+  margin: 0;
+  padding: 0;
+}
+.mission-run details[open] summary {
+  font-weight: 650;
+}
+.mission-run > button {
+  margin-inline-start: auto;
+}
+.mission-run summary:focus-visible {
+  outline-offset: 2px;
+}
+.mission-result {
+  display: grid;
+  gap: 5px;
+  padding-block: 10px;
+  border-top: 1px solid var(--line);
+}
+.mission-result small {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.mission-run input[type='range'] {
+  accent-color: var(--accent);
+  padding: 0;
+  min-height: 26px;
+}
+.mission-run .run-body button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

@@ -1,3 +1,5 @@
+import { MissionRun } from './MissionRun';
+import { driving, longest } from './missionEngine';
 import { ProjectBrowserChecks } from './ProjectBrowserChecks';
 import { useEffect, useRef, useState } from 'react';
 import { request } from './api';
@@ -29,6 +31,7 @@ const stateLabels: Record<string, string> = {
   unassigned: 'Assign a session',
   waiting: 'Waiting on evidence',
   ready: 'Ready to start',
+  held: 'Waiting at checkpoint',
   running: 'Muse is working',
   needsInput: 'Needs your input',
   readyToAccept: 'Review evidence',
@@ -60,6 +63,22 @@ function MissionGraph({
   selected: string | null;
   select: (id: string) => void;
 }) {
+  const [zoom, setZoom] = useState(100);
+  const [follow, setFollow] = useState(false);
+  const [path, setPath] = useState(false);
+  const route = path ? longest(tasks, states) : [];
+  const stage = useRef<HTMLDivElement>(null);
+  const active =
+    tasks[states.findIndex((s) => s.state === 'needsInput')] ??
+    tasks[states.findIndex((s) => s.state === 'running')];
+  useEffect(() => {
+    const id = follow ? active?.id : selected;
+    if (!id) return;
+    const node = Array.from(stage.current?.querySelectorAll<HTMLElement>('[data-task]') ?? []).find(
+      (el) => el.dataset.task === id,
+    );
+    node?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [active?.id, follow, selected]);
   const positions = new Map<string, { x: number; y: number; depth: number }>();
   const stacks = new Map<number, number>();
   const ids = new Set(tasks.map((task) => task.id));
@@ -90,69 +109,115 @@ function MissionGraph({
       </div>
     );
   return (
-    <div className="mission-map" role="region" aria-label="Mission task map">
-      <div className="mission-map-stage" style={{ width, height }}>
-        <svg width={width} height={height} aria-hidden="true">
-          <defs>
-            <marker
-              id="mission-arrow"
-              markerWidth="6"
-              markerHeight="6"
-              refX="5"
-              refY="3"
-              orient="auto"
-            >
-              <path d="M0 0 L6 3 L0 6" />
-            </marker>
-          </defs>
-          {tasks.flatMap((task) =>
-            task.dependsOn.flatMap((id) => {
-              const from = positions.get(id);
-              const to = positions.get(task.id);
-              return from && to && from.depth < to.depth
-                ? [
-                    <path
-                      key={id + task.id}
-                      className="mission-connector"
-                      markerEnd="url(#mission-arrow)"
-                      d={connectionCurve(from, to)}
-                    />,
-                  ]
-                : [];
-            }),
-          )}
-        </svg>
-        {tasks.map((task, i) => {
-          const position = positions.get(task.id)!;
-          const state = states[i]?.state ?? 'planned';
-          const exploring = exploringTasks.includes(task.id);
-          const status = exploring
-            ? 'Comparing approaches'
-            : (stateLabels[state] ?? 'Planned task');
-          const findings = findingCounts.get(task.id) ?? 0;
-          return (
-            <button
-              key={task.id}
-              className="mission-node"
-              style={{ left: position.x, top: position.y }}
-              type="button"
-              aria-pressed={selected === task.id}
-              aria-label={`${task.title || 'New task'}, ${status}${findings ? `, ${findings} open review ${findings === 1 ? 'finding' : 'findings'}` : ''}`}
-              data-state={state}
-              onClick={() => select(task.id)}
-            >
-              <strong>{task.title || 'New task'}</strong>
-              <span>{status}</span>
-              {findings > 0 ? (
-                <small>
-                  {findings} open review {findings === 1 ? 'finding' : 'findings'}
-                </small>
-              ) : task.sessionId ? (
-                <small className="mission-owner">{sessionName(task.sessionId)}</small>
-              ) : null}
+    <div className="mission-viewport">
+      <div className="mission-actions map-options">
+        <button aria-label="Zoom out" disabled={zoom <= 60} onClick={() => setZoom(zoom - 20)}>
+          −
+        </button>
+        <button aria-label={zoom + '% · Reset map zoom'} onClick={() => setZoom(100)}>
+          {zoom}%
+        </button>
+        <button aria-label="Zoom in" disabled={zoom >= 140} onClick={() => setZoom(zoom + 20)}>
+          +
+        </button>
+        {!!states.length && (
+          <>
+            <button aria-pressed={path} onClick={() => setPath(!path)}>
+              Critical path
             </button>
-          );
-        })}
+            <button aria-pressed={follow} onClick={() => setFollow(!follow)}>
+              Follow
+            </button>
+          </>
+        )}
+      </div>
+      {path && (
+        <small role="status">
+          Longest unfinished chain by task count · {route.length} tasks · first in plan order breaks
+          ties
+        </small>
+      )}
+      <div
+        onFocus={() => setFollow(false)}
+        onWheel={() => setFollow(false)}
+        onPointerDown={() => setFollow(false)}
+        className="mission-map"
+        role="region"
+        aria-label="Mission task map"
+      >
+        <div ref={stage} className="mission-map-stage" style={{ width, height, zoom: zoom / 100 }}>
+          <svg width={width} height={height} aria-hidden="true">
+            <defs>
+              <marker
+                id="mission-arrow"
+                markerWidth="6"
+                markerHeight="6"
+                refX="5"
+                refY="3"
+                orient="auto"
+              >
+                <path d="M0 0 L6 3 L0 6" />
+              </marker>
+            </defs>
+            {tasks.flatMap((task) =>
+              task.dependsOn.flatMap((id) => {
+                const from = positions.get(id);
+                const to = positions.get(task.id);
+                return from && to && from.depth < to.depth
+                  ? [
+                      <path
+                        key={id + task.id}
+                        className="mission-connector"
+                        data-route={
+                          route.includes(id) && route.indexOf(task.id) === route.indexOf(id) + 1
+                        }
+                        markerEnd="url(#mission-arrow)"
+                        d={connectionCurve(from, to)}
+                      />,
+                    ]
+                  : [];
+              }),
+            )}
+          </svg>
+          {tasks.map((task, i) => {
+            const position = positions.get(task.id)!;
+            const state = states[i]?.state ?? 'planned';
+            const exploring = exploringTasks.includes(task.id);
+            const status = exploring
+              ? 'Comparing approaches'
+              : (stateLabels[state] ?? 'Planned task');
+            const findings = findingCounts.get(task.id) ?? 0;
+            return (
+              <button
+                key={task.id}
+                className="mission-node"
+                data-task={task.id}
+                data-route={route.includes(task.id)}
+                style={{ left: position.x, top: position.y }}
+                type="button"
+                aria-pressed={selected === task.id}
+                aria-label={`${task.title || 'New task'}, ${status}${route.includes(task.id) ? ', critical path' : ''}${findings ? `, ${findings} open review ${findings === 1 ? 'finding' : 'findings'}` : ''}`}
+                data-state={state}
+                onClick={() => {
+                  setFollow(false);
+                  select(task.id);
+                }}
+              >
+                <strong>{task.title || 'New task'}</strong>
+                <span>{status}</span>
+                {(zoom >= 100 || findings > 0) &&
+                  (findings > 0 ? (
+                    <small>
+                      {findings} open review {findings === 1 ? 'finding' : 'findings'}
+                    </small>
+                  ) : task.sessionId ? (
+                    <small className="mission-owner">{sessionName(task.sessionId)}</small>
+                  ) : null)}
+                {zoom >= 120 && <small className="mission-owner">{task.criteria}</small>}
+              </button>
+            );
+          })}
+        </div>
       </div>
     </div>
   );
@@ -207,6 +272,8 @@ export function ProjectMission({
   const [newSession, setNewSession] = useState<{ name: string; reviewer: boolean }>();
   const [review, setReview] = useState<{ operation: string; params: Json; data: Json }>();
   const reviewHeading = useRef<HTMLHeadingElement>(null);
+  const [direction, setDirection] = useState('');
+  useEffect(() => setDirection(''), [selected]);
   const [note, setNote] = useState('');
   const [handoffs, setHandoffs] = useState<{ id: string; target: Json }[]>([]);
   const [handoffId, setHandoffId] = useState('');
@@ -223,9 +290,16 @@ export function ProjectMission({
       !row.workspaceDiscarded,
   );
   const sessionName = (id: string) =>
-    projectSessions.find((row) => row.id === id)?.displayName || 'Project session';
+    projectSessions.find((row) => row.id === id)?.displayName || id.slice(-8).toUpperCase();
   const currentTasks: StoredTask[] = data?.plan.tasks ?? [];
-  const states: TaskStatus[] = data?.tasks ?? [];
+  const states: TaskStatus[] = (data?.tasks ?? []).map((status: TaskStatus, i: number) =>
+    status.state === 'ready' && data?.plan.run?.holds.includes(currentTasks[i]?.spec.id)
+      ? { ...status, state: 'held' }
+      : status,
+  );
+  const run = data?.plan.run;
+  const manualStart =
+    !run?.limits || (run.limits.guided && data?.runStatus?.armed && driving(projectId, run.id));
   const tasks = edit?.tasks ?? currentTasks.map((task) => task.spec);
   const index = tasks.findIndex((t) => t.id === selected);
   const task = tasks[index];
@@ -247,6 +321,14 @@ export function ProjectMission({
     const value = await request('mission/get', { projectId });
     if (observed === observation.current && currentProject.current === projectId) setData(value);
   }
+  useEffect(() => {
+    const refresh = (event: Event) => {
+      if ((event as CustomEvent).detail === projectId)
+        void load().catch((e) => setError(String(e)));
+    };
+    window.addEventListener('mission-progress', refresh);
+    return () => window.removeEventListener('mission-progress', refresh);
+  }, [projectId]);
   // Status already follows native events. Refresh when a mission turn or
   // pending decision changes, instead of hashing the same trees on an interval.
   const activity =
@@ -276,6 +358,7 @@ export function ProjectMission({
     };
   }, [projectId, activity, exploring]);
   useEffect(() => {
+    setDirection('');
     setNote('');
     setHandoffId('');
     setHandoffs([]);
@@ -478,40 +561,29 @@ export function ProjectMission({
           {error}
         </p>
       )}
-      <div className="segmented" role="group" aria-label="Mission view">
-        <button
-          aria-pressed={view === 'plan'}
-          onClick={() => {
-            setView('plan');
-            setReview(undefined);
-          }}
-        >
-          Plan
-        </button>
-        <button
-          aria-pressed={view === 'integration'}
-          disabled={!!edit}
-          onClick={() => {
-            setView('integration');
-            setReview(undefined);
-          }}
-        >
-          Integration &amp; review
-        </button>
-      </div>
-      {browserChecksEnabled && view === 'plan' && (
-        <ProjectBrowserChecks
-          key={projectId}
-          projectId={projectId}
-          previewEnabled={browserPreviewEnabled}
-          openBrowserSettings={openBrowserSettings}
-          selectable={projectSessions
-            .filter((row) => Boolean(row.managedWorkspaces?.length) && !row.state.activeTurnId)
-            .map((row) => ({ id: row.id, name: sessionName(row.id) }))}
-        />
-      )}
-      {view === 'plan' && (
-        <>
+      <div className="mission-actions mission-navigation">
+        <div className="segmented" role="group" aria-label="Mission view">
+          <button
+            aria-pressed={view === 'plan'}
+            onClick={() => {
+              setView('plan');
+              setReview(undefined);
+            }}
+          >
+            Plan
+          </button>
+          <button
+            aria-pressed={view === 'integration'}
+            disabled={!!edit}
+            onClick={() => {
+              setView('integration');
+              setReview(undefined);
+            }}
+          >
+            Integration &amp; review
+          </button>
+        </div>
+        {view === 'plan' && (
           <div className="mission-actions mission-plan-tools">
             {edit ? (
               <>
@@ -549,6 +621,39 @@ export function ProjectMission({
               </button>
             )}
           </div>
+        )}
+      </div>
+      {view === 'plan' && (
+        <>
+          {!edit && (
+            <MissionRun
+              key={projectId}
+              data={data}
+              projectId={projectId}
+              tasks={tasks}
+              sessions={projectSessions}
+              busy={busy}
+              canStart={canStart}
+              act={act}
+              openIssue={(id) => {
+                const i = tasks.findIndex((t) => t.id === id);
+                if (states[i]?.state === 'needsInput' && tasks[i].sessionId)
+                  return workOn(tasks[i].sessionId!, states[i].turnId, states[i].decision);
+                setSelected(id);
+                requestAnimationFrame(() =>
+                  document
+                    .querySelector<HTMLElement>('.mission-dialog .mission-inspector')
+                    ?.focus(),
+                );
+              }}
+              select={setSelected}
+              draft={(goal, proposed) => {
+                setEdit({ goal, tasks: proposed });
+                setSelected(proposed[tasks.length].id);
+              }}
+              review={() => setView('integration')}
+            />
+          )}
           {edit && (
             <label className="mission-goal">
               Mission goal
@@ -577,7 +682,7 @@ export function ProjectMission({
               }}
             />
             {task && (
-              <section className="mission-inspector" aria-label="Mission task detail">
+              <section tabIndex={-1} className="mission-inspector" aria-label="Mission task detail">
                 {edit ? (
                   <>
                     <h4>{task.title || 'New task'}</h4>
@@ -690,6 +795,58 @@ export function ProjectMission({
                     <p>{task.brief}</p>
                     <h5>Acceptance criteria</h5>
                     <p>{task.criteria}</p>
+                    {!current?.launch && data.plan.run && (
+                      <button
+                        className="quiet-button"
+                        disabled={busy}
+                        onClick={() =>
+                          void act('mission/control', {
+                            taskId: task.id,
+                            action: data.plan.run.holds.includes(task.id) ? 'release' : 'hold',
+                          })
+                        }
+                      >
+                        {data.plan.run.holds.includes(task.id)
+                          ? 'Release checkpoint'
+                          : 'Hold before starting'}
+                      </button>
+                    )}
+                    {outcome?.state === 'running' && task.sessionId && outcome.turnId && (
+                      <details>
+                        <summary>Steer this task</summary>
+                        <label>
+                          New direction
+                          <textarea
+                            maxLength={2400}
+                            value={direction}
+                            onChange={(e) => setDirection(e.target.value)}
+                          />
+                        </label>
+                        <button
+                          disabled={!canStart || busy || !direction.trim()}
+                          onClick={() =>
+                            void act(
+                              'steer',
+                              {
+                                sessionId: task.sessionId,
+                                turnId: outcome.turnId,
+                                text: direction,
+                              },
+                              undefined,
+                              () => setDirection(''),
+                            )
+                          }
+                        >
+                          Send steering
+                        </button>
+                        <button
+                          disabled={busy}
+                          onClick={() => workOn(task.sessionId!, outcome.turnId)}
+                        >
+                          Open turn to interrupt
+                        </button>
+                      </details>
+                    )}
                     {outcome?.waitingFor.length > 0 && (
                       <p className="muted">
                         Waiting for{' '}
@@ -720,7 +877,9 @@ export function ProjectMission({
                         </button>
                       )}
                     {task.sessionId &&
+                      manualStart &&
                       outcome?.state === 'ready' &&
+                      !data.plan.run?.holds.includes(task.id) &&
                       !data.exploringTasks?.includes(task.id) && (
                         <button
                           className="primary"
@@ -835,9 +994,20 @@ export function ProjectMission({
           </div>
         </>
       )}
+      {browserChecksEnabled && view === 'plan' && (
+        <ProjectBrowserChecks
+          key={projectId}
+          projectId={projectId}
+          previewEnabled={browserPreviewEnabled}
+          openBrowserSettings={openBrowserSettings}
+          selectable={projectSessions
+            .filter((row) => Boolean(row.managedWorkspaces?.length) && !row.state.activeTurnId)
+            .map((row) => ({ id: row.id, name: sessionName(row.id) }))}
+        />
+      )}
       {view === 'integration' && (
         <div className="mission-integration">
-          <section className="mission-inspector" aria-label="Integration rehearsal">
+          <section tabIndex={-1} className="mission-inspector" aria-label="Integration rehearsal">
             <h4>Integration rehearsal</h4>
             {(!assembled || ['assembled', 'aborted', 'unavailable'].includes(state?.status)) && (
               <details open={!assembled}>
@@ -1016,7 +1186,7 @@ export function ProjectMission({
               }
             />
           )}
-          <section className="mission-inspector" aria-label="Independent review">
+          <section tabIndex={-1} className="mission-inspector" aria-label="Independent review">
             <h4>Independent review</h4>
             {state?.test ? (
               <>
@@ -1094,6 +1264,43 @@ export function ProjectMission({
                                 Add to task draft
                               </button>
                             )}
+                            {linked?.sessionId &&
+                              !f.resolved &&
+                              state.reviewCurrent &&
+                              !data.alternativeTasks?.includes(f.taskId) && (
+                                <details>
+                                  <summary>Ask Muse to fix</summary>
+                                  <p>
+                                    Send this finding to {sessionName(linked.sessionId)}. This
+                                    starts a turn and requires new evidence and review.
+                                    {data.plan.run?.limits &&
+                                      ' This ends the bounded run and starts one manual turn outside its limits.'}
+                                  </p>
+                                  <button
+                                    disabled={busy || !canStart}
+                                    onClick={() =>
+                                      void act(
+                                        'mission/launch',
+                                        {
+                                          taskId: f.taskId,
+                                          sessionId: linked.sessionId,
+                                          findingId: f.id,
+                                          returnToManual: !!data.plan.run?.limits,
+                                        },
+                                        undefined,
+                                        () => {
+                                          setSelected(f.taskId);
+                                          setView('plan');
+                                        },
+                                      )
+                                    }
+                                  >
+                                    {data.plan.run?.limits
+                                      ? 'Switch to manual and start correction'
+                                      : 'Start correction'}
+                                  </button>
+                                </details>
+                              )}
                             <button
                               disabled={busy || f.resolved || !state.reviewCurrent}
                               onClick={() =>

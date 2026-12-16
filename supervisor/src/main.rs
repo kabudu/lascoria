@@ -489,7 +489,7 @@ impl Actor {
                     mission::alternatives::prepare_launch(&self.db, &params, id).await?,
                 ),
                 "mission/launch" => ("turn", mission::launch(&self.db, &params, id).await?),
-                "mission/reviewPreview" | "mission/review" => {
+                "mission/plan" | "mission/reviewPreview" | "mission/review" => {
                     let session = params["sessionId"]
                         .as_str()
                         .context("Choose a reviewer session")?;
@@ -508,10 +508,18 @@ impl Actor {
                     if operation == "mission/reviewPreview" {
                         return mission::review_preview(&self.db, &params, effective).await;
                     }
-                    (
-                        "turn",
-                        mission::review_launch(&self.db, &params, id, effective).await?,
-                    )
+                    if operation == "mission/plan" {
+                        ensure!(
+                            effective["permissionState"]["profileId"] == ":read-only",
+                            "Choose a read-only planning session"
+                        );
+                        ("turn", mission::planning_turn(&self.db, &params)?)
+                    } else {
+                        (
+                            "turn",
+                            mission::review_launch(&self.db, &params, id, effective).await?,
+                        )
+                    }
                 }
                 _ => return mission::handle(&self.db, operation, &params, id).await,
             };
@@ -2033,6 +2041,7 @@ async fn supervisor_main() -> Result<()> {
                         for lane in actors { stopping.spawn(async move { lane.actor.lock().await.stop().await; }); }
                         while let Some(result) = stopping.join_next().await { if let Err(error) = result { eprintln!("Account host drain failed: {error}"); } }
                         if let Some(broker) = broker.lock().await.take() { broker.stop().await; }
+                        mission::autonomy::disarm_all();
                         // Usage observed for the previous account must not show for the next.
                         usage::clear(db::now_ms() as u64);
                         let database = db.lock().unwrap();
@@ -2056,7 +2065,7 @@ async fn supervisor_main() -> Result<()> {
                     if stop { let _ = timeout(Duration::from_secs(5), call.delivered).await; break; }
                     continue;
                 }
-                if ["start", "turn", "steer", "resume", "setModel", "setEffort", "permissionPreflight", "setPermissionProfile", "setApprovalMode", "browserSetupStart", "compact", "answer", "decide", "relay/deliver", "relay/workspaceTrust", "mission/launch", "mission/review", "mission/alternativeStart", "mission/alternativeLaunch"].iter().any(|op| call.request["operation"] == *op)
+                if (["start", "turn", "steer", "resume", "setModel", "setEffort", "permissionPreflight", "setPermissionProfile", "setApprovalMode", "browserSetupStart", "compact", "answer", "decide", "relay/deliver", "relay/workspaceTrust", "mission/launch", "mission/plan", "mission/advance", "mission/review", "mission/alternativeStart", "mission/alternativeLaunch"].iter().any(|op| call.request["operation"] == *op) || (call.request["operation"] == "mission/control" && matches!(call.request["params"]["action"].as_str(),Some("start" | "resume"))))
                     && !account_ready.load(std::sync::atomic::Ordering::SeqCst) {
                     let _ = call.response.send(Err(anyhow::anyhow!("Sign in or reconnect your Muse account before continuing")));
                     continue;

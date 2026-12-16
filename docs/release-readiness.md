@@ -2,6 +2,10 @@
 
 Updated 8 November 2026, after v0.3.0. This is the consolidated product/release backlog; evidence lives in the [running checklist](implementation-progress.md) and the stage documents. The repository has been public since 21 October, hosted three-OS CI runs on every pull request and master push, and versioned binaries have been public since v0.1.2. Publishing a release does not close a gate: an unchecked item stays open until its own acceptance evidence exists, and a checked subtask does not close its parent.
 
+## Autonomous Missions
+
+- [ ] Complete the [25-item mission checklist](autonomous-missions.md), including recovery and delivery, three-platform visual QA, security, performance and final CI.
+
 ## Desktop Computer Use
 
 Acceptance is open. See the [Computer Use checklist](computer-use.md) for the native implementation and remaining platform and live Muse gates.
