@@ -1,6 +1,10 @@
 # Roadmap
 
-Updated 13 December 2026. The source and binary releases are public. The [release-readiness backlog](docs/release-readiness.md) tracks implementation and acceptance.
+Updated 16 December 2026. The source and binary releases are public. The [release-readiness backlog](docs/release-readiness.md) tracks implementation and acceptance.
+
+## Autonomous Missions (v0.12.0)
+
+Turn a project goal into a plan, choose how ready work starts and review results before delivery. Existing projects stay manual by default. See the [25-item checklist](docs/autonomous-missions.md).
 
 ## Continuous Intelligence (v0.11.0)
 

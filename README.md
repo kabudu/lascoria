@@ -27,6 +27,7 @@ These workflows are implemented. Their platform-by-platform release acceptance i
 
 | Work                         | What Lascoria provides                                                                                                                                                                                              |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Run a Project Mission** | Ask Muse for a plan, set limits for automatic starts and use the inbox to handle questions and checkpoints. [See how missions work](docs/autonomous-missions.md). |
 | **Coordinate sessions** | Open Workspace insights from Attention or the command palette to compare checks, find overlapping edits and follow up on completed dependencies. |
 | **Trace a change** | Open Architecture from Canvas tools to follow imports, inspect past revisions and choose files and project decisions for a Muse draft. |
 | **Arrange your workspace**   | A full canvas with curved connections, direct node dragging, fit-to-view, cursor-centred zoom, trackpad gestures and floating, collapsible panels.                                                                  |
