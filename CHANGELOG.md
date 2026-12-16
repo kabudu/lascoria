@@ -4,6 +4,8 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+## 0.12.0 - 2026-12-16
+
 - Ask Muse to draft a Project Mission in a read-only session. Review the proposed tasks, add prerequisites and choose which decisions each session receives.
 - Start tasks yourself or let Lascoria start ready work within time, usage and concurrency limits. Pause new starts or hold a task for a decision.
 - Follow active work on the map, jump to questions and review each task’s evidence before delivery.
