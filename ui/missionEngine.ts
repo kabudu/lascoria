@@ -30,6 +30,12 @@ export function drive(
         if (!['applied', 'accepted'].includes(receipt.status)) throw Error('Check launch receipt');
       }
       if (result.stop || result.launch || revision !== result.revision) notify();
+      else if (result.telemetry)
+        window.dispatchEvent(
+          new CustomEvent('mission-sample', {
+            detail: { projectId, revision, ...result.telemetry },
+          }),
+        );
       revision = result.revision;
       if (current()) window.setTimeout(step, result.launch ? 450 : 2500);
     } catch {

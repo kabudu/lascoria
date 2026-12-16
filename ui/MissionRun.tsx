@@ -42,6 +42,7 @@ export function MissionRun({
   draft,
   review,
 }: Props) {
+  const [section, setSection] = useState('');
   const { run, revision } = data.plan;
   const [outcome, setGoal] = useState(data.plan.goal);
   const goal = tasks.length ? data.plan.goal : outcome;
@@ -95,7 +96,9 @@ export function MissionRun({
       sessionUnavailable: 'Reconnect',
       sessionBusy: 'Session busy',
     };
-    const reason = label[data.tasks[i].state] ?? (run?.holds.includes(task.id) ? 'Checkpoint' : '');
+    const reason =
+      label[data.tasks[i].state] ??
+      (data.tasks[i].state === 'ready' && run?.holds.includes(task.id) ? 'Checkpoint' : '');
     return reason ? [{ task, reason }] : [];
   });
   const findings = (data.plan.rehearsal?.review?.findings ?? []).filter((f: Json) => !f.resolved);
@@ -120,11 +123,43 @@ export function MissionRun({
     run.started + run.limits.minutes * 60000 > Date.now() &&
     run.attempts.length < run.limits.launches &&
     data.runStatus.tokens < run.limits.tokens &&
-    !run.attempts.some((a: Json) => a.ended && a.tokens == null);
+    !run.attempts.some((a: Json) => a.ended && (a.partial || a.tokens == null));
   return (
     <div className="mission-run">
-      <details name="mission-section">
-        <summary>Mission brief</summary>
+      <div className="mission-sections">
+        {[
+          ['brief', 'Mission brief'],
+          ...(tasks.length && run
+            ? [
+                ['limits', running ? 'Mission running' : run.limits ? 'Run paused' : 'Run mission'],
+                ['inbox', 'Inbox · ' + (issues.length + findings.length)],
+                ['memory', 'Decisions · ' + run.memory.length],
+                ['report', 'Mission report'],
+              ]
+            : []),
+        ].map(([id, label]) => (
+          <button
+            type="button"
+            key={id}
+            className="quiet-button"
+            aria-expanded={section === id}
+            onClick={() => setSection(section === id ? '' : id)}
+          >
+            {label}
+          </button>
+        ))}
+        {running && (
+          <button type="button" disabled={busy} onClick={() => control('pause')}>
+            Pause new starts
+          </button>
+        )}
+      </div>
+      {section !== 'limits' && run?.limits && data.runStatus.reason && (
+        <p className="muted" role="status">
+          {data.runStatus.reason}
+        </p>
+      )}
+      {section === 'brief' && (
         <div className="run-body">
           <label>
             Outcome
@@ -250,20 +285,19 @@ export function MissionRun({
           )}
           {error && <p role="alert">{error}</p>}
         </div>
-      </details>
+      )}
       {tasks.length > 0 && run && (
         <>
-          <details name="mission-section">
-            <summary>
-              {running ? 'Mission running' : run.limits ? 'Run paused' : 'Run mission'}
-            </summary>
+          {section === 'limits' && (
             <div className="run-body">
               {run.limits && (
                 <p role="status">
                   {run.limits.guided ? 'Guided' : 'Automatic'} · {run.limits.minutes} minutes ·{' '}
                   {run.limits.tokens.toLocaleString()} token limit · {run.attempts.length} of{' '}
                   {run.limits.launches} starts ·{' '}
-                  {run.attempts.some((a: Json) => a.tokens == null) ? 'Partial usage · ' : ''}
+                  {run.attempts.some((a: Json) => a.partial || a.tokens == null)
+                    ? 'Partial usage · '
+                    : ''}
                   {data.runStatus.tokens.toLocaleString()} tokens reported · up to{' '}
                   {data.runStatus.capacity} at once. {data.runStatus.reason}
                 </p>
@@ -348,22 +382,17 @@ export function MissionRun({
                 )}
               </div>
             </div>
-          </details>
-          {running && (
-            <button type="button" disabled={busy} onClick={() => control('pause')}>
-              Pause new starts
-            </button>
           )}
-          <details name="mission-section">
-            <summary>Inbox · {issues.length + findings.length}</summary>
+
+          {section === 'inbox' && (
             <div className="run-body">
               {!issues.length && !findings.length && <p>Nothing needs your input.</p>}
               {issues.map(({ task, reason }) => (
                 <button
                   type="button"
                   key={task.id}
-                  onClick={(e) => {
-                    e.currentTarget.closest('details')!.open = false;
+                  onClick={() => {
+                    setSection('');
                     openIssue(task.id);
                   }}
                 >
@@ -376,9 +405,8 @@ export function MissionRun({
                 </button>
               )}
             </div>
-          </details>
-          <details name="mission-section">
-            <summary>Decisions · {run.memory.length}</summary>
+          )}
+          {section === 'memory' && (
             <div className="run-body">
               {run.memory.map((d: Json, i: number) => (
                 <div key={d.id}>
@@ -428,9 +456,8 @@ export function MissionRun({
                 Save decision
               </button>
             </div>
-          </details>
-          <details name="mission-section">
-            <summary>Mission report</summary>
+          )}
+          {section === 'report' && (
             <div className="run-body">
               <strong>
                 {data.tasks.every((s: Json) => s.state === 'accepted') && !findings.length
@@ -469,7 +496,7 @@ export function MissionRun({
                         {Math.max(0, Math.ceil(((a.ended ?? Date.now()) - a.started) / 1000))}s ·{' '}
                         {a.tokens == null
                           ? 'Usage unavailable'
-                          : a.tokens.toLocaleString() + ' tokens'}
+                          : a.tokens.toLocaleString() + (a.partial ? ' tokens so far' : ' tokens')}
                       </small>
                     ))}
                   </div>
@@ -503,7 +530,7 @@ export function MissionRun({
                 </>
               )}
             </div>
-          </details>
+          )}
         </>
       )}
     </div>

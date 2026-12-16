@@ -326,8 +326,21 @@ export function ProjectMission({
       if ((event as CustomEvent).detail === projectId)
         void load().catch((e) => setError(String(e)));
     };
+    const sample = (event: Event) => {
+      const { projectId: id, run, status, revision } = (event as CustomEvent).detail;
+      if (id === projectId)
+        setData((old: Json | undefined) =>
+          old?.plan.run?.id === run.id && old?.plan.revision === revision
+            ? { ...old, plan: { ...old.plan, run }, runStatus: status }
+            : old,
+        );
+    };
+    window.addEventListener('mission-sample', sample);
     window.addEventListener('mission-progress', refresh);
-    return () => window.removeEventListener('mission-progress', refresh);
+    return () => {
+      window.removeEventListener('mission-sample', sample);
+      window.removeEventListener('mission-progress', refresh);
+    };
   }, [projectId]);
   // Status already follows native events. Refresh when a mission turn or
   // pending decision changes, instead of hashing the same trees on an interval.
@@ -886,6 +899,7 @@ export function ProjectMission({
                           disabled={busy || !canStart}
                           onClick={() =>
                             void act('mission/launch', {
+                              ...(run?.limits ? { runId: run.id, guided: true } : {}),
                               taskId: task.id,
                               sessionId: task.sessionId,
                             })
@@ -894,6 +908,13 @@ export function ProjectMission({
                           Start this task
                         </button>
                       )}
+                    {outcome?.state === 'ready' && run?.limits && !manualStart && (
+                      <p className="muted">
+                        {data.runStatus.armed && driving(projectId, run.id)
+                          ? 'Starts automatically when capacity is available.'
+                          : 'Resume the run or switch to manual to start this task.'}
+                      </p>
+                    )}
                     {task.sessionId && outcome?.turnId && (
                       <button
                         className="quiet-button"

@@ -5275,22 +5275,30 @@ dialog.storage-dialog {
 }
 .mission-run {
   min-width: 0;
+  display: grid;
+  gap: 10px;
+}
+.mission-run > p {
+  margin: 0;
+  font-size: 0.86rem;
+}
+.mission-sections {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 16px;
+  gap: 6px;
 }
-.mission-run details[open] {
-  order: 1;
-  flex: 1 0 100%;
-  min-width: 0;
-}
-.mission-run summary {
-  color: var(--accent);
-  cursor: pointer;
-  padding: 9px 0;
+.mission-sections button {
   font-size: 0.86rem;
-  font-weight: 550;
+  padding: 8px 12px;
+}
+.mission-sections .quiet-button[aria-expanded='true'] {
+  background: var(--accent-surface);
+  color: var(--accent);
+  font-weight: 600;
+}
+.mission-sections button:not(.quiet-button) {
+  margin-inline-start: auto;
 }
 .mission-run .run-body {
   row-gap: 14px;
@@ -5351,15 +5359,6 @@ dialog.storage-dialog {
 .mission-dialog .run-body label {
   margin: 0;
   padding: 0;
-}
-.mission-run details[open] summary {
-  font-weight: 650;
-}
-.mission-run > button {
-  margin-inline-start: auto;
-}
-.mission-run summary:focus-visible {
-  outline-offset: 2px;
 }
 .mission-result {
   display: grid;

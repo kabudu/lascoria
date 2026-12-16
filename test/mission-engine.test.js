@@ -79,3 +79,36 @@ test('proposed prerequisites preserve started work and reject downstream cycles'
     tasks.map((t) => t.id),
   );
 });
+test('usage samples update the report without reloading Git evidence and a budget stop retires the driver', async () => {
+  const prior = globalThis.window;
+  const timers = [],
+    events = [];
+  const telemetry = { run: { id: 'sample' }, status: { tokens: 14 } };
+  const replies = [
+    { revision: 3, telemetry },
+    { revision: 4, stop: true },
+  ];
+  try {
+    globalThis.window = {
+      setTimeout: (fn) => timers.push(fn),
+      dispatchEvent: (event) => events.push(event),
+    };
+    drive('bounded', 'sample', 3, async (op) => {
+      assert.equal(op, 'mission/advance');
+      return replies.shift();
+    });
+    await timers.shift()();
+    assert.deepEqual(
+      events.map((e) => e.type),
+      ['mission-sample'],
+    );
+    assert.deepEqual(events[0].detail, { projectId: 'bounded', revision: 3, ...telemetry });
+    await timers.shift()();
+    assert.equal(events[1].type, 'mission-progress');
+    assert.equal(driving('bounded', 'sample'), false);
+    assert.equal(timers.length, 0);
+  } finally {
+    if (prior === undefined) delete globalThis.window;
+    else globalThis.window = prior;
+  }
+});

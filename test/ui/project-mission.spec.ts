@@ -148,6 +148,12 @@ test('a mission recovers stale dependencies, resolves a rehearsal conflict and g
     await expect(act('plan', { sessionId: a.sessionId, text: 'Plan' })).rejects.toThrow(
       /read-only/,
     );
+    await expect(
+      act('plan', { sessionId: verify.sessionId, revision: 0, text: 'Outdated' }),
+    ).rejects.toThrow(/changed/);
+    await expect(
+      act('plan', { sessionId: verify.sessionId, projectId: randomUUID(), text: 'Wrong project' }),
+    ).rejects.toThrow(/project/i);
     await expect(act('save', { revision: 0, goal, tasks })).rejects.toThrow(/changed/i);
     await expect(act('launch', { taskId: verifyId, sessionId: verify.sessionId })).rejects.toThrow(
       /upstream/i,
@@ -291,7 +297,7 @@ test('a mission recovers stale dependencies, resolves a rehearsal conflict and g
     await playback.press('End');
     await expect(playback).toHaveAttribute('aria-valuetext', /Checkpoint released/);
     await page.screenshot({ path: testInfo.outputPath('playback.png') });
-    await dialog.locator('summary').filter({ hasText: /Inbox/ }).click();
+    await dialog.getByRole('button', { name: /^Inbox/ }).click();
     await btn('Needs input · Design the sum').click();
     await expect(dialog).toHaveCount(0);
     const focusedAnswer = page.locator('form.decision:focus-within');

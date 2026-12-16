@@ -106,8 +106,10 @@ fn store(db: &Db, project: &str, plan: &mut Plan) -> Result<()> {
     db.put(
         "presentation",
         &format!("mission:{project}"),
-        &serde_json::to_value(plan)?,
-    )
+        &serde_json::to_value(&*plan)?,
+    )?;
+    plan.run.stored(project);
+    Ok(())
 }
 
 fn verify_revision(plan: &Plan, params: &Value) -> Result<()> {
@@ -281,7 +283,7 @@ fn save(db: &Db, project: &str, params: &Value) -> Result<Value> {
                 })
         })
         .collect();
-    plan.run.edit(project, &plan.tasks);
+    plan.run.edit(&plan.tasks);
     plan.alternatives
         .retain(|id, _| plan.tasks.iter().any(|t| &t.spec.id == id));
     store(db, project, &mut plan)?;
@@ -694,7 +696,7 @@ fn reopen(db: &SharedDb, project: &str, params: &Value) -> Result<Value> {
     verify_revision(&plan, params)?;
     let rows = load_rows(&guard, project, &plan)?;
     autonomy::reconcile(&guard, &mut plan, &rows)?;
-    plan.run.invalidate(project, "Task reopened");
+    plan.run.invalidate("Task reopened");
     plan.tasks[index].launch = None;
     plan.tasks[index].evidence = None;
     if row.is_none() {
@@ -780,6 +782,11 @@ pub(crate) async fn launch(db: &SharedDb, params: &Value, id: &str) -> Result<Va
         text.len() <= 40_000,
         "The mission brief and evidence exceed 40,000 bytes"
     );
+    let resolved = if params.get("runId").is_some() {
+        Some(autonomy::roots(&rows).await?)
+    } else {
+        None
+    };
     let guard = db.lock().unwrap();
     ensure!(
         guard.get("commands", id)?.is_none(),
@@ -787,10 +794,20 @@ pub(crate) async fn launch(db: &SharedDb, params: &Value, id: &str) -> Result<Va
     );
     let (mut latest, saved) = load(&guard, project)?;
     verify_revision(&latest, params)?;
-    let current = load_rows(&guard, project, &latest)?;
+    let mut current = load_rows(&guard, project, &latest)?;
+    if let Some(resolved) = resolved {
+        ensure!(current.keys().eq(rows.keys()), "Session membership changed");
+        for (key, row) in &mut current {
+            ensure!(
+                row["managedWorkspaces"] == rows[key]["managedWorkspaces"],
+                "Workspace changed"
+            );
+            row["managedWorkspaces"] = resolved[key].clone();
+        }
+    }
     autonomy::reconcile(&guard, &mut latest, &current)?;
     if repair.is_some() {
-        latest.run.manual_correction(project, params)?;
+        latest.run.manual_correction(params)?;
         latest.tasks[index].launch = None;
         latest.tasks[index].evidence = None;
         latest
@@ -1029,7 +1046,7 @@ pub(crate) fn forget_session(
     plan.superseded_integrations.retain(|id| id != session);
     changed |= prior_count != plan.superseded_integrations.len();
     if changed {
-        plan.run.invalidate(project, "Session removed");
+        plan.run.invalidate("Session removed");
         plan.revision = plan
             .revision
             .checked_add(1)
@@ -1038,6 +1055,7 @@ pub(crate) fn forget_session(
             "UPDATE presentation SET value=?2 WHERE id=?1",
             rusqlite::params![key, serde_json::to_string(&plan)?],
         )?;
+        plan.run.stored(project);
     }
     Ok(())
 }
