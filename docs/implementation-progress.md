@@ -1087,4 +1087,4 @@ The [implementation checklist](living-architecture.md) tracks scoped maps, opt-i
 
 ## Autonomous Missions
 
-The [implementation and validation checklist](autonomous-missions.md) tracks the opt-in run controls, planning, map, review, evidence and the remaining native and live checks for v0.12.0.
+All 25 [Autonomous Missions behaviours](autonomous-missions.md) have focused coverage. An isolated live Muse trial on macOS and controlled native workflows on macOS, Windows and Linux passed. [PR #59](https://github.com/kabudu/lascoria/pull/59) tracks CI for the reviewed revision.

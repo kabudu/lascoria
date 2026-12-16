@@ -318,8 +318,13 @@ export function ProjectMission({
   currentProject.current = projectId;
   async function load() {
     const observed = ++observation.current;
-    const value = await request('mission/get', { projectId });
-    if (observed === observation.current && currentProject.current === projectId) setData(value);
+    const current = () => observed === observation.current && currentProject.current === projectId;
+    try {
+      const value = await request('mission/get', { projectId });
+      if (current()) setData(value);
+    } catch (error) {
+      if (current()) throw error;
+    }
   }
   useEffect(() => {
     const refresh = (event: Event) => {
@@ -361,14 +366,9 @@ export function ProjectMission({
       : '';
   useEffect(() => {
     if (inFlight.current) return;
-    let disposed = false;
-    void load().catch((error) => {
-      if (!disposed) setError(String(error));
-    });
-    return () => {
-      disposed = true;
-      observation.current++;
-    };
+    // A session refresh can commit during an action's post-write read. Only a
+    // newer read or action can invalidate that snapshot, never effect cleanup.
+    void load().catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, [projectId, activity, exploring]);
   useEffect(() => {
     setDirection('');
@@ -516,7 +516,21 @@ export function ProjectMission({
       />
     );
   if (!data)
-    return <p role={error ? 'alert' : 'status'}>{error || 'Loading the project mission…'}</p>;
+    return error ? (
+      <div className="mission-actions mission-load-error">
+        <p role="alert">{error}</p>
+        <button
+          onClick={() => {
+            setError('');
+            void load().catch((e) => setError(e instanceof Error ? e.message : String(e)));
+          }}
+        >
+          Try again
+        </button>
+      </div>
+    ) : (
+      <p role="status">Loading the project mission…</p>
+    );
   const pendingInput = currentTasks.findIndex((_, i) => states[i]?.state === 'needsInput');
   const contributing = currentTasks.filter(
     (t, i) => states[i]?.state === 'accepted' && t.spec.sessionId,

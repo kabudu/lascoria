@@ -4721,6 +4721,11 @@ dialog.mission-dialog {
 .mission-node[data-state='accepted'] span {
   color: var(--success);
 }
+.mission-load-error p {
+  flex: 1 1 240px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .mission-empty {
   display: grid;
   align-content: center;

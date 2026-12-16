@@ -4,7 +4,8 @@ Updated 8 November 2026, after v0.3.0. This is the consolidated product/release 
 
 ## Autonomous Missions
 
-- [ ] Complete the [25-item mission checklist](autonomous-missions.md), including recovery and delivery, three-platform visual QA, security, performance and final CI.
+- [x] Complete the [25-item mission checklist](autonomous-missions.md), including recovery and delivery, three-platform visual QA, security and performance.
+- Confirm local and hosted CI for the candidate revision in [PR #59](https://github.com/kabudu/lascoria/pull/59) before release.
 
 ## Desktop Computer Use
 

@@ -40,40 +40,32 @@ Rust owns plan revisions, bounded history, launch reservations and admission. Us
 
 - [x] Rust unit and protocol tests for invalid plans, stale consent, duplicate launches, limits, stop and recovery.
 - [x] Three-session workflow through public boundaries including failure, correction, rehearsal and review.
-- [ ] Browser and native visual sweep of light, dark, narrow, keyboard, errors, loading and empty states.
-- [ ] Isolated macOS live Muse trial, Windows and Linux native checks.
-- [ ] Security, Rust and performance review, bounded worst-case tests and Antigravity Neon review. Retest findings.
-- [ ] Repository checks, changelog, readiness and progress, reviewed commit, local CI and draft PR evidence.
+- [x] Isolated macOS live Muse trial and native tests on all three platforms.
+- [x] Rust, security, performance and Antigravity Neon source reviews with regression tests.
+- [x] Browser and native visual sweep across themes, narrow layouts, keyboard navigation, errors, loading and empty states.
+- [x] Changelog, release inventory and draft PR opened. Track local and hosted CI per commit in [PR #59](https://github.com/kabudu/lascoria/pull/59).
 
-### First development pass
+### Live and native acceptance
 
-The controlled project-mission Playwright test passed against the desktop bridge, supervisor and SDK. It covered a held task, automatic start, pending question and answer, zoom and path selection, stale evidence rejection, changed source, merge conflict, restart, test, review, finding and push to an isolated bare repository. Four Rust tests passed for ceilings, retained authority, disjoint workspaces and quota. Supervisor Clippy passed with warnings denied. Recheck after subsequent edits. The first visual pass found excess vertical space and duplicated pause actions.
+Native trials used the application at `c15aea1` on 16 December 2026. The live trial used a separate Muse subscription login on macOS. All three native UI trials used controlled responses and isolated state.
 
-### Development checkpoint
+| Environment | Observed result |
+| --- | --- |
+| Live Muse, macOS | Parsed a structured proposal and ran one read-only task with a one-start budget. The response matched the supplied example, usage arrived, and the task awaited evidence. No further start was admitted. |
+| macOS WebKit | Guided mode started only the selected task. The inbox linked to evidence, usage changed from partial to reported, and pause retained the limits for resume. |
+| Windows x64 WebView2 | Selected automatic mode by keyboard. Two tasks ran, the third waited for evidence, and the inbox showed two review actions. Pause worked. The packaged supervisor separately passed the two-start cap and time attribution checks. The release build excludes the debug bridge. |
+| Linux ARM64 WebKitGTK | Inspected light and dark layouts under Xvfb, including the four limits and focus indicator at 820 by 720. The native bridge verified parallel starts, the cap, dependency hold and elapsed time. |
 
-The expanded controlled project-mission test passed in 1.4 minutes, including proposal review, scoped memory, narrow dark accessibility, a rejected cross-owner correction and invalidation after a valid correction. Five Rust tests, three mission engine tests and supervisor Clippy passed. Neon identified orphaned attempts and revision races. The orphan regression passes, and revision contention needs further testing. The isolated macOS WebKit window started two tasks, held the third for evidence and displayed time and token attribution. A Linux ARM64 debug bridge trial confirmed simultaneous starts, the launch cap and the dependency gate. Both native trials used controlled responses.
+### Visual checks and pause recovery
 
-Remaining work includes a fresh subscription sign-in, Windows build and native trial, Linux visual interaction, broader review and performance evidence, remaining behavioural tests and final CI. No release gate has been closed by these development checks.
+Reviewed the plan, limits, playback, review and report in light and dark layouts, including narrow widths, keyboard focus and accessibility checks. The first full run exposed an ordering bug. A session update could discard the latest mission read during pause. Resume then sent an older revision and the supervisor rejected it. The UI now keeps the newer read. A regression blocks the response while changing session activity and verifies the revision used to resume. It failed before the fix and passed in Chromium and WebKit afterwards. The same test checks loading, failed reads, keyboard retry and the empty map. The supervisor still rejects stale requests.
 
+### Recovery, security and performance
 
-### Review and recovery pass
+The controlled desktop workflow covers a question and answer, adding work without changing a started task, steering, stale evidence, conflict recovery across restart, independent review, a push to an isolated local repository and correction. A stale run cannot restart work.
 
-- Neon reviewed the supplied source changes. The follow-up fixes bind each assigned session to its observed permissions, require a fresh read-only permission check for planning, use canonical workspace paths, allow local pause after account loss and keep usage samples separate from plan edits. A stale dependency puts the affected task on hold. Unconfirmed starts still stop dispatch. A manual correction needs explicit confirmation to end a bounded run.
-- Seven Rust tests and four mission engine tests passed. A debug microbenchmark of 1,000 idle checks against a 12-task unassigned plan took 1.34 ms in total with no journal writes. This measures the idle cache only. Supervisor Clippy passed with warnings denied.
-- The controlled three-session workflow passed with read-only proposal review, numeric limits validation, follow cancellation, pause and resume, independent review and post-run correction. A further UI pass exercised the inbox question shortcut and playback. Muse started a follow-up with the steering command identity. The regression now follows that receipt, rejects early evidence, totals both turns and confirms idempotent launch replay. The complete controlled workflow passed in 2.4 minutes.
-- Native retesting, live subscription QA, additional security and performance review, final CI and draft PR remain open.
+Antigravity Neon reviewed the source changes. Regression coverage includes run identity and permission checks, canonical workspace isolation, rejected corrections preserving the active run, late steering receipts, usage arriving at the cap and invalid proposal data. Capacity counts distinct sessions. Usage updates avoid rechecking Git evidence. Missing usage and zero allowance remain distinct.
 
-The macOS native guided run held one task at a checkpoint, dispatched only the selected task, reported two tokens and paused. The Linux ARM64 Tauri bridge passed the parallel launch, cap and dependency checks. Windows cross-compilation passed. Native Windows access and live Muse authentication are pending.
+Supervisor Clippy passed with warnings denied. The full-graph test uses 12 tasks with maximum-length briefs and criteria. A debug measurement of 1,000 cached idle checks took 1.34 ms in total without journal writes. This measures the idle path only.
 
-
-### Controlled acceptance
-
-All 25 behaviours have focused checks. Platform and live acceptance remain separate. The expanded desktop bridge workflow passed in 1.5 minutes. It added a follow-up while a question was pending, preserved the original launch, rejected a changed started task, and used the inbox to answer. A restart during a Git conflict preserved the rehearsal and rejected the old run identity. The completion report required current evidence and accepted independent review before the local delivery test. Eight Rust autonomy tests and four engine tests passed, including a missing usage sample followed by a count exactly at the cap. The count blocked new starts while settling without changing the plan revision. Supervisor Clippy passed with warnings denied.
-
-The Linux ARM64 WebKitGTK fixture opened the mission and limits panel by default for visual inspection under Xvfb. The native bridge also passed the parallel-start and budget checks with explicit permission snapshots. These are controlled tests. The Windows package built with a missing CRT debug-symbol warning. Native Windows and a live subscription trial still need sign-in.
-
-### Follow-up review
-
-Neon's additional review led to explicit guided and automatic run identity checks, post-write lease retirement, late steering reconciliation, capacity accounting by distinct session, and canonical path resolution outside the database lock. A lightweight event refreshes usage without rehashing Git evidence. Run controls follow document order and explain paused starts. The command journal already indexes session and native command identity. The usage adapter already validates both reset timestamps and integer percentages before caching them. Missing subscription data remains distinct from a reported zero allowance.
-
-Eight autonomy tests and five engine tests passed, including delayed continuation usage, a rejected held correction and a telemetry-only refresh. The Windows and Linux development builds predate this final review pass. Revalidate the revised UI and run the full local suite on the new commit.
+The [draft PR](https://github.com/kabudu/lascoria/pull/59) records the revision and results of local and hosted checks. Release signing and publication are separate.
