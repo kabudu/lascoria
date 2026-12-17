@@ -42,66 +42,71 @@ async function until(fn, predicate) {
   throw new Error('Architecture fixture did not converge');
 }
 
+async function fixture(t) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'la-map-')));
+  const directory = join(root, 'state');
+  const repos = { app: join(root, 'app'), api: join(root, 'api') };
+  for (const path of Object.values(repos)) {
+    await mkdir(path);
+    await git(path, 'init', '-q');
+    await git(path, 'config', 'core.autocrlf', 'false');
+
+    await writeFile(join(path, 'app.ts'), "import './shared';\n");
+    await writeFile(join(path, 'shared.ts'), 'export const key=1;\n');
+    await git(path, 'add', '.');
+    await git(
+      path,
+      '-c',
+      'user.name=QA',
+      '-c',
+      'user.email=qa@example.test',
+      'commit',
+      '-qm',
+      'init',
+    );
+  }
+  const model = await provider(root, { responseDelayMs: 20 });
+  const daemon = spawn(supervisor, [], {
+    env: {
+      ...process.env,
+      ...model.env,
+      SCH_STATE_DIR: directory,
+      SCH_PROVIDER: 'meta',
+      SCH_AUTH_MANAGED: '0',
+      ...(installed
+        ? { SCH_RESOURCES: join(installed, 'runtime'), SCH_NODE: process.execPath }
+        : {}),
+      GIT_AUTHOR_NAME: 'QA',
+      GIT_AUTHOR_EMAIL: 'qa@example.test',
+      GIT_COMMITTER_NAME: 'QA',
+      GIT_COMMITTER_EMAIL: 'qa@example.test',
+      XDG_CONFIG_HOME: join(root, 'config'),
+      XDG_DATA_HOME: join(root, 'data'),
+      XDG_CACHE_HOME: join(root, 'cache'),
+    },
+    stdio: 'ignore',
+  });
+  t.after(async () => {
+    if (daemon.exitCode === null && daemon.signalCode === null) {
+      const exit = new Promise((r) => daemon.once('exit', r));
+      daemon.kill('SIGTERM');
+      await bounded(exit, 10000).catch(() => {});
+      if (daemon.exitCode === null && daemon.signalCode === null) daemon.kill('SIGKILL');
+    }
+    await model.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
+  const status = () => request(directory, 'status');
+  await until(status, (s) => s.pid === daemon.pid);
+  assert.ok((await status()).features.includes('architecture'));
+  return { directory, model, status, repos };
+}
+
 test(
   'Architecture scopes changes, decisions and validation across three isolated Muse sessions',
   { timeout: 120000 },
   async (t) => {
-    const root = await realpath(await mkdtemp(join(tmpdir(), 'la-map-')));
-    const directory = join(root, 'state');
-    const repos = { app: join(root, 'app'), api: join(root, 'api') };
-    for (const path of Object.values(repos)) {
-      await mkdir(path);
-      await git(path, 'init', '-q');
-      await git(path, 'config', 'core.autocrlf', 'false');
-
-      await writeFile(join(path, 'app.ts'), "import './shared';\n");
-      await writeFile(join(path, 'shared.ts'), 'export const key=1;\n');
-      await git(path, 'add', '.');
-      await git(
-        path,
-        '-c',
-        'user.name=QA',
-        '-c',
-        'user.email=qa@example.test',
-        'commit',
-        '-qm',
-        'init',
-      );
-    }
-    const model = await provider(root, { responseDelayMs: 20 });
-    const daemon = spawn(supervisor, [], {
-      env: {
-        ...process.env,
-        ...model.env,
-        SCH_STATE_DIR: directory,
-        SCH_PROVIDER: 'meta',
-        SCH_AUTH_MANAGED: '0',
-        ...(installed
-          ? { SCH_RESOURCES: join(installed, 'runtime'), SCH_NODE: process.execPath }
-          : {}),
-        GIT_AUTHOR_NAME: 'QA',
-        GIT_AUTHOR_EMAIL: 'qa@example.test',
-        GIT_COMMITTER_NAME: 'QA',
-        GIT_COMMITTER_EMAIL: 'qa@example.test',
-        XDG_CONFIG_HOME: join(root, 'config'),
-        XDG_DATA_HOME: join(root, 'data'),
-        XDG_CACHE_HOME: join(root, 'cache'),
-      },
-      stdio: 'ignore',
-    });
-    t.after(async () => {
-      if (daemon.exitCode === null && daemon.signalCode === null) {
-        const exit = new Promise((r) => daemon.once('exit', r));
-        daemon.kill('SIGTERM');
-        await bounded(exit, 10000).catch(() => {});
-        if (daemon.exitCode === null && daemon.signalCode === null) daemon.kill('SIGKILL');
-      }
-      await model.close();
-      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-    });
-    const status = () => request(directory, 'status');
-    await until(status, (s) => s.pid === daemon.pid);
-    assert.ok((await status()).features.includes('architecture'));
+    const { directory, model, status, repos } = await fixture(t);
     const folders = [
       { id: randomUUID(), name: 'App', path: repos.app },
       { id: randomUUID(), name: 'API', path: repos.api },
@@ -325,3 +330,119 @@ test('Evidence recommendations exclude unrelated activity, unstable checks and d
   commands[0].sessionId = 'other';
   assert.deepEqual(recoveries(commands, session), []);
 });
+
+test(
+  'Independent missions enforce prerequisites and shared execution limits without copying project data',
+  { timeout: 120000 },
+  async (t) => {
+    const { directory, model, status, repos } = await fixture(t);
+    const call = (op, p) => request(directory, op, p, randomUUID());
+    const members = [];
+    const state = [];
+    for (const [index, path] of Object.values(repos).entries()) {
+      const projectId = randomUUID();
+      await call('project/save', {
+        id: projectId,
+        name: 'Mission ' + index,
+        goal: 'Local goal ' + index,
+        expectedRevision: 0,
+        folders: [{ id: randomUUID(), name: 'Code', path }],
+      });
+      const { sessionId } = await call('start', { projectId, projectRevision: 1, isolated: true });
+      const row = (s) => s.sessions.find((r) => r.id === sessionId);
+      const live = await until(
+        status,
+        (s) => row(s)?.state.current && row(s)?.state.permissions?.current,
+      );
+      const id = randomUUID();
+      const saved = await call('mission/save', {
+        projectId,
+        revision: 0,
+        goal: 'Local goal ' + index,
+        tasks: [
+          {
+            id,
+            sessionId,
+            title: 'Inspect source',
+            brief: 'Only local information ' + index,
+            criteria: 'Identify function',
+            dependsOn: [],
+          },
+        ],
+      });
+      state.push({
+        projectId,
+        sessionId,
+        taskId: id,
+        revision: saved.revision,
+        permissions: { [sessionId]: row(live).state.permissions.key },
+        workspace: row(live).workspace,
+      });
+      members.push({ project: projectId, revision: 1, after: index ? [state[0].projectId] : [] });
+    }
+    const outcome = {
+      revision: 0,
+      members,
+      title: 'Paired implementation',
+      parallel: 1,
+      launches: 2,
+      tokens: 500000,
+    };
+    await call('workspace/outcome', { action: 'save', revision: 0, outcome, confirm: true });
+    for (const item of state) {
+      const { runId, revision } = await call('mission/control', {
+        projectId: item.projectId,
+        action: 'start',
+        permissions: item.permissions,
+        revision: item.revision,
+        limits: { guided: true, launches: 2, tokens: 500000, minutes: 5, parallel: 1 },
+      });
+      Object.assign(item, { runId, revision });
+    }
+    const params = ({ projectId, sessionId, revision, runId, taskId }) => ({
+      projectId,
+      sessionId,
+      revision,
+      runId,
+      taskId,
+      guided: true,
+    });
+    const [a, b] = state;
+    await assert.rejects(call('mission/launch', params(b)), /prerequisite/);
+    assert.equal(model.requests.length, 0);
+    const run = async (item) => {
+      const result = await call('mission/launch', params(item));
+      assert.ok(['accepted', 'applied'].includes(result.status));
+      await until(
+        status,
+        (s) =>
+          s.sessions.find((r) => r.id === item.sessionId)?.state.turns.at(-1)?.terminal ===
+          'completed',
+      );
+      const {
+        plan: { revision },
+      } = await call('mission/get', { projectId: item.projectId });
+      item.revision = revision;
+    };
+    await run(a);
+    await call('mission/advance', { projectId: a.projectId, runId: a.runId });
+    a.revision = (await call('mission/get', { projectId: a.projectId })).plan.revision;
+    const proof = { ...params(a), note: 'Private account decision' };
+    const preview = await call('mission/evidencePreview', proof);
+    await call('mission/accept', { ...proof, preview });
+    const file = join(a.workspace, 'shared.ts');
+    const original = await readFile(file, 'utf8');
+    await writeFile(file, 'export const changed=42;\n');
+    await assert.rejects(call('mission/launch', params(b)), /prerequisite/);
+    await writeFile(file, original);
+    const before = model.requests.length;
+    await run(b);
+    assert.ok(model.requests.length > before);
+    assert.doesNotMatch(
+      JSON.stringify(model.requests.slice(before)),
+      /Private account decision|Only local information 0/,
+    );
+    const view = await call('workspace/outcome', { action: 'read' });
+    assert.equal(view.usage.launches, 2);
+  },
+);

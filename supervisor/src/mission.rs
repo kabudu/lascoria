@@ -1,6 +1,7 @@
 //! Project-owned plans. Muse task and Git facts come from their existing authorities.
 pub(crate) mod alternatives;
 pub(crate) mod autonomy;
+pub(crate) mod outcome;
 mod rehearsal;
 
 use crate::{coordination, db::Db, worker::SharedDb, workspace};
@@ -549,6 +550,7 @@ async fn snapshot(db: &SharedDb, project: &str) -> Result<Value> {
         .map(|(id, _)| id.clone())
         .collect();
     let run_status = plan.run.view(project);
+    let shared = outcome::status(&db.lock().unwrap(), project)?;
     let mut visible = serde_json::to_value(plan)?;
     visible
         .as_object_mut()
@@ -571,7 +573,7 @@ async fn snapshot(db: &SharedDb, project: &str) -> Result<Value> {
         launch.remove("upstream");
     }
     Ok(
-        json!({"plan":visible,"runStatus":run_status,"tasks":observed,"projectName":project_row["name"],"projectRevision":project_row["revision"],"singleRepository":project_row["folders"].as_array().is_some_and(|f| f.len() == 1),"integration":rehearsal,"alternativeTasks":alternative_tasks,"exploringTasks":exploring_tasks,"chosenTasks":chosen_tasks}),
+        json!({"outcome":shared,"plan":visible,"runStatus":run_status,"tasks":observed,"projectName":project_row["name"],"projectRevision":project_row["revision"],"singleRepository":project_row["folders"].as_array().is_some_and(|f| f.len() == 1),"integration":rehearsal,"alternativeTasks":alternative_tasks,"exploringTasks":exploring_tasks,"chosenTasks":chosen_tasks}),
     )
 }
 
@@ -782,6 +784,7 @@ pub(crate) async fn launch(db: &SharedDb, params: &Value, id: &str) -> Result<Va
         text.len() <= 40_000,
         "The mission brief and evidence exceed 40,000 bytes"
     );
+    let outcome_gate = outcome::verify(db, project).await?;
     let resolved = if params.get("runId").is_some() {
         Some(autonomy::roots(&rows).await?)
     } else {
@@ -815,6 +818,7 @@ pub(crate) async fn launch(db: &SharedDb, params: &Value, id: &str) -> Result<Va
             .event("Review finding sent for correction", Some(&task.spec.id));
     }
     autonomy::admit(&latest, project, &saved, params, &current, index)?;
+    outcome::admit(&guard, outcome_gate, project, params, &mut latest.run)?;
     latest.run.reserve(&task.spec.id, id);
     latest.tasks[index].launch = Some(Launch {
         request_id: id.into(),

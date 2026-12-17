@@ -102,6 +102,7 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
         "workspace/pullRequest",
         "session/archive",
         "session/rename",
+        "workspace/outcome",
         "project/list",
         "project/save",
         "status",

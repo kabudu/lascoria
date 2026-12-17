@@ -363,7 +363,9 @@ async fn changed_paths(folder: &Folder) -> Result<(PathBuf, BTreeSet<String>)> {
             git::run_with(
                 root,
                 &args,
-                Duration::from_secs(2),
+                // Windows may cold-start multiple Git processes for one protected read.
+                // Keep the supervisor's overall 15-second scan deadline and path caps.
+                Duration::from_secs(if cfg!(windows) { 6 } else { 2 }),
                 git::Options {
                     read_only: true,
                     local_objects: true,
@@ -446,7 +448,13 @@ pub async fn overlaps(db: &SharedDb) -> Result<Value> {
                         .push(owner.clone());
                 }
             }
-            (_, Err(_)) => incomplete = true,
+            (_, Err(error)) => {
+                #[cfg(test)]
+                eprintln!("Overlap fixture scan failed: {error:#}");
+                #[cfg(not(test))]
+                drop(error);
+                incomplete = true;
+            }
         }
     }
     let mut matches = Vec::new();

@@ -1706,6 +1706,9 @@ async fn connection(
         if request["operation"] == "search" {
             return search::run(&db.lock().unwrap(), &request["params"]);
         }
+        if request["operation"]=="workspace/outcome" {
+            return mission::outcome::handle(&db.lock().unwrap(),&request["params"]);
+        }
         if request["operation"] == "project/list" {
             return Ok(json!({"projects":projects::list(&db.lock().unwrap())?}));
         }

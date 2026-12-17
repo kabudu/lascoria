@@ -1,0 +1,115 @@
+dialog.overview-dialog {
+  width: min(48rem, 94vw);
+  max-height: 90vh;
+  overflow: hidden;
+}
+dialog.overview-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.overview-dialog .overview {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  margin: -5px;
+  scroll-padding: 10px;
+}
+.overview,
+.overview fieldset,
+.overview section,
+.ov-projects {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.overview {
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+.overview section {
+  border-radius: 16px;
+  padding: 16px;
+  background: var(--bg);
+  gap: 10px;
+}
+.overview :is(button, input:not([role='switch'])) {
+  font-size: 0.85rem;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 36px;
+  overflow-wrap: anywhere;
+}
+.overview button {
+  padding: 7px 12px;
+}
+.overview p {
+  margin: 0;
+}
+.overview small {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.overview legend {
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+.overview label:not(.toggle-switch) {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.overview .ov-next,
+.overview [aria-pressed='true'] {
+  background: var(--accent-surface);
+}
+.overview [aria-pressed='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.ov-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ov-row strong {
+  margin-right: auto;
+}
+.ov-limits,
+.ov-projects {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.ov-projects {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+}
+.ov-session {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+.ov-session > button:first-child,
+.ov-session > div button,
+.overview details button {
+  background: var(--panel);
+  text-align: left;
+  display: grid;
+  gap: 5px;
+  width: 100%;
+}
+.ov-session > div {
+  grid-column: 1/-1;
+  display: grid;
+  gap: 6px;
+}
+.overview details button {
+  margin-top: 8px;
+}

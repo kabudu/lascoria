@@ -931,6 +931,7 @@ export function ProjectMission({
                       )}
                     {task.sessionId &&
                       manualStart &&
+                      (!data.outcome || (run?.limits && !data.outcome.waiting)) &&
                       outcome?.state === 'ready' &&
                       !data.plan.run?.holds.includes(task.id) &&
                       !data.exploringTasks?.includes(task.id) && (

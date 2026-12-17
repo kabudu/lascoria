@@ -20,15 +20,15 @@ Test with two independent projects plus a third unrelated project. Include a sha
 - [x] 05 Edit, pin, expire, forget and export memories, flag stale and conflicting entries.
 
 ### Coordination
-- [ ] 06 Show live project groups and open the correct constellation.
-- [ ] 07 Tie independent project missions to one outcome and coordinate gated starts.
-- [ ] 08 Save directed dependencies, reject cycles and recover after project removal.
+- [x] 06 Show live project groups and open the correct constellation.
+- [x] 07 Tie independent project missions to one outcome and coordinate gated starts.
+- [x] 08 Save directed dependencies, reject cycles and recover after project removal.
 - [ ] 09 Prioritise and navigate cross-project approvals, questions, failures and blockers.
-- [ ] 10 Enforce shared concurrent execution, model usage and run budgets across projects.
+- [x] 10 Enforce shared concurrent execution, model usage and run budgets across projects.
 
 ### Spatial navigation
 - [ ] 11 Navigate by zoom through workspace, project, work and source detail.
-- [ ] 12 Compact active constellations with current activity and attention.
+- [x] 12 Compact active constellations with current activity and attention.
 - [ ] 13 Switch dependency, knowledge, ownership, change and risk overlays.
 - [x] 14 Save and restore view, selection, scale and panels.
 - [ ] 15 Back and forward preserve locations and handle stale targets.
@@ -44,7 +44,7 @@ Test with two independent projects plus a third unrelated project. Include a sha
 - [ ] 21 Show material changes since last visit, suppress empty summaries.
 - [ ] 22 Trace impact to dependent projects with supporting evidence.
 - [ ] 23 Surface implementation drift against saved constraints and distinguish uncertainty.
-- [ ] 24 Recommend the next intervention with rationale and dismissal.
+- [x] 24 Recommend the next intervention with rationale and dismissal.
 - [ ] 25 Navigate a bounded timeline of changes, decisions, failures and recoveries.
 
 ### Source
@@ -72,6 +72,9 @@ Test with two independent projects plus a third unrelated project. Include a sha
 - [ ] Repository checks, local CI and hosted CI at reviewed head. Draft PR only.
 
 ## Evidence and dependency refresh
+
+- 06 to 10, 12 and 24. Tested one shared outcome with two independent missions and controlled Muse. A dependent start was refused before acceptance, refused again after changing accepted files and allowed after restoring them. Neither the private decision nor upstream brief was sent downstream. Shared limits cover mission task starts, including bounds across individual run resets. Manual conversation, planning and alternative trials are outside that counter. Tokens gate subsequent launches based on observed usage. In-flight tasks can exceed a threshold. Eleven Rust mission checks passed including simultaneous candidates, missing usage, cycles, removal and permission changes. Three overview fixtures passed at 480, 850 and 1440 px, with light and dark screenshots, switch and heading geometry, keyboard-accessible navigation, failure prioritisation and deferral. Approval and question coverage in the overview remains open.
+- Windows CI on 91042e9 passed preview, replay and both lint steps but reported an incomplete Git overlap scan. Extended the Windows per-command allowance to six seconds within the existing total deadline and added test-only failure diagnostics. The focused overlap test passed locally. Windows rerun pending.
 
 - 04, 16, 17, 20 and 30. The controlled workflow observed two failures followed by a stable pass on changed files. The UI labels correlation without claiming causation. Separate fixtures excluded unrelated, duplicate and unstable results. Five browser checks passed with dependency paths, inclusion/removal of linked context, visible token estimate, editable new-session prompt and the original isolated-session flow. Bounds and stale-context tests remain in progress.
 

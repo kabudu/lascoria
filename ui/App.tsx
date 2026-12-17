@@ -1,3 +1,4 @@
+import { WorkspaceOverview } from './WorkspaceOverview';
 import { CanvasPlaces, capture as captureCanvas, reachable, type Place } from './CanvasPlaces';
 import { Insights, useInsights } from './Insights';
 import { Architecture } from './Architecture';
@@ -482,6 +483,7 @@ export function App() {
       | 'mission'
       | 'stop'
       | 'palette'
+      | 'overview'
       | 'insights'
       | 'architecture'
       | 'storageCleanup'
@@ -1825,7 +1827,7 @@ export function App() {
     }
     return entry.target;
   }
-  function goToAttention(blockingOnly = false) {
+  function goToAttention(blockingOnly = false, exact?: string) {
     const items = blockingOnly
       ? latestQueue.current.filter(({ kind }) => kind === 'approval' || kind === 'question')
       : latestQueue.current;
@@ -1834,7 +1836,9 @@ export function App() {
         entry.id === lastJump.current &&
         attentionSelection(entry) === latestPrefs.current.selection,
     );
-    const entry = nextAttention(items, blockingOnly ? undefined : current?.id);
+    const entry = exact
+      ? items.find((e) => e.id === exact)
+      : nextAttention(items, blockingOnly ? undefined : current?.id);
     if (!entry) {
       setNotice('Nothing needs attention.');
       return;
@@ -2811,6 +2815,9 @@ export function App() {
                 </button>
               </div>
               <div className="canvas-tools" hidden={!!prefs.canvasControlsCollapsed}>
+                {status.features?.includes('livingWorkspace') && (
+                  <button onClick={() => setModal('overview')}>Overview</button>
+                )}
                 {session && status.features?.includes('architecture') && (
                   <button
                     onClick={() => {
@@ -4816,60 +4823,64 @@ export function App() {
         }}
         aria-labelledby="dialog-heading"
         className={
-          modal === 'architecture'
-            ? 'architecture-dialog'
-            : isSettingsSection(modal)
-              ? 'settings-dialog'
-              : modal === 'update'
-                ? 'update-dialog'
-                : modal === 'mission'
-                  ? 'mission-dialog'
-                  : modal === 'start' && startKind === 'session'
-                    ? 'start-session-dialog'
-                    : modal === 'storageCleanup'
-                      ? 'storage-dialog'
-                      : undefined
+          modal === 'overview'
+            ? 'overview-dialog'
+            : modal === 'architecture'
+              ? 'architecture-dialog'
+              : isSettingsSection(modal)
+                ? 'settings-dialog'
+                : modal === 'update'
+                  ? 'update-dialog'
+                  : modal === 'mission'
+                    ? 'mission-dialog'
+                    : modal === 'start' && startKind === 'session'
+                      ? 'start-session-dialog'
+                      : modal === 'storageCleanup'
+                        ? 'storage-dialog'
+                        : undefined
         }
       >
         <div className="dialog-heading">
           <h2 id="dialog-heading">
-            {modal === 'architecture'
-              ? 'Architecture'
-              : isSettingsSection(modal)
-                ? 'Settings'
-                : modal === 'mission'
-                  ? 'Project Mission'
-                  : modal === 'update'
-                    ? 'Update Lascoria'
-                    : modal === 'archive'
-                      ? 'Archive session'
-                      : modal === 'rename'
-                        ? 'Rename session'
-                        : modal === 'inbox'
-                          ? 'New local messages'
-                          : modal === 'help'
-                            ? 'Lascoria help'
-                            : modal === 'search'
-                              ? 'Search history'
-                              : modal === 'relay'
-                                ? 'Local session messages'
-                                : modal === 'account'
-                                  ? 'Your Muse connection'
-                                  : modal === 'start'
-                                    ? 'Start a Muse session'
-                                    : modal === 'stop'
-                                      ? 'Log out of Lascoria'
-                                      : modal === 'diagnostics'
-                                        ? 'Performance diagnostics'
-                                        : modal === 'permissions'
-                                          ? 'Session permissions'
-                                          : modal === 'settings'
-                                            ? 'Session model and effort'
-                                            : modal === 'storageCleanup'
-                                              ? 'Clean up storage'
-                                              : modal === 'insights'
-                                                ? 'Workspace insights'
-                                                : 'Command palette'}
+            {modal === 'overview'
+              ? 'Workspace overview'
+              : modal === 'architecture'
+                ? 'Architecture'
+                : isSettingsSection(modal)
+                  ? 'Settings'
+                  : modal === 'mission'
+                    ? 'Project Mission'
+                    : modal === 'update'
+                      ? 'Update Lascoria'
+                      : modal === 'archive'
+                        ? 'Archive session'
+                        : modal === 'rename'
+                          ? 'Rename session'
+                          : modal === 'inbox'
+                            ? 'New local messages'
+                            : modal === 'help'
+                              ? 'Lascoria help'
+                              : modal === 'search'
+                                ? 'Search history'
+                                : modal === 'relay'
+                                  ? 'Local session messages'
+                                  : modal === 'account'
+                                    ? 'Your Muse connection'
+                                    : modal === 'start'
+                                      ? 'Start a Muse session'
+                                      : modal === 'stop'
+                                        ? 'Log out of Lascoria'
+                                        : modal === 'diagnostics'
+                                          ? 'Performance diagnostics'
+                                          : modal === 'permissions'
+                                            ? 'Session permissions'
+                                            : modal === 'settings'
+                                              ? 'Session model and effort'
+                                              : modal === 'storageCleanup'
+                                                ? 'Clean up storage'
+                                                : modal === 'insights'
+                                                  ? 'Workspace insights'
+                                                  : 'Command palette'}
           </h2>
           <button onClick={dismissDialog} disabled={storageCleaning} aria-label="Close dialog">
             ×
@@ -5565,8 +5576,31 @@ export function App() {
         {modal === 'storageCleanup' && (
           <StorageCleanup close={dismissDialog} onCleaning={setStorageCleaning} />
         )}
+        {modal === 'overview' && (
+          <WorkspaceOverview
+            rows={status.sessions}
+            name={sessionName}
+            waiting={waiting}
+            attend={(id) => {
+              dismissDialog();
+              goToAttention(false, id);
+            }}
+            mission={(id) => {
+              setMissionProject(id);
+              setModal('mission');
+            }}
+            visit={(sessionId, selection) => {
+              dismissDialog();
+              updatePrefs({ sessionId, selection, view: 'map', search: '' });
+              if (selection) setRevealTarget(selection);
+            }}
+          />
+        )}
         {modal === 'palette' && (
           <>
+            {status.features?.includes('livingWorkspace') && (
+              <button onClick={() => setModal('overview')}>Workspace overview</button>
+            )}
             <CanvasPlaces
               current={currentPlace()}
               prefs={prefs}
