@@ -1732,6 +1732,10 @@ async fn connection(
             return architecture::memory(&db.lock().unwrap(), &request["params"], operation == "architecture/save");
         }
         if request["operation"] == "architecture/knowledge" {
+            if request["params"]["action"] == "visit" {
+                return timeout(Duration::from_secs(12), architecture::visit(&db, &request["params"])).await
+                    .context("Map comparison timed out")?;
+            }
             return architecture::knowledge(&db.lock().unwrap(), &request["params"]);
         }
         if request["operation"] == "architecture/source" {

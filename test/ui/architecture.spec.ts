@@ -8,6 +8,7 @@ for (const width of [1440, 640, 1024, 480]) {
       let memory: any = { revision: 0, pins: [], decisions: [] };
       const books: any[] = [0, 1].map(() => ({
         revision: 0,
+        activityRevision: 0,
         entries: [],
         disabled: [],
         hits: [],
@@ -79,10 +80,16 @@ for (const width of [1440, 640, 1024, 480]) {
           if (a?.operation === 'review/list') return { artifacts: [], evidence: [] };
           if (a?.operation === 'architecture/knowledge') {
             const { action, global, revision, ...fields } = a.params;
+            if (action === 'save' && (window as any).failSave) throw Error();
             const book = books[Number(global)];
             if (action !== 'read') {
-              if (book.revision !== revision) throw Error();
-              ++book.revision;
+              if (action === 'visit' || action === 'clearActivity') {
+                if (fields.activityRevision !== book.activityRevision) throw Error();
+                ++book.activityRevision;
+              } else {
+                if (book.revision !== revision) throw Error();
+                ++book.revision;
+              }
               if (action === 'save')
                 book.entries = [
                   {
@@ -94,7 +101,14 @@ for (const width of [1440, 640, 1024, 480]) {
                   },
                 ];
               if (action === 'visit') {
-                book.visit = { at: Date.now(), files: fields.files };
+                if (fields.files || !fields.revisionKey) throw Error();
+                book.visit = {
+                  at: Date.now(),
+                  files: {
+                    'auth/login.ts': (window as any).changedFile ? 'changed' : 'login',
+                    'ui/session.tsx': 'session',
+                  },
+                };
                 book.activityBytes = 128;
               }
               if (action === 'clearActivity') {
@@ -135,7 +149,8 @@ for (const width of [1440, 640, 1024, 480]) {
             };
           if (a?.operation === 'architecture/read')
             return {
-              partial: false,
+              revisionKey: (window as any).changedFile ? 'new' : 'original',
+              partial: !!(window as any).changedFile,
               history: [
                 { id: 'a'.repeat(40), author: 'Author A', title: 'Refactor login', at: 1700001000 },
                 { id: 'b'.repeat(40), author: 'Author B', title: 'Add sessions', at: 1700000000 },
@@ -191,6 +206,10 @@ for (const width of [1440, 640, 1024, 480]) {
     await expect(arch.getByText('Saved notes unavailable.')).toHaveCount(0);
     await arch.getByLabel('Map overlay').selectOption('Dependencies');
     await notes.getByText('Session memory').click();
+    const field = await notes.getByLabel('Find relevant context').boundingBox();
+    const submit = await notes.getByRole('button', { name: 'Find', exact: true }).boundingBox();
+    expect(submit?.y).toBeCloseTo(field!.y, 0);
+    expect(submit?.height).toBe(field?.height);
     await notes.getByText('Review preference').click();
     await expect(notes.getByRole('textbox', { name: 'Note', exact: true })).toHaveValue(
       'Always include a test',
@@ -198,6 +217,23 @@ for (const width of [1440, 640, 1024, 480]) {
     await notes.getByText('Cancel').click();
     await notes.getByText('Dismiss', { exact: true }).click();
     await expect(notes.getByText('Repeated instruction', { exact: true })).toHaveCount(0);
+    if (width === 480 || width === 1440) {
+      await notes.getByText('Add note').click();
+      await notes.getByLabel('Topic').fill('Retry');
+      await notes.getByRole('textbox', { name: 'Note', exact: true }).fill('Keep this draft');
+      await page.evaluate(() => {
+        (window as any).failSave = true;
+      });
+      await notes.getByText('Save note').click();
+      await expect(notes.getByRole('alert')).toContainText('Could not confirm');
+      await expect(notes.getByRole('textbox', { name: 'Note', exact: true })).toHaveValue(
+        'Keep this draft',
+      );
+      await page.evaluate(() => {
+        (window as any).failSave = false;
+      });
+      await notes.getByText('Cancel').click();
+    }
     await notes.getByText('Add note').click();
     await notes.getByLabel('Category').selectOption('Decision');
     await notes.getByLabel('Topic').fill('Authentication');
@@ -260,6 +296,8 @@ for (const width of [1440, 640, 1024, 480]) {
       await arch.getByRole('button', { name: 'Refresh', exact: true }).click();
       await expect(notes.getByText(/File changed. Check/)).toBeVisible();
       await expect(notes.getByText('Include', { exact: true })).toHaveCount(0);
+      await expect(notes.getByRole('button', { name: 'Mark as reviewed' })).toBeEnabled();
+      await expect(notes.getByText(/Comparison covers mapped files/)).toBeVisible();
       await notes.getByText('Since your last visit').click();
       await expect(notes.getByText('Changed · auth/login.ts')).toBeVisible();
       await notes.getByText('Session memory').click();

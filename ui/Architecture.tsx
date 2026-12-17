@@ -35,9 +35,14 @@ type Props = {
 
 export function Architecture(props: Props) {
   const folders = props.session.projectContext?.folders;
-  const [folder, setFolder] = useState(
-    folders?.find((f) => f.id === props.initialFolder)?.id ?? folders?.[0]?.id,
-  );
+  const scope = JSON.stringify([
+    props.session.id,
+    props.initialFolder,
+    props.session.projectContext?.revision,
+  ]);
+  const [choice, setChoice] = useState({ scope, id: props.initialFolder });
+  const preferred = choice.scope === scope ? choice.id : props.initialFolder;
+  const folder = folders?.find((f) => f.id === preferred)?.id ?? folders?.[0]?.id;
 
   return (
     <section className="architecture">
@@ -46,7 +51,7 @@ export function Architecture(props: Props) {
           <select
             aria-label="Repository"
             value={folder}
-            onChange={(e) => setFolder(e.target.value)}
+            onChange={(e) => setChoice({ scope, id: e.target.value })}
           >
             {folders.map((f) => (
               <option key={f.id} value={f.id}>

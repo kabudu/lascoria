@@ -189,6 +189,14 @@ test(
     const before = model.requests.length;
     const notes = (i, patch = {}) =>
       request(directory, 'architecture/knowledge', { ...scope(i), action: 'read', ...patch });
+    const marker = { action: 'visit', activityRevision: 0, revisionKey: first.revisionKey };
+    await assert.rejects(notes(0, { ...marker, revisionKey: 'stale' }), /Map changed/);
+    await assert.rejects(notes(0, { ...marker, files: {} }), /current local map/);
+    const marked = await notes(0, marker);
+    assert.equal(marked.visit.files['shared.ts'], source.digest);
+    assert.equal(marked.revision, 0);
+    await assert.rejects(notes(0, marker), /Memory changed/);
+    await notes(0, { action: 'clearActivity', activityRevision: marked.activityRevision });
     const change = {
       action: 'save',
       kind: 'Constraint',

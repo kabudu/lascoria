@@ -35,7 +35,8 @@ export type Book = {
   settingsRevision: number;
   otherSettingsRevision: number | null;
   activityBytes: number;
-  visit?: { at: number; files: Record<string, string> };
+  activityRevision: number;
+  visit?: { at: number; partial?: boolean; files: Record<string, string> };
   revision: number;
   entries: Entry[];
   hits: { id: string; matches: string[] }[];
@@ -198,16 +199,20 @@ function Notebook({
     preview(false);
     copy(false);
     failedCopy(false);
+    let written = false;
     try {
-      if (action !== 'read')
+      if (action !== 'read') {
         await request('architecture/knowledge', {
           ...params,
           ...patch,
           global,
           action,
           revision: book?.revision,
+          activityRevision: book?.activityRevision,
           settingsRevision: book?.settingsRevision,
         });
+        written = true;
+      }
       const result = await Promise.all(
         [false, true].map((all) =>
           request<Book>('architecture/knowledge', {
@@ -231,6 +236,12 @@ function Notebook({
       approve(false);
     } catch {
       if (seq === active.current) {
+        if (action === 'save' && !written && editing) {
+          fail(
+            'Could not confirm the save. Copy your draft before reloading to check for changes.',
+          );
+          return;
+        }
         fail('Unable to refresh memory. Check the project and reload before editing.');
         set(undefined);
       }
@@ -256,9 +267,8 @@ function Notebook({
     if (!books || visits === handled.current || busy || blocked || global) return;
     handled.current = visits;
     const local = books[0];
-    if (!local.visit || disabled('activity') || snapshot.partial) return;
-    const files = Object.fromEntries(nodes.flatMap((n) => (n.digest ? [[n.path, n.digest]] : [])));
-    if (!Object.keys(files).length) return;
+    if (!local.visit || disabled('activity') || !snapshot.revisionKey || snapshot.commit) return;
+    if (!nodes.some((n) => n.digest)) return;
     const seq = ++active.current;
     wait(true);
     compare(local.visit);
@@ -266,8 +276,8 @@ function Notebook({
       ...params,
       action: 'visit',
       global: false,
-      files,
-      revision: local.revision,
+      revisionKey: snapshot.revisionKey,
+      activityRevision: local.activityRevision,
     })
       .then(
         (saved) => {
@@ -275,7 +285,7 @@ function Notebook({
           set([
             {
               ...local,
-              revision: saved.revision,
+              activityRevision: saved.activityRevision,
               visit: saved.visit,
               bytes: saved.bytes,
               activityBytes: saved.activityBytes,
@@ -307,6 +317,7 @@ function Notebook({
     };
   }, [offer, session.state.items]);
   const start = (value?: Note) => {
+    fail('');
     edit(value);
     approve(false);
     forget('');
@@ -368,10 +379,8 @@ function Notebook({
         current.settingsRevision !== book.settingsRevision ||
         current.otherSettingsRevision !== book.otherSettingsRevision ||
         (extra.length > 0 && current.disabled.includes('recall')) ||
-        chosen.some(
-          (id) =>
-            !extra.some((c) => c.id === id) &&
-            !current.entries.some((e) => e.id === id && e.eligible && !reason(e, nodes)),
+        selectedEntries.some(
+          ({ id }) => !current.entries.some((e) => e.id === id && e.eligible && !reason(e, nodes)),
         )
       )
         throw Error();
@@ -400,7 +409,7 @@ function Notebook({
           Reload memory
         </button>
       )}
-      {book && !error && (
+      {book && (!error || editing) && (
         <fieldset disabled={busy}>
           {!editing && (
             <>
@@ -442,7 +451,7 @@ function Notebook({
                     search('');
                     requestAnimationFrame(() => document.getElementById('memory-' + id)?.focus());
                   }}
-                  save={(files) => void load('visit', { files })}
+                  save={() => void load('visit', { revisionKey: snapshot.revisionKey })}
                 />
               )}
               {!disabled('recall') && (
@@ -571,7 +580,11 @@ function Notebook({
                     <strong>{e.topic}</strong>
                     <p>{e.note}</p>
                     {issue && (
-                      <small>{e.path && disabled('drift') ? 'Review before using' : issue}</small>
+                      <small>
+                        {e.path && !e.conflict && !e.stale && !e.expired && disabled('drift')
+                          ? 'Review before using'
+                          : issue}
+                      </small>
                     )}
                     {book.hits.find((h) => h.id === e.id) && (
                       <small>
@@ -847,9 +860,10 @@ function Notebook({
                 </>
               )}
               <label>
-                Expires on (UTC)
+                Expires at the start of (UTC)
                 <input
                   type="date"
+                  max="9999-12-31"
                   value={
                     editing.expires ? new Date(editing.expires).toISOString().slice(0, 10) : ''
                   }
@@ -882,6 +896,7 @@ function Notebook({
                 <button
                   className="primary"
                   disabled={
+                    !!error ||
                     !editing.topic.trim() ||
                     !editing.note.trim() ||
                     (global && !confirm) ||

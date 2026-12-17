@@ -620,13 +620,20 @@ dialog.architecture-dialog {
 .arch-grid aside:has(.knowledge[open]) .arch-selection {
   position: static;
 }
+.arch-grid .notebook label,
+.arch-grid .notebook label :is(input, textarea, select) {
+  margin: 0;
+}
 .arch-grid .notebook form.note-search {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
   gap: 8px;
 }
+.arch-grid .notebook .note-search :is(button, input) {
+  min-height: 42px;
+  height: 42px;
+}
 .arch-grid .notebook .note-search button {
-  min-height: 38px;
   text-align: center;
 }
 .arch-grid .notebook button.note-add {

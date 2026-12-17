@@ -26,6 +26,31 @@ const EXT: &[&str] = &[
 ];
 const LIMIT: usize = 512;
 
+// A visit refers to the exact inventory shown. Never trust client-supplied
+// fingerprints or require a potentially large inventory on the request channel.
+pub async fn visit(db: &SharedDb, p: &Value) -> Result<Value> {
+    ensure!(
+        p["commit"].is_null() && p["global"] != true && p["files"].is_null(),
+        "Choose a current local map"
+    );
+    let map = read(db, p).await?;
+    ensure!(
+        map["revisionKey"].is_string() && map["revisionKey"] == p["revisionKey"],
+        "Map changed. Refresh before marking as reviewed."
+    );
+    let mut request = p.clone();
+    let files: BTreeMap<_, _> = map["nodes"]
+        .as_array()
+        .context("Missing inventory")?
+        .iter()
+        .filter_map(|node| Some((node["path"].as_str()?, node["digest"].as_str()?)))
+        .collect();
+    ensure!(!files.is_empty(), "No mapped files to compare");
+    request["files"] = json!(files);
+    request["partial"] = map["partial"].clone();
+    knowledge(&db.lock().unwrap(), &request)
+}
+
 pub async fn read(db: &SharedDb, p: &Value) -> Result<Value> {
     let slot = ADMISSION
         .try_acquire()

@@ -13,7 +13,7 @@ type Props = {
   openNote: (id: string) => void;
   trace: (path: string) => void;
   check: () => void;
-  save: (files: Record<string, string>) => void;
+  save: () => void;
   blocked: boolean;
 };
 type Event = { key: string; title: string; at: number; go: () => void };
@@ -86,7 +86,7 @@ export function MemoryActivity({
             <small>{new Date(visit.at).toLocaleString()} · Compared with the latest map</small>
             {changed.slice(0, 8).map((path) => (
               <button key={path} onClick={() => trace(path)}>
-                {visit.files[path] ? 'Changed' : 'New'} · {path}
+                {visit.files[path] ? 'Changed' : 'New to map'} · {path}
               </button>
             ))}
             {changed.length > 8 && <small>And {changed.length - 8} more files</small>}
@@ -111,12 +111,16 @@ export function MemoryActivity({
             Only paths and fingerprints are saved. Clear comparison data to stop.
           </small>
           <button
-            disabled={blocked || snapshot.partial || !Object.keys(files).length}
-            onClick={() => save(files)}
+            disabled={
+              blocked || !!snapshot.commit || !snapshot.revisionKey || !Object.keys(files).length
+            }
+            onClick={save}
           >
             Mark as reviewed
           </button>
-          {snapshot.partial && <small>Complete the scan before marking a visit.</small>}
+          {(snapshot.partial || visit?.partial) && (
+            <small>Comparison covers mapped files only. Some files are outside the scan.</small>
+          )}
           {visit && <small>Reviewed {new Date(visit.at).toLocaleString()}</small>}
           {timeline.map((e) => (
             <button key={e.key} onClick={e.go}>
