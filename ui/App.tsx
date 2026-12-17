@@ -1827,7 +1827,7 @@ export function App() {
     }
     return entry.target;
   }
-  function goToAttention(blockingOnly = false, exact?: string) {
+  function goToAttention(blockingOnly = false, exact?: (typeof queue)[number]) {
     const items = blockingOnly
       ? latestQueue.current.filter(({ kind }) => kind === 'approval' || kind === 'question')
       : latestQueue.current;
@@ -1837,7 +1837,9 @@ export function App() {
         attentionSelection(entry) === latestPrefs.current.selection,
     );
     const entry = exact
-      ? items.find((e) => e.id === exact)
+      ? items.find(
+          (e) => e.id === exact.id && e.kind === exact.kind && e.sessionId === exact.sessionId,
+        )
       : nextAttention(items, blockingOnly ? undefined : current?.id);
     if (!entry) {
       setNotice('Nothing needs attention.');
@@ -5581,9 +5583,14 @@ export function App() {
             rows={status.sessions}
             name={sessionName}
             waiting={waiting}
-            attend={(id) => {
+            source={(sessionId) => {
+              setMapFolder(undefined);
+              updatePrefs({ sessionId, selection: undefined, view: 'map', search: '' });
+              setModal('architecture');
+            }}
+            attend={(entry) => {
               dismissDialog();
-              goToAttention(false, id);
+              goToAttention(false, entry);
             }}
             mission={(id) => {
               setMissionProject(id);

@@ -1,3 +1,5 @@
+import { mapLabels, lenses, type Lens } from './mapLens';
+import type { Book } from './ProjectKnowledge';
 import { ImpactPreview, impact } from './ImpactPreview';
 import { ProjectKnowledge } from './ProjectKnowledge';
 import { SourceDesk } from './SourceDesk';
@@ -86,6 +88,8 @@ function MapView({
   const [source, inspect] = useState('');
   const [history, browse] = useState<string>();
   const [pivot, focus] = useState('');
+  const [lens, changeLens] = useState<Lens>('Dependencies');
+  const [book, report] = useState<Book>();
   const [map, showMap] = useState(true);
   const [revision, refresh] = useState(0);
   const [busy, loading] = useState(false);
@@ -197,6 +201,27 @@ function MapView({
     groups.get(group)!.push(node);
   }
   const { affected } = impact(nodes, selected);
+  const owners = new Map<string, string[]>();
+  if (lens !== 'Dependencies') {
+    const byId = new Map(sessions.map((s) => [s.id, s]));
+    for (const match of [...shared, ...nearby]) {
+      const names = new Set(owners.get(match.path));
+      for (const owner of match.owners) {
+        const row = byId.get(owner.sessionId);
+        if (row) names.add(sessionName(row));
+      }
+      owners.set(match.path, [...names]);
+    }
+  }
+  const labels = mapLabels(
+    lens,
+    snapshot,
+    book,
+    collisions,
+    owners,
+    affected,
+    !book?.disabled.includes('drift') && !book?.globalDriftDisabled,
+  );
   const related = nodes.filter((n) => affected.has(n.path) && !selected.includes(n.path));
   const tests = related.filter((n) =>
     /(^|\/)(__tests__|tests?|spec)\/|\.(test|spec)\.|_test\./i.test(n.path),
@@ -282,6 +307,52 @@ function MapView({
         <div className="arch-grid">
           {map ? (
             <ArchitectureMap
+              labels={lens === 'Dependencies' ? undefined : labels}
+              tools={
+                living && (
+                  <div className="map-lens">
+                    <select
+                      aria-label="Map overlay"
+                      value={lens}
+                      onChange={(e) => changeLens(e.target.value as Lens)}
+                    >
+                      {lenses.map((l) => (
+                        <option key={l}>{l}</option>
+                      ))}
+                    </select>
+                    {lens !== 'Dependencies' &&
+                      (labels.size ? (
+                        <select
+                          aria-label="Trace highlighted file"
+                          value=""
+                          onChange={(e) => {
+                            focus(e.target.value);
+                          }}
+                        >
+                          <option value="" disabled>
+                            Trace a file ({labels.size})
+                          </option>
+                          {[...labels].map(([path, reason]) => (
+                            <option key={path} value={path}>
+                              {path} · {reason}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <small>No matches in this scan.</small>
+                      ))}
+                    {lens !== 'Dependencies' && labels.has(pivot) && (
+                      <small>{labels.get(pivot)}</small>
+                    )}
+                    {['Knowledge', 'Risk'].includes(lens) && !book && (
+                      <small>Saved notes unavailable.</small>
+                    )}
+                    {['Ownership', 'Changes', 'Risk'].includes(lens) && (
+                      <small>Based on observed changes in open sessions.</small>
+                    )}
+                  </div>
+                )
+              }
               pivot={pivot}
               focus={focus}
               nodes={nodes}
@@ -446,6 +517,8 @@ function MapView({
             ))}
             {living && (
               <ProjectKnowledge
+                showLabels={lens === 'Knowledge' || lens === 'Risk'}
+                report={report}
                 snapshot={snapshot}
                 openRevision={browse}
                 commands={commands}

@@ -16,17 +16,19 @@ type Outcome = {
 };
 type Snapshot = {
   outcome: Outcome;
+  trace?: { project: string; tasks: number; receipts: string[]; dependants: string[] }[];
   usage: null | { active: number; launches: number; tokens: number; unknown: boolean };
 };
 type Props = {
   rows: SessionRow[];
   waiting: AttentionItem[];
   name: (row: SessionRow) => string;
+  source: (id: string) => void;
   visit: (id: string, task?: string) => void;
   mission: (id: string) => void;
-  attend: (id: string) => void;
+  attend: (entry: AttentionItem) => void;
 };
-export function WorkspaceOverview({ rows, waiting, name, visit, mission, attend }: Props) {
+export function WorkspaceOverview({ rows, waiting, name, visit, mission, attend, source }: Props) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [snapshot, set] = useState<Snapshot>();
   const [editing, edit] = useState<Outcome>();
@@ -35,6 +37,12 @@ export function WorkspaceOverview({ rows, waiting, name, visit, mission, attend 
   const [confirm, ask] = useState<'save' | 'clear'>();
   const [attempt, retry] = useState(0);
   const [expanded, expand] = useState('');
+  const [project, zoom] = useState<string>();
+  const wheelAt = useRef(-Infinity);
+  const zoomOut = () => {
+    if (expanded) expand('');
+    else zoom(undefined);
+  };
   const surface = useRef<HTMLElement>(null);
   const inEditor = !!editing;
   useEffect(() => {
@@ -43,10 +51,12 @@ export function WorkspaceOverview({ rows, waiting, name, visit, mission, attend 
     el.scrollTop = 0;
     if (inEditor) el.querySelector('input')?.focus({ preventScroll: true });
     else el.focus({ preventScroll: true });
-  }, [inEditor]);
+  }, [inEditor, project]);
   const [ignored, skip] = useState<string[]>([]);
   useEffect(() => {
+    if (inEditor) return;
     let active = true;
+    let timer: number | undefined;
     let version = 0;
     const load = async () => {
       const current = ++version;
@@ -66,16 +76,21 @@ export function WorkspaceOverview({ rows, waiting, name, visit, mission, attend 
     };
     void load();
     const refresh = () => {
-      if (active) void load();
+      if (active && timer === undefined)
+        timer = window.setTimeout(() => {
+          timer = undefined;
+          void load();
+        }, 250);
     };
     window.addEventListener('mission-progress', refresh);
     window.addEventListener('mission-sample', refresh);
     return () => {
       active = false;
+      window.clearTimeout(timer);
       window.removeEventListener('mission-progress', refresh);
       window.removeEventListener('mission-sample', refresh);
     };
-  }, [attempt]);
+  }, [attempt, inEditor]);
   const all = rows.filter((r) => r.lifecycle !== 'archived' && !r.workspaceDiscarded);
   const groups = new Map<string, SessionRow[]>();
   for (const row of all) {
@@ -84,6 +99,8 @@ export function WorkspaceOverview({ rows, waiting, name, visit, mission, attend 
     list.push(row);
     groups.set(id, list);
   }
+  const focused = project !== undefined && groups.has(project);
+  const selected = focused && groups.get(project)?.find((row) => row.id === expanded);
   const title = (id: string) =>
     projects.find((p) => p.id === id)?.name ??
     groups.get(id)?.[0]?.projectContext?.name ??
@@ -91,7 +108,10 @@ export function WorkspaceOverview({ rows, waiting, name, visit, mission, attend 
   const pending = waiting.filter(
     (item) => all.some((r) => r.id === item.sessionId) && item.kind !== 'review',
   );
-  const top = pending.find((i) => !ignored.includes(i.id));
+  const key = (i: AttentionItem) => JSON.stringify([i.sessionId, i.kind, i.id]);
+  const top = pending.find((i) => !ignored.includes(key(i)));
+  const trace = snapshot?.trace?.filter((t) => t.dependants.length) ?? [];
+  const blocker = trace.find((t) => !t.tasks || t.receipts.length < t.tasks);
   const plan = snapshot?.outcome;
   const update = (patch: Partial<Outcome>) => {
     edit((old) => old && { ...old, ...patch });
@@ -246,9 +266,15 @@ export function WorkspaceOverview({ rows, waiting, name, visit, mission, attend 
                 disabled={
                   !editing.title.trim() ||
                   memberIds.length < 2 ||
-                  !editing.tokens ||
-                  !editing.parallel ||
-                  !editing.launches
+                  !Number.isSafeInteger(editing.tokens) ||
+                  editing.tokens < 1 ||
+                  editing.tokens > 100000000 ||
+                  !Number.isSafeInteger(editing.parallel) ||
+                  editing.parallel < 1 ||
+                  editing.parallel > 4 ||
+                  !Number.isSafeInteger(editing.launches) ||
+                  editing.launches < 1 ||
+                  editing.launches > 96
                 }
                 onClick={() => ask('save')}
               >
@@ -268,147 +294,249 @@ export function WorkspaceOverview({ rows, waiting, name, visit, mission, attend 
         </fieldset>
       ) : (
         <>
-          {top && (
-            <section className="ov-next">
-              <small>Next up · {named(top)}</small>
-              <strong>{top.label}</strong>
-              <p>
-                {top.kind === 'question' || top.kind === 'approval'
-                  ? 'Muse is waiting for your response.'
-                  : top.kind === 'failure'
-                    ? 'This task failed. Inspect the last attempt before retrying.'
-                    : 'Check this interruption before continuing the work.'}
-              </p>
-              <div className="ov-row">
-                <button className="primary" onClick={() => attend(top.id)}>
-                  Take me there
-                </button>
-                <button onClick={() => skip((old) => [...old, top.id])}>Later</button>
-              </div>
-            </section>
-          )}
-          {pending.length > 0 && (
-            <details>
-              <summary>Needs attention · {pending.length}</summary>
-              {pending.map((i) => (
-                <button key={i.id} onClick={() => attend(i.id)}>
-                  {named(i)} · {i.label}
-                </button>
-              ))}
-            </details>
-          )}
-          {plan && (
-            <div className="ov-row">
-              <strong>{plan.title || 'Projects'}</strong>
-              {(projects.length >= 2 || !!plan.members.length) && (
-                <button
-                  onClick={() =>
-                    edit({
-                      ...plan,
-                      members: plan.members.flatMap((m) => {
-                        const p = projects.find((proj) => proj.id === m.project);
-                        return p
-                          ? [
-                              {
-                                ...m,
-                                revision: p.revision,
-                                after: m.after.filter((id) =>
-                                  projects.some((proj) => proj.id === id),
-                                ),
-                              },
-                            ]
-                          : [];
-                      }),
-                    })
-                  }
-                >
-                  {plan.members.length ? 'Edit outcome' : 'Link missions…'}
-                </button>
+          {!focused && (
+            <>
+              {top && (
+                <section className="ov-next">
+                  <small>Next up · {named(top)}</small>
+                  <strong>{top.label}</strong>
+                  <p>
+                    {top.kind === 'question' || top.kind === 'approval'
+                      ? 'Muse is waiting for your response.'
+                      : top.kind === 'failure'
+                        ? 'This task failed. Inspect the last attempt before retrying.'
+                        : 'Check this interruption before continuing the work.'}
+                  </p>
+                  <div className="ov-row">
+                    <button className="primary" onClick={() => attend(top)}>
+                      Take me there
+                    </button>
+                    <button onClick={() => skip((old) => [...old, key(top)])}>Later</button>
+                  </div>
+                </section>
               )}
-            </div>
-          )}
-          {plan && plan.members.length > 0 && (
-            <section>
-              {snapshot.usage ? (
-                <small>
-                  {snapshot.usage.active}/{plan.parallel} running · {snapshot.usage.launches}/
-                  {plan.launches} starts · {snapshot.usage.tokens.toLocaleString()}/
-                  {plan.tokens.toLocaleString()} tokens{' '}
-                  {snapshot.usage.unknown ? ' · Usage pending' : ''}
-                </small>
-              ) : (
-                <p role="alert">
-                  A linked project changed. Review the links before starting more work.
-                </p>
+              {!top && blocker && (
+                <section className="ov-next">
+                  <small>Waiting for {title(blocker.project)}</small>
+                  <strong>{blocker.dependants.map(title).join(', ')} depends on this work</strong>
+                  <div className="ov-row">
+                    <button className="primary" onClick={() => mission(blocker.project)}>
+                      Review prerequisite
+                    </button>
+                  </div>
+                </section>
               )}
-              {plan.members.map((m) => (
-                <div className="ov-row" key={m.project}>
-                  <button
-                    onClick={() => mission(m.project)}
-                    disabled={!projects.some((p) => p.id === m.project)}
-                  >
-                    {title(m.project)}
-                  </button>
-                  <small>
-                    {m.after.length
-                      ? 'Waits for ' + m.after.map(title).join(', ')
-                      : 'Independent start'}
-                  </small>
-                </div>
-              ))}
-            </section>
-          )}
-          {!groups.size && <p>No open sessions.</p>}
-          <div className="ov-projects">
-            {[...groups].map(([id, list]) => (
-              <section key={id}>
+              {pending.length > 0 && (
+                <details>
+                  <summary>Needs attention · {pending.length}</summary>
+                  {pending.map((i) => (
+                    <button key={key(i)} onClick={() => attend(i)}>
+                      {named(i)} · {i.label}
+                    </button>
+                  ))}
+                </details>
+              )}
+              {plan && (
                 <div className="ov-row">
-                  <strong>{title(id)}</strong>
-                  {id && <button onClick={() => mission(id)}>Mission</button>}
+                  <strong>{plan.title || 'Projects'}</strong>
+                  {(projects.length >= 2 || !!plan.members.length) && (
+                    <button
+                      onClick={() =>
+                        edit({
+                          ...plan,
+                          members: plan.members.flatMap((m) => {
+                            const p = projects.find((proj) => proj.id === m.project);
+                            return p
+                              ? [
+                                  {
+                                    ...m,
+                                    revision: p.revision,
+                                    after: m.after.filter((id) =>
+                                      projects.some((proj) => proj.id === id),
+                                    ),
+                                  },
+                                ]
+                              : [];
+                          }),
+                        })
+                      }
+                    >
+                      {plan.members.length ? 'Edit outcome' : 'Link missions…'}
+                    </button>
+                  )}
                 </div>
-                {list.map((row) => {
-                  const active = row.state.activeTurnId;
-                  const count = pending.filter((i) => i.sessionId === row.id).length;
-                  return (
-                    <div key={row.id} className="ov-session">
-                      <button onClick={() => visit(row.id)}>
-                        <strong>{name(row)}</strong>
-                        <small>
-                          {count
-                            ? count === 1
-                              ? 'Needs attention'
-                              : count + ' need attention'
-                            : active
-                              ? 'Working'
-                              : row.lifecycle === 'connected'
-                                ? 'Idle'
-                                : 'Disconnected'}
-                        </small>
-                      </button>
+              )}
+              {plan && plan.members.length > 0 && (
+                <section>
+                  {snapshot.usage ? (
+                    <small>
+                      {snapshot.usage.active}/{plan.parallel} running · {snapshot.usage.launches}/
+                      {plan.launches} starts · {snapshot.usage.tokens.toLocaleString()}/
+                      {plan.tokens.toLocaleString()} tokens{' '}
+                      {snapshot.usage.unknown ? ' · Usage pending' : ''}
+                    </small>
+                  ) : (
+                    <p role="alert">
+                      A linked project changed. Review the links before starting more work.
+                    </p>
+                  )}
+                  {!!trace.length && (
+                    <details>
+                      <summary>Trace impact</summary>
+                      <small>
+                        Recorded approvals are rechecked against the files before launch.
+                      </small>
+                      {trace.map((t) => (
+                        <button key={t.project} onClick={() => mission(t.project)}>
+                          <strong>
+                            {title(t.project)} → {t.dependants.map(title).join(', ')}
+                          </strong>
+                          <small>
+                            {t.tasks
+                              ? t.receipts.length + ' of ' + t.tasks + ' accepted'
+                              : 'No tasks yet'}
+                            {t.receipts.length
+                              ? ' · Receipts ' + t.receipts.map((id) => id.slice(0, 8)).join(', ')
+                              : ''}
+                          </small>
+                        </button>
+                      ))}
+                    </details>
+                  )}
+                  {plan.members.map((m) => (
+                    <div className="ov-row" key={m.project}>
                       <button
-                        aria-label={'Tasks in ' + name(row)}
-                        aria-expanded={expanded === row.id}
-                        onClick={() => expand(expanded === row.id ? '' : row.id)}
+                        onClick={() => mission(m.project)}
+                        disabled={!projects.some((p) => p.id === m.project)}
                       >
-                        {expanded === row.id ? '−' : '+'}
+                        {title(m.project)}
                       </button>
-                      {expanded === row.id && (
-                        <div>
-                          {tasks(row, {})
-                            .slice(-12)
-                            .reverse()
-                            .map((t) => (
-                              <button key={t.id} onClick={() => visit(row.id, t.id)}>
-                                {t.label} · {t.status}
-                              </button>
-                            ))}
-                        </div>
-                      )}
+                      <small>
+                        {m.after.length
+                          ? 'Waits for ' + m.after.map(title).join(', ')
+                          : 'Independent start'}
+                      </small>
                     </div>
-                  );
-                })}
-              </section>
-            ))}
+                  ))}
+                </section>
+              )}
+              {!groups.size && <p>No open sessions.</p>}
+            </>
+          )}
+          {focused && (
+            <nav className="ov-row" aria-label="Workspace levels">
+              <button
+                onClick={() => {
+                  zoom(undefined);
+                  expand('');
+                }}
+              >
+                Workspace
+              </button>
+              <span aria-hidden="true">›</span>
+              {selected ? (
+                <button onClick={zoomOut}>{title(project)}</button>
+              ) : (
+                <strong>{title(project)}</strong>
+              )}
+            </nav>
+          )}
+          <div className="ov-projects">
+            {[...groups]
+              .filter(([id]) => !focused || id === project)
+              .map(([id, list]) => (
+                <section
+                  key={id}
+                  onWheel={(event) => {
+                    if (!(event.ctrlKey || event.metaKey) || !event.deltaY) return;
+                    const now = performance.now();
+                    if (now - wheelAt.current < 500) return;
+                    wheelAt.current = now;
+                    if (event.deltaY > 0) {
+                      zoomOut();
+                      return;
+                    }
+                    const target = (event.target as HTMLElement).closest<HTMLElement>(
+                      '[data-session]',
+                    )?.dataset.session;
+                    if (!focused) {
+                      zoom(id);
+                      expand('');
+                    } else if (!selected && (target || list.length === 1))
+                      expand(target ?? list[0].id);
+                    else if (selected) source(selected.id);
+                  }}
+                >
+                  <div className="ov-row">
+                    {!focused ? (
+                      <button
+                        className="ov-focus"
+                        aria-label={'Zoom into ' + title(id)}
+                        onClick={() => {
+                          zoom(id);
+                          expand('');
+                        }}
+                      >
+                        {title(id)} <span aria-hidden="true">↗</span>
+                      </button>
+                    ) : (
+                      <button onClick={zoomOut}>Zoom out</button>
+                    )}
+                    {id && <button onClick={() => mission(id)}>Mission</button>}
+                  </div>
+                  {list
+                    .filter((row) => !selected || row.id === selected.id)
+                    .map((row) => {
+                      const active = row.state.activeTurnId;
+                      const count = pending.filter((i) => i.sessionId === row.id).length;
+                      return (
+                        <div
+                          key={row.id}
+                          className="ov-session"
+                          data-focused={!!selected}
+                          data-session={row.id}
+                        >
+                          <button onClick={() => visit(row.id)}>
+                            <strong>{name(row)}</strong>
+                            <small>
+                              {count
+                                ? count === 1
+                                  ? 'Needs attention'
+                                  : count + ' need attention'
+                                : active
+                                  ? 'Working'
+                                  : row.lifecycle === 'connected'
+                                    ? 'Idle'
+                                    : 'Disconnected'}
+                            </small>
+                          </button>
+                          {!selected && (
+                            <button
+                              aria-label={'Tasks in ' + name(row)}
+                              aria-expanded={expanded === row.id}
+                              onClick={() => expand(expanded === row.id ? '' : row.id)}
+                            >
+                              {expanded === row.id ? '−' : '+'}
+                            </button>
+                          )}
+                          {expanded === row.id && (
+                            <div>
+                              <button onClick={() => source(row.id)}>Explore source ↗</button>
+                              {tasks(row, {})
+                                .slice(-12)
+                                .reverse()
+                                .map((t) => (
+                                  <button key={t.id} onClick={() => visit(row.id, t.id)}>
+                                    {t.label} · {t.status}
+                                  </button>
+                                ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                </section>
+              ))}
           </div>
         </>
       )}

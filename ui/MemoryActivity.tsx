@@ -81,7 +81,7 @@ export function MemoryActivity({
     <>
       {visit && !!(recent.length + changed.length + missing.length) && (
         <details className="activity">
-          <summary>Since your last review</summary>
+          <summary>Since your last visit</summary>
           <section>
             <small>{new Date(visit.at).toLocaleString()} · Compared with the latest map</small>
             {changed.slice(0, 8).map((path) => (
@@ -107,8 +107,8 @@ export function MemoryActivity({
         <summary>Activity timeline</summary>
         <section>
           <small>
-            Up to 24 recent events. Mark this visit to compare mapped files next time. Only paths
-            and fingerprints are saved.
+            Up to 24 recent events. Mark as reviewed to compare files each time you open memory.
+            Only paths and fingerprints are saved. Clear comparison data to stop.
           </small>
           <button
             disabled={blocked || snapshot.partial || !Object.keys(files).length}

@@ -187,6 +187,9 @@ for (const width of [1440, 640, 1024, 480]) {
       await expect(impact).toContainText('ui/session.tsx:4 → auth/login.ts');
     await impact.getByText('Preview change impact').click();
     const notes = arch.locator('.knowledge');
+    await arch.getByLabel('Map overlay').selectOption('Knowledge');
+    await expect(arch.getByText('Saved notes unavailable.')).toHaveCount(0);
+    await arch.getByLabel('Map overlay').selectOption('Dependencies');
     await notes.getByText('Session memory').click();
     await notes.getByText('Review preference').click();
     await expect(notes.getByRole('textbox', { name: 'Note', exact: true })).toHaveValue(
@@ -205,6 +208,24 @@ for (const width of [1440, 640, 1024, 480]) {
     await notes.getByLabel('Watch a selected file').selectOption('auth/login.ts');
     await notes.getByRole('switch', { name: 'Pin note' }).click();
     await notes.getByText('Save note').click();
+    const overlay = arch.getByLabel('Map overlay');
+    for (const [view, reason] of [
+      ['Knowledge', 'Decision · Authentication'],
+      ['Ownership', 'This session'],
+      ['Changes', 'Changed here'],
+      ['Risk', 'Change needs validation'],
+    ]) {
+      await overlay.selectOption(view);
+      await arch.getByLabel('Trace highlighted file').selectOption('auth/login.ts');
+      await expect(arch.locator('.arch-node[data-pivot=true] small')).toHaveText(reason);
+      await expect(arch.getByRole('button', { name: 'Select auth/login.ts' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+    }
+    await arch.locator('.arch-map').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    await page.screenshot({ path: info.outputPath('risk.png') });
+    await overlay.selectOption('Dependencies');
     await notes.getByText('Include', { exact: true }).click();
     await notes.getByText(/Related work/).click();
     await notes.getByText('Include file').click();
@@ -230,20 +251,27 @@ for (const width of [1440, 640, 1024, 480]) {
       await notes.getByText('Activity timeline').click();
       await notes.getByRole('button', { name: /Decision · Authentication/ }).click();
       await expect(notes.locator('#memory-note1')).toBeFocused();
-      await notes.getByText('Mark as reviewed').click();
+      await notes.getByRole('button', { name: 'Mark as reviewed' }).click();
       await expect(notes.getByText(/^Reviewed [0-9]/)).toBeVisible();
-      await expect(notes.getByText('Since your last review')).toHaveCount(0);
+      await expect(notes.getByText('Since your last visit')).toHaveCount(0);
       await page.evaluate(() => {
         (window as any).changedFile = true;
       });
       await arch.getByRole('button', { name: 'Refresh', exact: true }).click();
       await expect(notes.getByText(/File changed. Check/)).toBeVisible();
       await expect(notes.getByText('Include', { exact: true })).toHaveCount(0);
-      await notes.getByText('Since your last review').click();
+      await notes.getByText('Since your last visit').click();
       await expect(notes.getByText('Changed · auth/login.ts')).toBeVisible();
+      await notes.getByText('Session memory').click();
+      await notes.getByText('Session memory').click();
+      await expect(notes.getByText('Changed · auth/login.ts')).toBeVisible();
+      await expect(notes.getByText('Checking memory…')).toHaveCount(0);
+      await notes.getByText('Session memory').click();
+      await notes.getByText('Session memory').click();
+      await expect(notes.getByText('Since your last visit')).toHaveCount(0);
       await notes.getByText('Memory settings').click();
       await notes.getByRole('button', { name: /Clear comparison/ }).click();
-      await expect(notes.getByText('Since your last review')).toHaveCount(0);
+      await expect(notes.getByText('Since your last visit')).toHaveCount(0);
       await notes.getByRole('switch', { name: 'Show recent activity' }).click();
       await expect(notes.getByText('Activity timeline')).toHaveCount(0);
       await page.evaluate(() => {

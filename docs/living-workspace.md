@@ -23,15 +23,15 @@ Test with two independent projects plus a third unrelated project. Include a sha
 - [x] 06 Show live project groups and open the correct constellation.
 - [x] 07 Tie independent project missions to one outcome and coordinate gated starts.
 - [x] 08 Save directed dependencies, reject cycles and recover after project removal.
-- [ ] 09 Prioritise and navigate cross-project approvals, questions, failures and blockers.
+- [x] 09 Prioritise and navigate cross-project approvals, questions, failures and blockers.
 - [x] 10 Enforce shared concurrent execution, model usage and run budgets across projects.
 
 ### Spatial navigation
-- [ ] 11 Navigate by zoom through workspace, project, work and source detail.
+- [x] 11 Navigate by zoom through workspace, project, work and source detail.
 - [x] 12 Compact active constellations with current activity and attention.
-- [ ] 13 Switch dependency, knowledge, ownership, change and risk overlays.
+- [x] 13 Switch dependency, knowledge, ownership, change and risk overlays.
 - [x] 14 Save and restore view, selection, scale and panels.
-- [ ] 15 Back and forward preserve locations and handle stale targets.
+- [x] 15 Back and forward preserve locations and handle stale targets.
 
 ### Context
 - [x] 16 Rank relevant files, decisions, earlier tasks and fixes with reasons.
@@ -41,8 +41,8 @@ Test with two independent projects plus a third unrelated project. Include a sha
 - [x] 20 Open a fresh session with an editable summary linked to prior evidence.
 
 ### Awareness
-- [ ] 21 Show material changes since last visit, suppress empty summaries.
-- [ ] 22 Trace impact to dependent projects with supporting evidence.
+- [x] 21 Show material changes since last visit, suppress empty summaries.
+- [x] 22 Trace impact to dependent projects with supporting evidence.
 - [x] 23 Surface implementation drift against saved constraints and distinguish uncertainty.
 - [x] 24 Recommend the next intervention with rationale and dismissal.
 - [x] 25 Navigate a bounded timeline of changes, decisions, failures and recoveries.
@@ -89,4 +89,10 @@ Test with two independent projects plus a third unrelated project. Include a sha
 - Stable pins checked 17 December. The isolated vendor build 1.5.0-R11039.1 matched SDK 1.5.0 and its schema. Twelve controlled tests passed including permissions, relay trust, replay, peer identity and linked preview. The packaged text compaction patch still matches upstream bytes and passes its test. Rust 1.100.1 and Node 26.15.1 LTS passed both lint commands. Windows x64 cross-checks passed for supervisor and desktop. The dependency audit covered 840 crates and reported only previously reviewed warnings and no npm vulnerabilities. This is not native or live provider acceptance.
 
 - 18, 19, 23 and 25. Controlled tests cover duplicate draft references, the 4,000-character context and 16,000-character composer limits, fresh-session references and escaped Markdown. Playwright verified timeline navigation to a decision and exclusion after a watched file changed. Estimates use four characters per token and are distinct from reported usage.
-- 32, 34 and 35. The three-session fixture removed a project folder with sessions open. Map, source, recall, saved decisions and writes were refused on the stale revision. Rust tests exercised repointed folders, concurrent settings edits and clearing visit data. Playwright checked global and local controls, comparison removal, and hidden activity. For 21 the current comparison begins at an explicit review marker. Automatic last-visit comparison remains open.
+- 32, 34 and 35. The three-session fixture removed a project folder with sessions open. Map, source, recall, saved decisions and writes were refused on the stale revision. Rust tests exercised repointed folders, concurrent settings edits and clearing visit data. Playwright checked global and local controls, comparison removal, and hidden activity. For 21 the developer marks the initial review. Each subsequent opening of memory compares with the previous visit and advances the marker, while nested sections and overlays leave it unchanged. A Playwright regression exercised changed and empty summaries on consecutive visits.
+
+- 13. Switched through all five map overlays, traced the highlighted file and verified selection persisted at four widths. Ownership denotes observed edits, not repository maintainership. Risk reports possible impacts and missing validation.
+
+- 09, 11, 15 and 22. Tested project zoom, session task navigation and opening the correct source map at three widths. A question and approval with identical IDs resolved to different sessions. The next item advanced to a failure and then a blocked prerequisite. The controlled provider test verified that only acceptance IDs and counts accompany links. A three-project Rust test traced transitive dependants. Archived session bookmarks became unavailable and remained removable.
+- Neon reviewed linked mission scheduling. A shared slot lost before dispatch now results in a wait and a fresh scheduling decision. The ambiguous dispatch path still retires the driver. Rust tests exercise sibling receipts and delayed token counts. Further recovery and permission review remains open.
+- Windows CI reached the permission lifecycle test and reported an unknown first launch. The earlier assertion omitted the underlying error. Added failure diagnostics and bounded extra Windows host startup time without retrying requests or changing command deadlines. Windows retest pending.

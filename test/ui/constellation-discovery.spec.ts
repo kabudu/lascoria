@@ -289,6 +289,18 @@ for (const project of [false, true])
       path: `.dev/constellation-discovery-${project ? 'project' : 'standalone'}.png`,
     });
     expect(presentation.positions).toEqual(saved);
+    await page
+      .getByRole('navigation', { name: 'Sessions', exact: true })
+      .getByRole('button', { name: /Other session/ })
+      .click();
+    row.lifecycle = 'archived';
+    status.version = `e1:${++sequence}`;
+    const savedViews = await places();
+    await expect(
+      savedViews.getByRole('button', { name: 'Delivery view · unavailable' }),
+    ).toBeDisabled();
+    await savedViews.getByRole('button', { name: 'Remove bookmark Delivery view' }).click();
+    await expect.poll(() => presentation.bookmarks.length).toBe(0);
   });
 
 test('crowded viewport reports overflow, preserves positions and reveals after panels make room', async ({

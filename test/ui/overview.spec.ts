@@ -26,8 +26,22 @@ for (const width of [1440, 480, 850]) {
           state: {
             current: true,
             activeTurnId: i === 1 ? 't' : undefined,
-            approvals: [],
-            userInputs: [],
+            approvals:
+              i === 1
+                ? [
+                    {
+                      requested: {
+                        approvalId: 'same',
+                        turnId: 't',
+                        toolName: 'read',
+                        subject: 'Test approval',
+                        rawArgs: '{}',
+                        availableChoices: [],
+                      },
+                    },
+                  ]
+                : [],
+            userInputs: i === 0 ? [{ userInputId: 'same', turnId: 't', questions: [] }] : [],
             turns: [
               { turnId: 't', terminal: i === 1 ? undefined : i === 2 ? 'failed' : 'completed' },
             ],
@@ -54,6 +68,15 @@ for (const width of [1440, 480, 850]) {
       (window as any).__TAURI_INTERNALS__ = {
         invoke: async (c: string, a: any) => {
           if (c === 'connect_supervisor' || a?.operation === 'status') return status;
+          if (a?.operation === 'architecture/read')
+            return {
+              nodes: [{ path: a.params.sessionId + '.ts', changed: false, links: [] }],
+              partial: false,
+            };
+          if (a?.operation === 'architecture/memory')
+            return { revision: 0, pins: [], decisions: [] };
+          if (a?.operation === 'architecture/knowledge')
+            return { revision: 0, entries: [], hits: [], disabled: [], bytes: 0 };
           if (a?.operation === 'project/list') return { projects };
           if (a?.operation === 'workspace/outcome') {
             if (a.params.action === 'save') {
@@ -61,7 +84,13 @@ for (const width of [1440, 480, 850]) {
                 throw Error('Confirm');
               outcome = { ...a.params.outcome, revision: outcome.revision + 1 };
             }
-            return { outcome, usage: { active: 0, launches: 0, tokens: 0, unknown: false } };
+            return {
+              outcome,
+              trace: outcome.members.length
+                ? [{ project: 'p0', tasks: 2, receipts: ['abcd012345'], dependants: ['p1'] }]
+                : [],
+              usage: { active: 0, launches: 0, tokens: 0, unknown: false },
+            };
           }
           if (a?.operation === 'presentation/get')
             return {
@@ -80,7 +109,7 @@ for (const width of [1440, 480, 850]) {
     };
     await open();
     const view = page.locator('.overview');
-    await expect(view.getByText('Working')).toBeVisible();
+    await expect(view.locator('.ov-next')).toContainText('Permission decision required');
     await expect(view.getByText('Take me there')).toBeVisible();
     await view.getByText('Link missions…').click();
     await view.getByLabel('Shared outcome').fill('Deliver passwordless checkout');
@@ -93,6 +122,9 @@ for (const width of [1440, 480, 850]) {
     const toggle = view.getByRole('switch', { name: 'Checkout' });
     expect((await toggle.boundingBox())?.height).toBe(24);
     await page.screenshot({ path: info.outputPath('links.png') });
+    await view.getByLabel('At once').fill('5');
+    await expect(view.getByText('Review limits')).toBeDisabled();
+    await view.getByLabel('At once').fill('1');
     await view.getByText('Review limits').click();
     await view.getByText('Confirm and save').click();
     await expect(view.getByText('Waits for Accounts API')).toBeVisible();
@@ -108,15 +140,50 @@ for (const width of [1440, 480, 850]) {
       .analyze();
     expect(audit.violations.map((v) => [v.id, v.nodes.map((n) => n.target)])).toEqual([]);
     await view.getByText('Later').click();
-    await expect(view.getByText('Take me there')).toHaveCount(0);
+    await expect(view.locator('.ov-next')).toContainText('Answer required');
+    await view.getByText('Take me there').click();
+    await expect(
+      page.locator('.task-node').filter({ hasText: 'Task in Accounts API' }),
+    ).toBeVisible();
+    await open();
+    await view.getByText('Take me there').click();
+    await expect(page.locator('.task-node').filter({ hasText: 'Task in Checkout' })).toBeVisible();
+    await open();
+    await view.getByRole('button', { name: 'Zoom into Checkout' }).click();
+    await expect(view.getByRole('navigation', { name: 'Workspace levels' })).toContainText(
+      'Checkout',
+    );
+    await view.getByRole('button', { name: 'Tasks in Update the checkout form' }).click();
+    await page.screenshot({ path: info.outputPath('work.png') });
+    await view.getByText('Zoom out').click();
+    await expect(view.getByText('Explore source ↗')).toHaveCount(0);
     await view.getByRole('button', { name: 'Tasks in Update the checkout form' }).click();
     await view.getByText(/Task in Checkout/).click();
     await expect(view).not.toBeVisible();
     await expect(page.locator('.task-node').filter({ hasText: 'Task in Checkout' })).toBeVisible();
     await open();
-    await view.getByText('Take me there').click();
+    await view.getByText('Trace impact').click();
+    await expect(view.getByText(/1 of 2 accepted/)).toContainText('abcd0123');
+    await view.getByText('Later').click();
+    await expect(view.locator('.ov-next')).toContainText('Answer required');
+    await view.getByText('Later').click();
+    await expect(view.locator('.ov-next')).toContainText('This task failed');
+    await view.getByText('Later').click();
+    await expect(view.getByText('Review prerequisite')).toBeVisible();
+    await view.getByText(/Needs attention ·/).click();
+    await view.getByRole('button', { name: /Refresh charts ·/ }).click();
     await expect(
       page.locator('.task-node').filter({ hasText: 'Task in Independent reporting' }),
     ).toBeVisible();
+    await open();
+    await view
+      .getByRole('button', { name: 'Zoom into Checkout' })
+      .dispatchEvent('wheel', { ctrlKey: true, deltaY: -40 });
+    await expect(view.getByRole('navigation', { name: 'Workspace levels' })).toContainText(
+      'Checkout',
+    );
+    await view.getByRole('button', { name: 'Tasks in Update the checkout form' }).click();
+    await view.getByText('Explore source ↗').click();
+    await expect(page.getByRole('button', { name: 'Select s1.ts' })).toBeVisible();
   });
 }

@@ -31,6 +31,7 @@ type Entry = Note & {
   history?: Entry[];
 };
 export type Book = {
+  globalDriftDisabled?: boolean;
   settingsRevision: number;
   otherSettingsRevision: number | null;
   activityBytes: number;
@@ -43,6 +44,8 @@ export type Book = {
   dismissed?: string[];
 };
 type Props = {
+  showLabels: boolean;
+  report: (book?: Book) => void;
   snapshot: Snapshot;
   openRevision: (id: string) => void;
   commands: Json[];
@@ -132,15 +135,22 @@ async function repeated(session: SessionRow) {
   );
 }
 export function ProjectKnowledge(props: Props) {
-  const [opened, show] = useState(false);
+  const [visits, visit] = useState(0);
   return (
-    <details className="knowledge" onToggle={(event) => event.currentTarget.open && show(true)}>
+    <details
+      className="knowledge"
+      onToggle={(event) =>
+        event.target === event.currentTarget && event.currentTarget.open && visit((n) => n + 1)
+      }
+    >
       <summary>{props.session.projectContext ? 'Project memory' : 'Session memory'}</summary>
-      {opened && <Notebook {...props} />}
+      {(visits > 0 || props.showLabels) && <Notebook {...props} visits={visits} />}
     </details>
   );
 }
 function Notebook({
+  visits,
+  report,
   snapshot,
   openRevision,
   commands,
@@ -155,7 +165,7 @@ function Notebook({
   draft,
   blocked,
   isolate,
-}: Props) {
+}: Props & { visits: number }) {
   const [books, set] = useState<Book[]>();
   const [global, scope] = useState(false);
   const [editing, edit] = useState<Note>();
@@ -171,6 +181,9 @@ function Notebook({
   const [copyError, failedCopy] = useState(false);
   const [confirm, approve] = useState(false);
   const active = useRef(0);
+  const handled = useRef(0);
+  const [baseline, compare] = useState<Book['visit']>();
+  const [unsaved, warn] = useState(false);
   const book = books?.[Number(global)];
   const params = {
     sessionId: session.id,
@@ -208,6 +221,10 @@ function Notebook({
       if (seq !== active.current) return;
       apply(action === 'read' ? query.trim() : '');
       if (action !== 'read') search('');
+      if (action === 'visit' || action === 'clearActivity') {
+        compare(undefined);
+        warn(false);
+      }
       set(result);
       edit(undefined);
       forget('');
@@ -228,6 +245,53 @@ function Notebook({
     };
   }, []);
   const disabled = (key: string) => !books || books.some((b) => b.disabled.includes(key));
+  useEffect(() => {
+    report(books && { ...books[0], globalDriftDisabled: books[1].disabled.includes('drift') });
+    return () => report(undefined);
+  }, [books, report]);
+  // Capture only explicit visits after the developer has enabled comparisons.
+  // Keep the preceding marker on screen until the next visit. Scans and map
+  // overlays never advance it, and a failed CAS cannot overwrite another edit.
+  useEffect(() => {
+    if (!books || visits === handled.current || busy || blocked || global) return;
+    handled.current = visits;
+    const local = books[0];
+    if (!local.visit || disabled('activity') || snapshot.partial) return;
+    const files = Object.fromEntries(nodes.flatMap((n) => (n.digest ? [[n.path, n.digest]] : [])));
+    if (!Object.keys(files).length) return;
+    const seq = ++active.current;
+    wait(true);
+    compare(local.visit);
+    void request<Book>('architecture/knowledge', {
+      ...params,
+      action: 'visit',
+      global: false,
+      files,
+      revision: local.revision,
+    })
+      .then(
+        (saved) => {
+          if (seq !== active.current) return;
+          set([
+            {
+              ...local,
+              revision: saved.revision,
+              visit: saved.visit,
+              bytes: saved.bytes,
+              activityBytes: saved.activityBytes,
+            },
+            books[1],
+          ]);
+          warn(false);
+        },
+        () => {
+          if (seq === active.current) warn(true);
+        },
+      )
+      .finally(() => {
+        if (seq === active.current) wait(false);
+      });
+  }, [visits, books, busy, blocked, global, snapshot]);
   const offer = !disabled('suggestions');
   useEffect(() => {
     let live = true;
@@ -357,13 +421,18 @@ function Notebook({
                   <option value="1">All projects</option>
                 </select>
               </label>
+              {!global && unsaved && (
+                <small role="status">
+                  Comparison unchanged. Close and reopen the map to try again.
+                </small>
+              )}
               {!global && !disabled('activity') && (
                 <MemoryActivity
                   session={session}
                   folder={folder}
                   snapshot={snapshot}
                   commands={commands}
-                  book={book}
+                  book={baseline && book.visit ? { ...book, visit: baseline } : book}
                   blocked={blocked}
                   openRevision={openRevision}
                   trace={trace}

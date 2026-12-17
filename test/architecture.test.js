@@ -469,6 +469,12 @@ test(
     );
     const view = await call('workspace/outcome', { action: 'read' });
     assert.equal(view.usage.launches, 2);
+    assert.equal(view.trace[0].receipts.length, 1);
+    assert.deepEqual(view.trace[0].dependants, [b.projectId]);
+    assert.doesNotMatch(
+      JSON.stringify(view.trace),
+      /Private account decision|Only local information|shared\.ts/,
+    );
   },
 );
 

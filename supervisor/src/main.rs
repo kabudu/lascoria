@@ -489,7 +489,16 @@ impl Actor {
                     "turn",
                     mission::alternatives::prepare_launch(&self.db, &params, id).await?,
                 ),
-                "mission/launch" => ("turn", mission::launch(&self.db, &params, id).await?),
+                "mission/launch" => match mission::launch(&self.db, &params, id).await {
+                    Ok(wire) => ("turn", wire),
+                    Err(error)
+                        if error.is::<mission::outcome::AtCapacity>()
+                            && params["scheduled"] == true =>
+                    {
+                        return Ok(json!({"status":"waitingForSlot"}));
+                    }
+                    Err(error) => return Err(error),
+                },
                 "mission/plan" | "mission/reviewPreview" | "mission/review" => {
                     let session = params["sessionId"]
                         .as_str()

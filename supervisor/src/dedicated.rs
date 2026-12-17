@@ -149,7 +149,8 @@ impl Dedicated {
             stderr,
             ready: Value::Null,
         };
-        match timeout(Duration::from_secs(12), ready_rx).await {
+        let startup = if cfg!(windows) { 22 } else { 12 };
+        match timeout(Duration::from_secs(startup), ready_rx).await {
             Ok(Ok(ready)) if ready["kind"] == "ready" => {
                 worker.ready = ready;
                 Ok(worker)

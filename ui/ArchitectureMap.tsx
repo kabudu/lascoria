@@ -11,6 +11,8 @@ export type Source = {
 };
 
 type Props = {
+  labels?: Map<string, string>;
+  tools?: React.ReactNode;
   nodes: Source[];
   selected: string[];
   affected: Set<string>;
@@ -28,6 +30,8 @@ const short = (path: string) => path.split('/').at(-1);
 // Show one neighbourhood at a time. Each column has a fixed upper bound even for a
 // barrel imported by hundreds of files. Columns repeated across a cycle stay distinct.
 export function ArchitectureMap({
+  labels,
+  tools,
   nodes,
   selected,
   affected,
@@ -61,24 +65,26 @@ export function ArchitectureMap({
       <div className="arch-node" key={path} data-pivot={primary} data-impact={affected.has(path)}>
         <button
           className="arch-pick"
-          title={path}
+          title={labels?.has(path) ? path + ' · ' + labels.get(path) : path}
           aria-label={(historical ? 'Inspect ' : 'Select ') + path}
           aria-pressed={historical ? primary : chosen}
           disabled={!chosen && selected.length >= 12}
           onClick={() => toggle(path)}
         >
           <small>
-            {collisions.has(path)
-              ? 'Overlap'
-              : nearby?.has(path)
-                ? 'Changed elsewhere'
-                : node.changed
-                  ? 'Changed'
-                  : affected.has(path) && !chosen
-                    ? 'Possible impact'
-                    : path.includes('/')
-                      ? path.slice(0, path.lastIndexOf('/'))
-                      : 'Root'}
+            {labels
+              ? (labels.get(path) ?? 'No match')
+              : collisions.has(path)
+                ? 'Overlap'
+                : nearby?.has(path)
+                  ? 'Changed elsewhere'
+                  : node.changed
+                    ? 'Changed'
+                    : affected.has(path) && !chosen
+                      ? 'Possible impact'
+                      : path.includes('/')
+                        ? path.slice(0, path.lastIndexOf('/'))
+                        : 'Root'}
           </small>
           <strong>{short(path)}</strong>
         </button>
@@ -100,6 +106,7 @@ export function ArchitectureMap({
   };
   return (
     <section className="arch-map" aria-label="Import map">
+      {tools}
       <div className="arch-zoom">
         <strong>{center.path}</strong>
         <button

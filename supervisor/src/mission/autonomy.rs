@@ -9,7 +9,7 @@ struct Lease {
     id: String,
     heartbeat: Instant,
     permissions: BTreeMap<String, String>,
-    idle: Option<(String, u64, Instant)>,
+    idle: Option<(String, u64, Instant, Option<String>)>,
 }
 
 impl Lease {
@@ -338,6 +338,11 @@ pub(super) fn control(db: &Db, project: &str, params: &Value) -> Result<Value> {
             arm = true;
         }
         "resume" => {
+            ensure!(!run.armed(project), "Pause the mission before resuming");
+            ensure!(
+                run.project_revision == saved["revision"],
+                "Project changed. Review the folders and start a new run."
+            );
             ensure!(
                 run.limits.is_some() && run.blocked(now()).is_none(),
                 "Review the run limits first"
@@ -637,11 +642,11 @@ pub(super) fn advance(db: &Db, project: &str, params: &Value) -> Result<Value> {
         };
         lease.heartbeat = Instant::now();
         // A waiting mission needs no session projections until the journal changes.
-        if let Some((version, revision, last)) = &lease.idle
+        if let Some((version, revision, last, waiting)) = &lease.idle
             && *version == db.version()
             && last.elapsed() < Duration::from_secs(10)
         {
-            return Ok(json!({"stop":false,"revision":revision}));
+            return Ok(json!({"stop":false,"revision":revision,"waitingForOutcome":waiting}));
         }
         lease.idle = None;
     }
@@ -696,10 +701,10 @@ pub(super) fn advance(db: &Db, project: &str, params: &Value) -> Result<Value> {
     {
         if let Some(reason) = outcome::waiting(db, project)? {
             result["waitingForOutcome"] = json!(reason);
-            return Ok(result);
+        } else {
+            result["launch"] = json!({"id":Uuid::new_v4().to_string(),"params":{"scheduled":true,"sessionId":task.spec.session_id,
+            "taskId":task.spec.id,"revision":plan.revision,"projectId":project,"runId":plan.run.id}});
         }
-        result["launch"] = json!({"id":Uuid::new_v4().to_string(),"params":{"sessionId":task.spec.session_id,
-        "taskId":task.spec.id,"revision":plan.revision,"projectId":project,"runId":plan.run.id}});
     }
     if stop.is_none()
         && result.get("launch").is_none()
@@ -707,7 +712,12 @@ pub(super) fn advance(db: &Db, project: &str, params: &Value) -> Result<Value> {
         && !settling
         && let Some(lease) = ARMED.lock().unwrap().get_mut(project)
     {
-        lease.idle = Some((db.version(), plan.revision, Instant::now()));
+        lease.idle = Some((
+            db.version(),
+            plan.revision,
+            Instant::now(),
+            result["waitingForOutcome"].as_str().map(str::to_owned),
+        ));
     }
     Ok(result)
 }
@@ -942,6 +952,7 @@ mod tests {
         assert!(control(&db, &project, &start).is_err());
         let run = load(&db, &project)?.0.run;
         assert!(run.armed(&project));
+        assert!(control(&db, &project, &json!({"revision":2,"action":"resume"})).is_err());
         ARMED.lock().unwrap().remove(&project);
         assert_eq!(advance(&db, &project, &receipt)?["stop"], true);
         control(&db, &project, &json!({"revision":2,"action":"resume"}))?;

@@ -49,6 +49,8 @@ export async function spawnRuntime(options, onEvent, onDeath) {
             : {}),
         },
       }),
+      // Allow for Windows cold process startup. Command deadlines stay unchanged.
+      process.platform === 'win32' ? 18000 : 10000,
     );
     if (host.fingerprintWarning)
       throw new Error(`SDK schema mismatch: ${JSON.stringify(host.fingerprintWarning)}`);

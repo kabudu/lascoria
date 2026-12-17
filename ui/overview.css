@@ -113,3 +113,21 @@ dialog.overview-dialog[open] {
 .overview details button {
   margin-top: 8px;
 }
+.overview .ov-focus {
+  flex: 1;
+  text-align: left;
+  padding-inline: 4px;
+  font-weight: 600;
+  background: transparent;
+  border-color: transparent;
+}
+.overview .ov-focus:is(:hover, :focus-visible) {
+  background: var(--panel);
+}
+.overview .ov-focus span {
+  color: var(--accent);
+}
+
+.ov-session[data-focused='true'] {
+  grid-template-columns: minmax(0, 1fr);
+}

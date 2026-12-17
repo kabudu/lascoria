@@ -2,6 +2,16 @@
 //! Never copy another project's brief, evidence text, permissions or transcript into a launch.
 use super::*;
 
+// Only definite pre-reservation contention may return a retryable receipt.
+#[derive(Debug)]
+pub(crate) struct AtCapacity;
+impl std::fmt::Display for AtCapacity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Shared mission slots are full")
+    }
+}
+impl std::error::Error for AtCapacity {}
+
 const KEY: &str = "workspace-outcome";
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -115,10 +125,32 @@ impl Outcome {
         Ok(plan)
     }
     fn usage(&self, db: &Db) -> Result<Meter> {
+        self.inspect(db, None)
+    }
+    fn inspect(&self, db: &Db, mut trace: Option<&mut Vec<Value>>) -> Result<Meter> {
         let mut meter = Meter::default();
         for member in &self.members {
-            let plan = self.current(db, member)?;
-            let (starts, active, tokens, unknown) = plan.run.outcome_usage(self.revision);
+            let mut plan = self.current(db, member)?;
+            if let Some(trace) = &mut trace {
+                // Return identifiers only. Recorded evidence may be stale, so it never
+                // grants launch authority. verify() checks content at dispatch time.
+                let receipts = plan
+                    .tasks
+                    .iter()
+                    .filter_map(|task| task.evidence.as_ref().map(|e| &e.acceptance_id))
+                    .collect::<Vec<_>>();
+                trace.push(json!({"project":member.project,"tasks":plan.tasks.len(),"receipts":receipts,"dependants":self.members.iter().filter(|target| self.prerequisites(&target.project).is_ok_and(|ids|ids.contains(&member.project))).map(|target|&target.project).collect::<Vec<_>>()}));
+            }
+            // Paused siblings have no desktop timer to settle their receipts. Read the
+            // journal before charging their slot, without granting or resuming a lease.
+            let usage = plan.run.outcome_usage(self.revision);
+            let (starts, active, tokens, unknown) = if usage.1 > 0 || usage.3 {
+                let rows = load_rows(db, &member.project, &plan)?;
+                autonomy::reconcile(db, &mut plan, &rows)?;
+                plan.run.outcome_usage(self.revision)
+            } else {
+                usage
+            };
             meter.launches = meter.launches.saturating_add(starts);
             meter.active += active;
             meter.tokens = meter.tokens.saturating_add(tokens);
@@ -129,10 +161,7 @@ impl Outcome {
     fn check(&self, db: &Db) -> Result<()> {
         let meter = self.usage(db)?;
         ensure!(!meter.unknown, "Waiting for confirmed Muse usage");
-        ensure!(
-            meter.active < self.parallel,
-            "Shared mission slots are full"
-        );
+        ensure!(meter.active < self.parallel, AtCapacity);
         ensure!(meter.launches < self.launches, "Shared start limit reached");
         ensure!(meter.tokens < self.tokens, "Shared token limit reached");
         Ok(())
@@ -186,8 +215,12 @@ pub(crate) fn handle(db: &Db, p: &Value) -> Result<Value> {
         db.put("presentation", KEY, &serde_json::to_value(&next)?)?;
         next
     };
-    let meter = next.usage(db).ok();
-    Ok(json!({"outcome":next,"usage":meter}))
+    let mut trace = Vec::new();
+    let meter = next.inspect(db, Some(&mut trace)).ok();
+    if meter.is_none() {
+        trace.clear();
+    }
+    Ok(json!({"outcome":next,"usage":meter,"trace":trace}))
 }
 
 pub(super) struct Gate {
@@ -313,6 +346,8 @@ mod tests {
         handle(&db.lock().unwrap(), &p)?;
         assert!(handle(&db.lock().unwrap(), &p).is_err());
         assert!(waiting(&db.lock().unwrap(), &ids[0])?.is_some());
+        let view = handle(&db.lock().unwrap(), &json!({"action":"read"}))?;
+        assert_eq!(view["trace"][2]["dependants"], json!([ids[0], ids[1]]));
         assert!(verify(&db, &ids[0]).await.is_err());
         let gate = verify(&db, &ids[2]).await?;
         db.lock().unwrap().0.execute(
@@ -351,8 +386,28 @@ mod tests {
         value["run"]["attempts"] =
             json!([{"taskId":"task","requestId":"request","state":"running","started":1}]);
         let key = format!("mission:{}", ids[0]);
+        value["tasks"] = json!([{"spec":{"id":"task","title":"Task","brief":"Brief","criteria":"Done","sessionId":"session","dependsOn":[]},"launch":{"requestId":"request","text":"Test","upstream":{}}}]);
+        db.put(
+            "sessions",
+            "session",
+            &json!({"id":"session","projectContext":{"id":ids[0]},"state":{"turns":[]}}),
+        )?;
         db.put("presentation", &key, &value)?;
-        assert!(admit(&db, second, &ids[1], &action, &mut autonomy::Run::default()).is_err());
+        // A live slot is a definite wait. A missing link must instead hold for usage.
+        let mut blocked = autonomy::Run::default();
+        let error = admit(&db, second, &ids[1], &action, &mut blocked).unwrap_err();
+        assert!(error.is::<AtCapacity>());
+        assert_eq!(blocked, autonomy::Run::default());
+        db.put(
+            "commands",
+            "request",
+            &json!({"status":"applied","result":{"turnId":"turn"}}),
+        )?;
+        db.put("sessions","session",&json!({"id":"session","projectContext":{"id":ids[0]},"state":{"turns":[{"turnId":"turn","terminal":"completed"}],"tokens":{"byTurn":{"turn":{"totalTokens":82}}}}}))?;
+        let meter = get(&db)?.usage(&db)?;
+        assert_eq!((meter.active, meter.tokens, meter.unknown), (0, 82, false));
+        assert!(waiting(&db, &ids[1])?.is_none());
+        value["tasks"] = json!([]);
         let check = |v: &Value| -> Result<Option<String>> {
             db.put("presentation", &key, v)?;
             waiting(&db, &ids[1])

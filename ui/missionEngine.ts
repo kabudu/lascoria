@@ -28,6 +28,10 @@ export function drive(
       else if (result.launch) {
         attempted = { requestId: result.launch.id, revision: result.revision };
         const receipt = await request('mission/launch', result.launch.params, result.launch.id);
+        if (receipt.status === 'waitingForSlot') {
+          if (current()) window.setTimeout(step, 2500);
+          return;
+        }
         if (!['applied', 'accepted'].includes(receipt.status)) throw Error('Check launch receipt');
       }
       if (
