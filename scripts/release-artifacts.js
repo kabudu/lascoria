@@ -33,6 +33,27 @@ function walk(dir) {
   return found;
 }
 
+// Linux bundling tools can themselves be AppImages. Only accept Tauri's
+// release outputs, with a signature adjacent to this exact updater.
+function bundleFiles(dir, target, version) {
+  if (!target.startsWith('linux-')) return walk(dir);
+  parse(version);
+  const arm = target === 'linux-aarch64';
+  const prefix = `Lascoria_${version}_`;
+  const image = join(dir, 'appimage', prefix + (arm ? 'aarch64' : 'amd64') + '.AppImage');
+  const deb = join(dir, 'deb', prefix + (arm ? 'arm64' : 'amd64') + '.deb');
+  for (const subdir of ['appimage', 'deb']) {
+    if (!lstatSync(join(dir, subdir)).isDirectory())
+      throw Error(`Invalid bundle directory: ${subdir}`);
+  }
+  const files = [image, image + '.sig', deb];
+  for (const file of files) {
+    const meta = lstatSync(file);
+    if (!meta.isFile() || !meta.size) throw Error(`Invalid Linux bundle: ${file}`);
+  }
+  return files;
+}
+
 /** Which bundle files a target publishes, and the public name each gets. */
 export function plan(target, version, files) {
   if (!TARGETS.includes(target)) throw Error(`Unknown target ${target}`);
@@ -141,7 +162,7 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
           resolve(import.meta.dirname, '../src-tauri/target/release/bundle'),
       );
       mkdirSync(out, { recursive: true });
-      for (const [from, to] of plan(target, version, walk(bundles))) {
+      for (const [from, to] of plan(target, version, bundleFiles(bundles, target, version))) {
         copyFileSync(from, join(out, to));
         console.log(`${to} ${statSync(from).size}`);
       }

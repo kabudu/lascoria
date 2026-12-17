@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, truncate, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile, readFile, truncate, rm } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
@@ -162,4 +162,50 @@ test('release artifacts get collision-free names and an updater manifest with ar
     () => plan('linux-x86_64', '0.2.0', ['/b/x.AppImage', '/b/x.AppImage.sig']),
     /required .deb installer/,
   );
+});
+
+test('Linux staging selects the exact signed Tauri output and rejects unrelated substitutes', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'lsc-linux-stage-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const dir of ['appimage', 'deb', 'tools']) await mkdir(join(root, dir));
+  for (const [arch, imageArch, debArch] of [
+    ['x86_64', 'amd64', 'amd64'],
+    ['aarch64', 'aarch64', 'arm64'],
+  ]) {
+    const target = 'linux-' + arch;
+    const out = join(root, target);
+    const prefix = 'Lascoria_0.13.0_';
+    const image = join(root, 'appimage', prefix + imageArch + '.AppImage');
+    const deb = join(root, 'deb', prefix + debArch + '.deb');
+    const stage = () =>
+      spawnSync(
+        process.execPath,
+        [
+          fileURLToPath(new URL('../scripts/release-artifacts.js', import.meta.url)),
+          'stage',
+          target,
+          '0.13.0',
+          out,
+        ],
+        { env: { ...process.env, LASCORIA_BUNDLE_DIR: root }, encoding: 'utf8' },
+      );
+    await writeFile(join(root, 'tools', 'linuxdeploy.AppImage'), 'helper');
+    await writeFile(join(root, 'tools', 'old.AppImage.sig'), 'wrong signature');
+    await writeFile(join(root, 'appimage', 'Lascoria_0.12.0_' + imageArch + '.AppImage'), 'old');
+    await writeFile(image, arch);
+    await writeFile(deb, debArch);
+    assert.notEqual(stage().status, 0);
+    await writeFile(image + '.sig', 'signature ' + arch);
+    const result = stage();
+    assert.equal(result.status, 0, result.stderr);
+    for (const [suffix, expected] of [
+      ['.AppImage', arch],
+      ['.AppImage.sig', 'signature ' + arch],
+      ['.deb', debArch],
+    ]) {
+      assert.equal(await readFile(join(out, prefix + target + suffix), 'utf8'), expected);
+    }
+    await rm(deb);
+    assert.notEqual(stage().status, 0);
+  }
 });
