@@ -1,13 +1,13 @@
 import { spawnMspConnection, readSessionDurability, Session, MspError } from '@muse-code/sdk';
 import { MUSE_VERSION } from './muse-version.js';
 
-export async function bounded(promise, ms = 10000) {
+export async function bounded(promise, ms = 10000, stage = 'Operation') {
   let timer;
   try {
     return await Promise.race([
       promise,
       new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Operation timed out; outcome unknown')), ms);
+        timer = setTimeout(() => reject(new Error(`${stage} timed out; outcome unknown`)), ms);
       }),
     ]);
   } finally {
@@ -62,10 +62,10 @@ export async function spawnRuntime(options, onEvent, onDeath) {
     await handshake.close();
     throw error;
   }
-  async function read(method, params) {
+  async function read(method, params, deadline) {
     for (let attempt = 0; ; attempt++) {
       try {
-        const result = await bounded(host.connection.request(method, params));
+        const result = await bounded(host.connection.request(method, params), deadline, method);
         if (method === 'view/page') for (const event of result.events) options.onHistory?.(event);
         return result;
       } catch (error) {
@@ -149,8 +149,12 @@ export async function spawnRuntime(options, onEvent, onDeath) {
   return {
     handshake: host.initializeResult,
     profile,
-    command: (method, params, id) =>
-      bounded(host.connection.command(method, params, { commandId: id, maxAttempts: 1 })),
+    command: (method, params, id, deadline) =>
+      bounded(
+        host.connection.command(method, params, { commandId: id, maxAttempts: 1 }),
+        deadline,
+        method,
+      ),
     request: read,
     beginGap() {
       gapBudget = { pages: 0, events: 0, bytes: 0 };

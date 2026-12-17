@@ -199,7 +199,8 @@ impl Broker {
             .lock()
             .unwrap()
             .insert(id.clone(), (key.to_string(), tx));
-        let deadline = if cfg!(windows) && operation == "open" {
+        let deadline = if cfg!(windows) && (operation == "open" || request["operation"] == "start")
+        {
             22
         } else {
             15

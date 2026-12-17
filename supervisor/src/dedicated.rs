@@ -169,7 +169,12 @@ impl Dedicated {
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(id.clone(), tx);
         let line = format!("{request}\n");
-        let result = timeout(Duration::from_secs(15), async {
+        let deadline = if cfg!(windows) && request["operation"] == "start" {
+            22
+        } else {
+            15
+        };
+        let result = timeout(Duration::from_secs(deadline), async {
             self.stdin
                 .as_mut()
                 .context("Worker stdin closed")?

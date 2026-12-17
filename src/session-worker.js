@@ -531,6 +531,16 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
       opening = true;
       sessionId = params.sessionId;
       runtime.attach(sessionId, []);
+      // Share one cold-start budget across discovery and creation. Never
+      // replay a session/start whose acknowledgement might have been lost.
+      const windowsStart = process.platform === 'win32' && operation === 'start';
+      const limit = performance.now() + 19000;
+      const remaining = () => {
+        if (!windowsStart) return undefined;
+        const ms = Math.floor(limit - performance.now());
+        if (ms <= 0) throw new ValidationError('Session preparation timed out before launch');
+        return ms;
+      };
       let initialRoute = {};
       if (
         operation === 'start' &&
@@ -539,7 +549,7 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
       )
         throw new ValidationError('Explicit model selection is unavailable for the echo provider');
       if (operation === 'start' && (process.env.SCH_PROVIDER ?? 'echo') !== 'echo') {
-        const catalog = await runtime.request('model/list', {});
+        const catalog = await runtime.request('model/list', {}, remaining());
         const defaults = catalog.models.filter((model) => model.isDefault);
         if ((!params.modelId && defaults.length !== 1) || !catalog.providerId)
           throw new ValidationError(
@@ -590,6 +600,7 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
             }
           : { sessionId, excludeItems: true, ...relayConfig },
         commandId,
+        remaining(),
       );
       modelRoute = { providerId: result.session.providerId, modelId: result.session.modelId };
       acceptedReceipt = result;
