@@ -77,7 +77,8 @@ export function CanvasPlaces({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (name.trim()) save([...marks, { name: name.trim(), place: current }]);
+            if (name.trim() && !marks.some((m) => m.name === name.trim()))
+              save([...marks, { name: name.trim(), place: current }]);
           }}
         >
           <input
@@ -92,6 +93,7 @@ export function CanvasPlaces({
           </button>
         </form>
       )}
+      {marks.length >= 10 && <small>Remove a saved view to save another.</small>}
       {error && <small role="alert">{error}</small>}
       {marks.map(({ name, place }, i) => {
         const available = reachable(place, rows);

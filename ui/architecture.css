@@ -345,7 +345,7 @@ dialog.architecture-dialog {
     order: 1;
     flex-basis: 100%;
   }
-  .arch-actions button:last-child {
+  .architecture > header .arch-actions button:last-child {
     margin-left: auto;
   }
   .arch-zoom button {
@@ -531,7 +531,7 @@ dialog.architecture-dialog {
   font-size: 0.86rem;
   color: var(--muted);
 }
-.source-desk .arch-actions:last-child {
+.source-desk .source-request {
   border-top: 1px solid var(--line);
   padding-top: 16px;
 }
@@ -570,4 +570,69 @@ dialog.architecture-dialog {
 .canvas-places button {
   overflow-wrap: anywhere;
   max-width: 100%;
+}
+.arch-grid .notebook :is(fieldset, form, section) {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.arch-grid .notebook section {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  gap: 8px;
+}
+.arch-grid .notebook :is(p, strong, label, button, textarea, input, select) {
+  font-size: 0.85rem;
+  line-height: 1.45;
+  min-width: 0;
+}
+.arch-grid .notebook p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.arch-grid .notebook :is(input:not([role='switch']), select, textarea) {
+  width: 100%;
+  min-height: 38px;
+}
+.arch-grid .notebook .note-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0;
+}
+.arch-grid .notebook button {
+  padding: 7px 10px;
+}
+.arch-grid .notebook label.toggle-switch {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.arch-grid .notebook [aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--accent-surface);
+  border-color: var(--accent);
+}
+.arch-grid aside:has(.knowledge[open]) .arch-selection {
+  position: static;
+}
+.arch-grid .notebook form.note-search {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+.arch-grid .notebook .note-search button {
+  min-height: 38px;
+  text-align: center;
+}
+.arch-grid .notebook button.note-add {
+  justify-self: start;
+  color: var(--accent);
+  background: transparent;
+  border: 0;
+  padding-inline: 0;
 }

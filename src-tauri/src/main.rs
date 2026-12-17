@@ -51,6 +51,7 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
         "workspace/delivery",
         "architecture/read",
         "architecture/source",
+        "architecture/knowledge",
         "architecture/memory",
         "architecture/save",
         "workspace/overlap",

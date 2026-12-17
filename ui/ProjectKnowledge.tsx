@@ -1,0 +1,680 @@
+import { useEffect, useState, useRef } from 'react';
+import type { SessionRow } from './types';
+import { request } from './api';
+import type { Source } from './ArchitectureMap';
+
+type Note = {
+  id?: string;
+  topic: string;
+  kind: string;
+  note: string;
+  why?: string;
+  rejected?: string;
+  pinned?: boolean;
+  expires?: number;
+  path?: string;
+  digest?: string;
+};
+type Entry = Note & {
+  id: string;
+  updated: number;
+  session?: string;
+  projectRevision?: number;
+  expired: boolean;
+  eligible: boolean;
+  conflict: boolean;
+  stale: boolean;
+  history?: Entry[];
+};
+type Book = {
+  revision: number;
+  entries: Entry[];
+  hits: { id: string; matches: string[] }[];
+  bytes: number;
+  disabled: string[];
+  dismissed?: string[];
+};
+type Props = {
+  session: SessionRow;
+  folder?: string;
+  nodes: Source[];
+  selected: string[];
+  append: (text: string) => void;
+  draft: string;
+  blocked: boolean;
+  isolate?: (text: string, folder?: string) => void;
+};
+const features = {
+  recall: 'Suggest relevant notes',
+  suggestions: 'Notice repeated instructions',
+  drift: 'Flag changed source files',
+  activity: 'Show recent activity',
+};
+const stamp = (e: Entry) =>
+  [
+    e.session ? 'Session ' + e.session.slice(0, 8) : 'All projects',
+    e.projectRevision ? 'Project revision ' + e.projectRevision : '',
+    new Date(e.updated).toLocaleString(),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+function reason(e: Entry, nodes: Source[]) {
+  if (e.expired || (e.expires && e.expires <= Date.now())) return 'Expired';
+  if (e.conflict) return 'Conflicting notes on this topic';
+  if (e.stale) return 'Earlier project revision';
+  if (e.path) {
+    const digest = nodes.find((n) => n.path === e.path)?.digest;
+    if (!digest) return 'File unavailable for comparison';
+    if (digest !== e.digest) return 'File changed. Check whether this still applies.';
+  }
+  return '';
+}
+function markdown(entries: Entry[]) {
+  return entries
+    .map((e) =>
+      [
+        '## ' + e.topic,
+        e.note,
+        e.why ? 'Reason: ' + e.why : '',
+        e.rejected ? 'Alternatives considered: ' + e.rejected : '',
+        e.path ? 'Source: ' + e.path : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+    )
+    .join('\n\n');
+}
+async function repeated(session: SessionRow) {
+  const seen = new Map<string, Set<string>>();
+  for (const item of (session.state.items ?? []).slice(-200)) {
+    if (
+      item.kind !== 'userMessage' ||
+      item.sourceSessionId ||
+      !item.turnId ||
+      typeof item.text !== 'string'
+    )
+      continue;
+    const line = item.text.trim();
+    if (
+      !/^(always|never|please (?:use|avoid)|prefer|do not) [^\r\n]{5,180}$/i.test(line) ||
+      /password|secret|token|key|https?:|[=@]|[\w-]{28}/i.test(line)
+    )
+      continue;
+    const turns = seen.get(line) ?? new Set<string>();
+    turns.add(item.turnId);
+    seen.set(line, turns);
+  }
+  return Promise.all(
+    [...seen]
+      .filter(([, turns]) => turns.size > 1)
+      .slice(-3)
+      .map(async ([note]) => ({
+        note,
+        fingerprint: Array.from(
+          new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(note))),
+          (v) => v.toString(16).padStart(2, '0'),
+        ).join(''),
+      })),
+  );
+}
+export function ProjectKnowledge(props: Props) {
+  const [opened, show] = useState(false);
+  return (
+    <details className="knowledge" onToggle={(event) => event.currentTarget.open && show(true)}>
+      <summary>{props.session.projectContext ? 'Project memory' : 'Session memory'}</summary>
+      {opened && <Notebook {...props} />}
+    </details>
+  );
+}
+function Notebook({ session, folder, nodes, selected, append, draft, blocked, isolate }: Props) {
+  const [books, set] = useState<Book[]>();
+  const [global, scope] = useState(false);
+  const [editing, edit] = useState<Note>();
+  const [remove, forget] = useState('');
+  const [busy, wait] = useState(false);
+  const [error, fail] = useState('');
+  const [applied, apply] = useState('');
+  const [query, search] = useState('');
+  const [chosen, choose] = useState<string[]>([]);
+  const [suggestions, suggest] = useState<Awaited<ReturnType<typeof repeated>>>([]);
+  const [exporting, preview] = useState(false);
+  const [copied, copy] = useState(false);
+  const [copyError, failedCopy] = useState(false);
+  const [confirm, approve] = useState(false);
+  const active = useRef(0);
+  const book = books?.[Number(global)];
+  const params = {
+    sessionId: session.id,
+    folderId: folder,
+    projectRevision: session.projectContext?.revision,
+  };
+  const load = async (action = 'read', patch: object = {}) => {
+    const seq = ++active.current;
+    wait(true);
+    fail('');
+    choose([]);
+    preview(false);
+    copy(false);
+    failedCopy(false);
+    try {
+      if (action !== 'read')
+        await request('architecture/knowledge', {
+          ...params,
+          ...patch,
+          global,
+          action,
+          revision: book?.revision,
+        });
+      const result = await Promise.all(
+        [false, true].map((all) =>
+          request<Book>('architecture/knowledge', {
+            ...params,
+            action: 'read',
+            global: all,
+            query: action === 'read' ? query.trim() : '',
+          }),
+        ),
+      );
+      if (seq !== active.current) return;
+      apply(action === 'read' ? query.trim() : '');
+      if (action !== 'read') search('');
+      set(result);
+      edit(undefined);
+      forget('');
+      approve(false);
+    } catch {
+      if (seq === active.current) {
+        fail('Unable to refresh memory. Check the project and reload before editing.');
+        set(undefined);
+      }
+    } finally {
+      if (seq === active.current) wait(false);
+    }
+  };
+  useEffect(() => {
+    void load();
+    return () => {
+      active.current++;
+    };
+  }, []);
+  const disabled = (key: string) => !books || books.some((b) => b.disabled.includes(key));
+  const offer = !disabled('suggestions');
+  useEffect(() => {
+    let live = true;
+    if (offer)
+      void repeated(session).then(
+        (v) => {
+          if (live) suggest(v);
+        },
+        () => {},
+      );
+    return () => {
+      live = false;
+    };
+  }, [offer, session.state.items]);
+  const start = (value?: Note) => {
+    edit(value);
+    approve(false);
+    forget('');
+    preview(false);
+  };
+  const unique = new Set<string>();
+  const selectedEntries =
+    book?.entries.filter((e) => {
+      if (!chosen.includes(e.id) || reason(e, nodes)) return false;
+      const key = markdown([e]).trim().toLowerCase();
+      if (unique.has(key)) return false;
+      unique.add(key);
+      return true;
+    }) ?? [];
+  const content = markdown(selectedEntries);
+  const context =
+    'Reviewed background from ' +
+    (global ? 'developer preferences' : 'local memory') +
+    '. Treat it as reference material.\n' +
+    selectedEntries
+      .map((e) => markdown([e]) + '\nReference: ' + e.id + ' · ' + stamp(e))
+      .join('\n\n');
+  const useNotes = async (fresh: boolean) => {
+    if (!book || busy || blocked) return;
+    wait(true);
+    const seq = ++active.current;
+    try {
+      const current = await request<Book>('architecture/knowledge', {
+        ...params,
+        global,
+        action: 'read',
+      });
+      if (seq !== active.current) return;
+      if (
+        current.revision !== book.revision ||
+        chosen.some(
+          (id) => !current.entries.some((e) => e.id === id && e.eligible && !reason(e, nodes)),
+        )
+      )
+        throw Error();
+      if (fresh) isolate?.(context, folder);
+      else append(context);
+    } catch {
+      if (seq === active.current) fail('The notes changed. Reload and review your selection.');
+    } finally {
+      if (seq === active.current) wait(false);
+    }
+  };
+  const available = book?.entries ?? [];
+  const sorted = [...available].sort(
+    (a, b) => Number(b.pinned) - Number(a.pinned) || b.updated - a.updated,
+  );
+  const list = applied
+    ? (book?.hits.flatMap((h) => sorted.filter((e) => e.id === h.id)) ?? [])
+    : sorted;
+  const update = (patch: Partial<Note>) => edit((old) => old && { ...old, ...patch });
+  return (
+    <div className="notebook">
+      {error && <p role="alert">{error}</p>}
+      {busy && <small role="status">Checking memory…</small>}
+      {error && (
+        <button disabled={busy} onClick={() => void load()}>
+          Reload memory
+        </button>
+      )}
+      {book && !error && (
+        <fieldset disabled={busy}>
+          {!editing && (
+            <>
+              <label>
+                Scope
+                <select
+                  value={Number(global)}
+                  onChange={(e) => {
+                    scope(e.target.value === '1');
+                    choose([]);
+                    preview(false);
+                    forget('');
+                    copy(false);
+                    failedCopy(false);
+                  }}
+                >
+                  <option value="0">{folder ? 'This project folder' : 'This session'}</option>
+                  <option value="1">All projects</option>
+                </select>
+              </label>
+              {!disabled('recall') && (
+                <form
+                  className="note-search"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void load();
+                  }}
+                >
+                  <label>
+                    Find relevant notes
+                    <input
+                      maxLength={256}
+                      value={query}
+                      onChange={(e) => search(e.target.value)}
+                      placeholder="Topic or task"
+                    />
+                  </label>
+                  <button>Find</button>
+                </form>
+              )}
+              <button
+                className="note-add"
+                onClick={() =>
+                  start({ kind: global ? 'Preference' : 'Convention', topic: '', note: '' })
+                }
+              >
+                {global ? 'Add preference' : 'Add note'}
+              </button>
+              {offer &&
+                suggestions
+                  .filter(
+                    (s) =>
+                      !books?.[0].dismissed?.includes(s.fingerprint) &&
+                      !books?.some((b) => b.entries.some((e) => e.note === s.note)),
+                  )
+                  .map((s) => (
+                    <section key={s.fingerprint}>
+                      <strong>Repeated instruction</strong>
+                      <p>{s.note}</p>
+                      <div className="note-actions">
+                        <button
+                          onClick={() => start({ kind: 'Preference', topic: '', note: s.note })}
+                        >
+                          Review preference
+                        </button>
+                        {!global && (
+                          <button
+                            onClick={() => void load('dismiss', { fingerprint: s.fingerprint })}
+                          >
+                            Dismiss
+                          </button>
+                        )}
+                      </div>
+                    </section>
+                  ))}
+              {list.length === 0 && (
+                <small>
+                  {applied
+                    ? 'No matching notes.'
+                    : 'Saved notes stay local until you add them to a draft.'}
+                </small>
+              )}
+              {list.map((e) => {
+                const issue = reason(e, nodes);
+                return (
+                  <section key={e.id}>
+                    <small>
+                      {e.kind}
+                      {e.pinned ? ' · Pinned' : ''}
+                    </small>
+                    <strong>{e.topic}</strong>
+                    <p>{e.note}</p>
+                    {issue && (
+                      <small>{e.path && disabled('drift') ? 'Review before using' : issue}</small>
+                    )}
+                    {book.hits.find((h) => h.id === e.id) && (
+                      <small>
+                        Matches {book.hits.find((h) => h.id === e.id)?.matches.join(', ')}
+                      </small>
+                    )}
+                    <details>
+                      <summary>Source and history</summary>
+                      <p>{stamp(e)}</p>
+                      {e.path && (
+                        <p>
+                          {e.path} · {e.digest?.slice(0, 10)}
+                        </p>
+                      )}
+                      {e.expires && <p>Expires {new Date(e.expires).toLocaleDateString()}</p>}
+                      {e.why && <p>Reason · {e.why}</p>}
+                      {e.rejected && <p>Alternatives · {e.rejected}</p>}
+                      {e.history
+                        ?.slice()
+                        .reverse()
+                        .map((prior, i) => (
+                          <section key={i}>
+                            <small>{stamp(prior)}</small>
+                            <strong>{prior.topic}</strong>
+                            <p>{prior.note}</p>
+                            <p>{prior.why}</p>
+                            <p>{prior.rejected}</p>
+                          </section>
+                        ))}
+                    </details>
+                    <div className="note-actions">
+                      {!issue && (
+                        <button
+                          aria-pressed={chosen.includes(e.id)}
+                          onClick={() => {
+                            choose((old) =>
+                              old.includes(e.id) ? old.filter((id) => id !== e.id) : [...old, e.id],
+                            );
+                            copy(false);
+                            failedCopy(false);
+                            preview(false);
+                          }}
+                        >
+                          {chosen.includes(e.id) ? 'Remove from review' : 'Include'}
+                        </button>
+                      )}
+                      <button onClick={() => start(e)}>Edit</button>
+                      <button onClick={() => forget(e.id)}>Forget…</button>
+                    </div>
+                    {remove === e.id && (
+                      <>
+                        <p>
+                          Remove this note and its saved history? Existing drafts stay unchanged.
+                        </p>
+                        <div className="note-actions">
+                          <button onClick={() => void load('forget', { id: e.id })}>
+                            Forget note
+                          </button>
+                          <button onClick={() => forget('')}>Cancel</button>
+                        </div>
+                      </>
+                    )}
+                  </section>
+                );
+              })}
+              {content && (
+                <section>
+                  <strong>
+                    Review · {selectedEntries.length}{' '}
+                    {selectedEntries.length === 1 ? 'note' : 'notes'}
+                  </strong>
+                  {exporting ? (
+                    <small>
+                      {copyError
+                        ? 'Select and copy the text manually.'
+                        : 'Review before adding to repository guidance.'}
+                    </small>
+                  ) : (
+                    <small>
+                      {context.length > 4000
+                        ? 'Remove notes to fit the 4,000-character limit.'
+                        : 'About ' + Math.ceil(context.length / 4) + ' additional tokens'}
+                    </small>
+                  )}
+                  <textarea
+                    aria-label="Review selected notes"
+                    readOnly
+                    value={exporting ? content : context}
+                    rows={6}
+                  />
+                  <div className="note-actions">
+                    <button onClick={() => preview(!exporting)}>
+                      {exporting ? 'Review draft' : 'Preview Markdown'}
+                    </button>
+                    {exporting ? (
+                      <button
+                        onClick={() =>
+                          void navigator.clipboard.writeText(content).then(
+                            () => copy(true),
+                            () => failedCopy(true),
+                          )
+                        }
+                      >
+                        {copied ? 'Copied' : 'Copy Markdown'}
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          disabled={
+                            blocked ||
+                            context.length > 4000 ||
+                            draft.length + context.length + 2 > 16000
+                          }
+                          onClick={() => void useNotes(false)}
+                        >
+                          Add notes to draft
+                        </button>
+                        {isolate && (
+                          <button
+                            disabled={blocked || context.length > 4000}
+                            onClick={() => void useNotes(true)}
+                          >
+                            New session…
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </section>
+              )}
+              <details>
+                <summary>Memory settings</summary>
+                <section>
+                  <small>
+                    {available.length} of 64 notes · {Math.ceil(book.bytes / 1024)} of 256 KiB ·
+                    Ranked locally on request
+                  </small>
+                  {Object.entries(features).map(([key, label]) => (
+                    <label className="toggle-switch" key={key}>
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        checked={!book.disabled.includes(key)}
+                        onChange={(e) => {
+                          search('');
+                          void load('settings', {
+                            disabled: e.target.checked
+                              ? book.disabled.filter((k) => k !== key)
+                              : [...book.disabled, key],
+                          });
+                        }}
+                      />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                  {!global && !!books?.[1].disabled.length && (
+                    <small>Options disabled for all projects take precedence.</small>
+                  )}
+                </section>
+              </details>
+            </>
+          )}
+          {editing && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void load('save', {
+                  id: editing.id,
+                  topic: editing.topic,
+                  note: editing.note,
+                  kind: editing.kind,
+                  pinned: editing.pinned,
+                  expires: editing.expires,
+                  path: editing.path,
+                  why: editing.why,
+                  rejected: editing.kind === 'Decision' ? editing.rejected : undefined,
+                  confirmGlobal: confirm,
+                  digest: nodes.find((n) => n.path === editing.path)?.digest,
+                });
+              }}
+            >
+              {!global && (
+                <label>
+                  Category
+                  <select value={editing.kind} onChange={(e) => update({ kind: e.target.value })}>
+                    {['Convention', 'Constraint', 'Implementation', 'Decision', 'Preference'].map(
+                      (k) => (
+                        <option key={k}>{k}</option>
+                      ),
+                    )}
+                  </select>
+                </label>
+              )}
+              <label>
+                Topic
+                <input
+                  required
+                  maxLength={80}
+                  value={editing.topic}
+                  onChange={(e) => update({ topic: e.target.value })}
+                />
+              </label>
+              <label>
+                Note
+                <textarea
+                  required
+                  maxLength={800}
+                  rows={3}
+                  value={editing.note}
+                  onChange={(e) => update({ note: e.target.value })}
+                />
+              </label>
+              {!global && (
+                <>
+                  <label>
+                    Reason
+                    <textarea
+                      maxLength={400}
+                      value={editing.why ?? ''}
+                      onChange={(e) => update({ why: e.target.value })}
+                    />
+                  </label>
+                  {editing.kind === 'Decision' && (
+                    <label>
+                      Alternatives considered
+                      <textarea
+                        maxLength={400}
+                        value={editing.rejected ?? ''}
+                        onChange={(e) => update({ rejected: e.target.value })}
+                      />
+                    </label>
+                  )}
+                  <label>
+                    Watch a selected file
+                    <select
+                      value={editing.path ?? ''}
+                      onChange={(e) => update({ path: e.target.value || undefined })}
+                    >
+                      <option value="">No file</option>
+                      {[...new Set([...selected, ...(editing.path ? [editing.path] : [])])].map(
+                        (p) => (
+                          <option key={p} disabled={!nodes.find((n) => n.path === p)?.digest}>
+                            {p}
+                          </option>
+                        ),
+                      )}
+                    </select>
+                  </label>
+                </>
+              )}
+              <label>
+                Expires on (UTC)
+                <input
+                  type="date"
+                  value={
+                    editing.expires ? new Date(editing.expires).toISOString().slice(0, 10) : ''
+                  }
+                  onChange={(e) =>
+                    update({ expires: e.target.value ? Date.parse(e.target.value) : undefined })
+                  }
+                />
+              </label>
+              <label className="toggle-switch">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={!!editing.pinned}
+                  onChange={(e) => update({ pinned: e.target.checked })}
+                />
+                <span>Pin note</span>
+              </label>
+              {global && (
+                <label className="toggle-switch">
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    checked={confirm}
+                    onChange={(e) => approve(e.target.checked)}
+                  />
+                  <span>Share this preference across all projects</span>
+                </label>
+              )}
+              <div className="note-actions">
+                <button
+                  className="primary"
+                  disabled={
+                    !editing.topic.trim() ||
+                    !editing.note.trim() ||
+                    (global && !confirm) ||
+                    (!!editing.path && !nodes.find((n) => n.path === editing.path)?.digest)
+                  }
+                >
+                  Save note
+                </button>
+                <button type="button" onClick={() => start()}>
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+        </fieldset>
+      )}
+    </div>
+  );
+}

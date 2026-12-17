@@ -424,7 +424,7 @@ fn visible_rect(
     let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
     for y in 0..height {
         let row = &pixels[y * stride..y * stride + width * 4];
-        let mut opaque = row.chunks_exact(4).map(|pixel| pixel[alpha] != 0);
+        let mut opaque = row.as_chunks::<4>().0.iter().map(|pixel| pixel[alpha] != 0);
         if let Some(first) = opaque.position(|visible| visible) {
             left = left.min(first);
             top = top.min(y);

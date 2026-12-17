@@ -1,0 +1,417 @@
+//! One bounded notebook per authorised source. Only current, unambiguous entries reach recall.
+use super::{memory_key, scope, valid};
+use crate::db::{Db, now_ms};
+use anyhow::{Context, Result, bail, ensure};
+use mnemara_core::{
+    EngineConfig, MemoryQualityState, MemoryRecord, MemoryRecordKind, MemoryScope,
+    MemoryTrustLevel, RecallPlanner, RecallQuery,
+};
+use serde_json::{Value, json};
+
+fn text(p: &Value, field: &str, max: usize) -> Result<Option<String>> {
+    crate::projects::note_text(p.get(field), max, field)
+}
+
+fn rank(key: &str, entries: &[Value], query: String) -> Result<Vec<Value>> {
+    let scope = MemoryScope {
+        tenant_id: "local".into(),
+        namespace: key.into(),
+        actor_id: "developer".into(),
+        conversation_id: None,
+        session_id: None,
+        source: "manual".into(),
+        labels: vec![],
+        trust_level: MemoryTrustLevel::Observed,
+    };
+    let mut records = Vec::new();
+    for e in entries.iter().filter(|e| e["eligible"] == true) {
+        let pinned = e["pinned"] == true;
+        let stamp = e["updated"].as_u64().context("Missing timestamp")?;
+        let record = MemoryRecord {
+            id: e["id"].as_str().context("Missing ID")?.into(),
+            scope: MemoryScope {
+                trust_level: if pinned {
+                    MemoryTrustLevel::Pinned
+                } else {
+                    MemoryTrustLevel::Observed
+                },
+                ..scope.clone()
+            },
+            kind: if e["kind"] == "Preference" {
+                MemoryRecordKind::Preference
+            } else {
+                MemoryRecordKind::Fact
+            },
+            content: format!(
+                "{} {}",
+                e["topic"].as_str().context("Missing topic")?,
+                e["note"].as_str().context("Missing note")?
+            ),
+            quality_state: MemoryQualityState::Active,
+            created_at_unix_ms: stamp,
+            updated_at_unix_ms: stamp,
+            expires_at_unix_ms: e["expires"].as_u64(),
+            importance_score: if pinned { 1.0 } else { 0.5 },
+            summary: None,
+            source_id: None,
+            metadata: Default::default(),
+            artifact: None,
+            episode: None,
+            historical_state: Default::default(),
+            lineage: vec![],
+            conflict: None,
+        };
+        records.push(record);
+    }
+    let planner = RecallPlanner::from_engine_config(&EngineConfig::default());
+    let mut hits = planner.plan(
+        &records,
+        &RecallQuery {
+            scope,
+            query_text: query,
+            max_items: 64,
+            token_budget: None,
+            filters: Default::default(),
+            include_explanation: true,
+        },
+    );
+    hits.sort_by(|a, b| b.hit.breakdown.total.total_cmp(&a.hit.breakdown.total));
+    Ok(hits
+        .into_iter()
+        .filter(|h| !h.matched_terms.is_empty())
+        .take(8)
+        .map(|h| json!({"id":h.hit.record.id,"matches":h.matched_terms}))
+        .collect())
+}
+
+pub(crate) fn knowledge(db: &Db, p: &Value) -> Result<Value> {
+    let row = scope(db, p)?;
+    let local = memory_key(&row, p)?;
+    if let Some(id) = row["projectContext"]["id"].as_str() {
+        let current = db
+            .get("presentation", &format!("project:{id}"))?
+            .context("Project no longer available")?;
+        ensure!(
+            current["revision"] == p["projectRevision"]
+                && memory_key(&json!({"projectContext":current}), p)? == local,
+            "Project changed. Refresh the session folders first."
+        );
+    }
+    let global = p["global"] == true;
+    let key = if global {
+        "knowledge:preferences".to_string()
+    } else {
+        format!("knowledge:{local}")
+    };
+    let mut book = db
+        .get("presentation", &key)?
+        .unwrap_or_else(|| json!({"revision":0,"entries":[],"disabled":[]}));
+    let version = book["revision"].as_u64().context("Invalid notebook")?;
+    let action = p["action"].as_str().context("Choose an action")?;
+    let now = u64::try_from(now_ms())?;
+    let revision = &row["projectContext"]["revision"];
+    let mut entries = book["entries"]
+        .take()
+        .as_array()
+        .context("Invalid entries")?
+        .clone();
+    if action != "read" {
+        ensure!(
+            p["revision"] == version,
+            "Memory changed. Refresh before editing."
+        );
+        let index = entries.iter().position(|e| e["id"] == p["id"]);
+        match action {
+            "save" => {
+                let kind = p["kind"].as_str().context("Choose a category")?;
+                ensure!(
+                    matches!(
+                        kind,
+                        "Convention" | "Constraint" | "Implementation" | "Preference" | "Decision"
+                    ),
+                    "Unknown category"
+                );
+                ensure!(
+                    !global || (kind == "Preference" && p["confirmGlobal"] == true),
+                    "Confirm use in all projects"
+                );
+                let topic = text(p, "topic", 80)?.context("Name the topic")?;
+                let note = text(p, "note", 800)?.context("Enter a note")?;
+                let mut entry = json!({"kind":kind,"topic":topic,"note":note,"updated":now,"session":row["id"],"projectRevision":revision,"pinned":p["pinned"]==true});
+                if global {
+                    entry["session"] = Value::Null;
+                    entry["projectRevision"] = Value::Null;
+                } else {
+                    entry["why"] = json!(text(p, "why", 400)?);
+                    entry["rejected"] = json!(text(p, "rejected", 400)?);
+                    if let Some(path) = text(p, "path", 240)? {
+                        let digest = p["digest"].as_str().context("Choose a scanned file")?;
+                        ensure!(
+                            valid(&path)
+                                && digest.len() == 43
+                                && digest
+                                    .bytes()
+                                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')),
+                            "Invalid file reference"
+                        );
+                        entry["path"] = json!(path);
+                        entry["digest"] = json!(digest);
+                    }
+                }
+                if !p["expires"].is_null() {
+                    entry["expires"] = json!(
+                        p["expires"]
+                            .as_u64()
+                            .filter(|t| *t <= 253402300799999)
+                            .context("Choose an expiry")?
+                    );
+                }
+                if p["id"].is_null() {
+                    ensure!(entries.len() < 64, "Forget an entry first");
+                    entry["id"] = json!(uuid::Uuid::new_v4());
+                    entries.push(entry);
+                } else {
+                    let i = index.context("Entry removed")?;
+                    let mut old = entries.remove(i);
+                    entry["id"] = old["id"].clone();
+                    let mut history = old["history"]
+                        .take()
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default();
+                    history.push(old);
+                    entry["history"] =
+                        json!(history.into_iter().rev().take(4).rev().collect::<Vec<_>>());
+                    entries.push(entry);
+                }
+            }
+            "forget" => {
+                entries.remove(index.context("Entry removed")?);
+            }
+            "dismiss" => {
+                let key = p["fingerprint"].as_str().context("Missing suggestion")?;
+                ensure!(
+                    !global && key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()),
+                    "Invalid suggestion"
+                );
+                let mut dismissed = book["dismissed"]
+                    .take()
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                dismissed.push(json!(key));
+                book["dismissed"] = json!(
+                    dismissed
+                        .into_iter()
+                        .rev()
+                        .take(64)
+                        .rev()
+                        .collect::<Vec<_>>()
+                );
+            }
+            "settings" => {
+                let items = p["disabled"].as_array().context("Choose settings")?;
+                ensure!(
+                    items.len() <= 4
+                        && items.iter().all(|s| matches!(
+                            s.as_str(),
+                            Some("recall" | "suggestions" | "drift" | "activity")
+                        )),
+                    "Invalid setting"
+                );
+                book["disabled"] = json!(items);
+            }
+            _ => bail!("Unknown memory action"),
+        }
+        book["revision"] = json!(version.checked_add(1).context("Revision exhausted")?);
+    }
+    book["entries"] = json!(entries);
+    let bytes = serde_json::to_vec(&book)?.len();
+    ensure!(
+        matches!(action, "read" | "forget") || bytes <= 256 * 1024,
+        "Memory is full. Shorten or forget a note."
+    );
+    let query = text(p, "query", 256)?;
+    let disabled = |b: &Value| {
+        b["disabled"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|s| s == "recall"))
+    };
+    let local_key = format!("knowledge:{local}");
+    let allow = !disabled(&book)
+        && !disabled(
+            &db.get(
+                "presentation",
+                if global {
+                    &local_key
+                } else {
+                    "knowledge:preferences"
+                },
+            )?
+            .unwrap_or_default(),
+        );
+    for e in &mut entries {
+        e["expired"] = json!(e["expires"].as_u64().is_some_and(|t| t <= now));
+        e["stale"] = json!(!global && e["projectRevision"] != *revision);
+    }
+    for i in 0..entries.len() {
+        let e = &entries[i];
+        let conflict = entries.iter().any(|other| {
+            other["expired"] == false
+                && other["stale"] == false
+                && other["topic"].as_str().map(str::to_lowercase)
+                    == e["topic"].as_str().map(str::to_lowercase)
+                && other["note"] != e["note"]
+        });
+        entries[i]["conflict"] = json!(conflict);
+        entries[i]["eligible"] =
+            json!(!conflict && entries[i]["expired"] == false && entries[i]["stale"] == false);
+    }
+    let hits = if let Some(query) = query.filter(|_| allow) {
+        rank(&key, &entries, query)?
+    } else {
+        vec![]
+    };
+    if action != "read" {
+        db.put("presentation", &key, &book)?;
+    }
+    book["hits"] = json!(hits);
+    book["bytes"] = json!(bytes);
+    book["entries"] = json!(entries);
+    Ok(book)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    fn state() -> Result<Db> {
+        let db = Db::open(Path::new(":memory:"))?;
+        for (id, project, path) in [
+            ("a", "app", "one"),
+            ("b", "app", "one"),
+            ("c", "other", "one"),
+            ("d", "app", "two"),
+        ] {
+            if id != "d" {
+                db.put(
+                    "presentation",
+                    &format!("project:{project}"),
+                    &json!({"id":project,"revision":1,"folders":[{"id":"root","path":path}]}),
+                )?;
+            }
+            db.put("sessions",id,&json!({"lifecycle":"connected","projectContext":{"id":project,"revision":1,"folders":[{"id":"root","path":path}]}}))?;
+        }
+        Ok(db)
+    }
+    fn params() -> Value {
+        json!({"sessionId":"a","folderId":"root","projectRevision":1,"action":"save","revision":0,"kind":"Decision","topic":"Checkout retry","note":"Preserve basket","why":"Avoid loss","rejected":"Reset order","query":"basket"})
+    }
+    #[test]
+    fn scope_and_history() -> Result<()> {
+        let db = state()?;
+        let mut p = params();
+        let saved = knowledge(&db, &p)?;
+        assert_eq!(saved["hits"][0]["id"], saved["entries"][0]["id"]);
+        p["sessionId"] = json!("b");
+        assert!(knowledge(&db, &p).is_err());
+        p["action"] = json!("read");
+        assert_eq!(knowledge(&db, &p)?, saved);
+        p["sessionId"] = json!("d");
+        assert!(knowledge(&db, &p).is_err());
+        {
+            p["sessionId"] = json!("c");
+            assert_eq!(knowledge(&db, &p)?["entries"], json!([]));
+        }
+        let mut p = params();
+        p["id"] = saved["entries"][0]["id"].clone();
+        p["revision"] = json!(1);
+        p["note"] = json!("Keep cart");
+        let edited = knowledge(&db, &p)?;
+        assert_eq!(edited["entries"][0]["history"][0]["why"], "Avoid loss");
+        assert_eq!(edited["hits"], json!([]));
+        p["action"] = json!("forget");
+        p["revision"] = json!(2);
+        assert_eq!(knowledge(&db, &p)?["entries"], json!([]));
+        let mut row = db.get("sessions", "a")?.unwrap();
+        row["projectContext"]["revision"] = json!(2);
+        db.put("sessions", "a", &row)?;
+        p["action"] = json!("read");
+        assert!(knowledge(&db, &p).is_err());
+        Ok(())
+    }
+    #[test]
+    fn revoked_folder_blocks_even_applied_session() -> Result<()> {
+        let db = state()?;
+        let mut p = params();
+        knowledge(&db, &p)?;
+        db.put(
+            "presentation",
+            "project:app",
+            &json!({"id":"app","revision":2,"folders":[]}),
+        )?;
+        p["action"] = json!("read");
+        assert!(knowledge(&db, &p).is_err());
+        Ok(())
+    }
+    #[test]
+    fn earlier_revision_cannot_suppress_current_guidance() -> Result<()> {
+        let db = state()?;
+        let mut p = params();
+        knowledge(&db, &p)?;
+        let mut row = db.get("sessions", "a")?.unwrap();
+        row["projectContext"]["revision"] = json!(2);
+        db.put("sessions", "a", &row)?;
+        db.put("presentation", "project:app", &row["projectContext"])?;
+        p["projectRevision"] = json!(2);
+        p["revision"] = json!(1);
+        p["note"] = json!("Keep the basket");
+        let book = knowledge(&db, &p)?;
+        assert_eq!(book["entries"][0]["stale"], true);
+        assert_eq!(book["hits"][0]["id"], book["entries"][1]["id"]);
+        Ok(())
+    }
+    #[test]
+    fn conflict_and_expiry() -> Result<()> {
+        let db = state()?;
+        let mut p = params();
+        knowledge(&db, &p)?;
+        p["revision"] = json!(1);
+        p["note"] = json!("Empty basket");
+        let both = knowledge(&db, &p)?;
+        assert_eq!(both["hits"], json!([]));
+        assert_eq!(both["entries"][0]["conflict"], true);
+        p["id"] = both["entries"][1]["id"].clone();
+        p["revision"] = json!(2);
+        p["expires"] = json!(1);
+        assert_eq!(
+            knowledge(&db, &p)?["hits"][0]["id"],
+            both["entries"][0]["id"]
+        );
+        Ok(())
+    }
+    #[test]
+    fn only_explicit_preferences_cross_projects() -> Result<()> {
+        let db = state()?;
+        let mut p = params();
+        p["global"] = json!(true);
+        assert!(knowledge(&db, &p).is_err());
+        p["kind"] = json!("Preference");
+        assert!(knowledge(&db, &p).is_err());
+        p["confirmGlobal"] = json!(true);
+        knowledge(&db, &p)?;
+        p["sessionId"] = json!("c");
+        p["action"] = json!("read");
+        let result = knowledge(&db, &p)?;
+        assert_eq!(result["entries"][0]["session"], Value::Null);
+        assert!(!result.to_string().contains("Avoid loss"));
+        assert_eq!(result["hits"].as_array().unwrap().len(), 1);
+        let mut settings = params();
+        settings["sessionId"] = json!("c");
+        settings["action"] = json!("settings");
+        settings["disabled"] = json!(["recall"]);
+        knowledge(&db, &settings)?;
+        assert_eq!(knowledge(&db, &p)?["hits"], json!([]));
+        Ok(())
+    }
+}

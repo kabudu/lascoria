@@ -5505,6 +5505,7 @@ export function App() {
           ))}
         {modal === 'architecture' && session && (
           <Architecture
+            living={status.features?.includes('livingWorkspace')}
             initialFolder={mapFolder}
             editorError={editorError}
             turn={task?.turnId ?? undefined}

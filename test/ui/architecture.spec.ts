@@ -6,11 +6,18 @@ for (const width of [1440, 640, 1024, 480]) {
     await page.addInitScript(() => {
       const dense = innerWidth === 1024 || innerWidth === 480;
       let memory: any = { revision: 0, pins: [], decisions: [] };
+      const books: any[] = [0, 1].map(() => ({
+        revision: 0,
+        entries: [],
+        disabled: [],
+        hits: [],
+        bytes: 128,
+      }));
       const status = {
         pid: 1,
         appVersion: '0.9.1',
         version: 'e1:1',
-        features: ['architecture', 'taskWorkspaces'],
+        features: ['architecture', 'taskWorkspaces', 'livingWorkspace'],
         commands: [],
         sessions: [
           {
@@ -26,6 +33,14 @@ for (const width of [1440, 640, 1024, 480]) {
               userInputs: [],
               turns: [{ turnId: 't1', terminal: 'completed' }],
               items: [
+                ...['t1', 't2'].map((turnId) => ({
+                  kind: 'userMessage',
+                  turnId,
+                  itemId: 'p' + turnId,
+                  status: 'completed',
+                  text: 'Always include a test',
+                  revision: 1,
+                })),
                 {
                   kind: 'agentMessage',
                   status: 'completed',
@@ -62,6 +77,28 @@ for (const width of [1440, 640, 1024, 480]) {
               },
             };
           if (a?.operation === 'review/list') return { artifacts: [], evidence: [] };
+          if (a?.operation === 'architecture/knowledge') {
+            const { action, global, revision, ...fields } = a.params;
+            const book = books[Number(global)];
+            if (action !== 'read') {
+              if (book.revision !== revision) throw Error();
+              ++book.revision;
+              if (action === 'save')
+                book.entries = [
+                  {
+                    ...fields,
+                    id: 'note1',
+                    eligible: true,
+                    updated: 1700001000000,
+                    session: global ? null : 's1',
+                  },
+                ];
+              if (action === 'dismiss') book.dismissed = [fields.fingerprint];
+              if (action === 'forget') book.entries = [];
+              if (action === 'settings') book.disabled = fields.disabled;
+            }
+            return structuredClone(book);
+          }
           if (a?.operation === 'architecture/memory') return memory;
           if (a?.operation === 'architecture/save') {
             if ((window as any).conflict) {
@@ -135,6 +172,49 @@ for (const width of [1440, 640, 1024, 480]) {
     await page.getByRole('button', { name: 'Select auth/login.ts' }).click();
     const arch = page.locator('.architecture');
     await expect(arch.getByText('Files changed since check')).toBeVisible();
+    const notes = arch.locator('.knowledge');
+    await notes.getByText('Session memory').click();
+    await notes.getByText('Review preference').click();
+    await expect(notes.getByRole('textbox', { name: 'Note', exact: true })).toHaveValue(
+      'Always include a test',
+    );
+    await notes.getByText('Cancel').click();
+    await notes.getByText('Dismiss', { exact: true }).click();
+    await expect(notes.getByText('Repeated instruction', { exact: true })).toHaveCount(0);
+    await notes.getByText('Add note').click();
+    await notes.getByLabel('Category').selectOption('Decision');
+    await notes.getByLabel('Topic').fill('Authentication');
+    await notes
+      .getByRole('textbox', { name: 'Note', exact: true })
+      .fill('Use the system keychain.');
+    await notes.getByLabel('Reason').fill('Keep credentials out of the workspace.');
+    await notes.getByLabel('Watch a selected file').selectOption('auth/login.ts');
+    await notes.getByRole('switch', { name: 'Pin note' }).click();
+    await notes.getByText('Save note').click();
+    await notes.getByText('Include', { exact: true }).click();
+    await notes.getByText('Preview Markdown').click();
+    await expect(notes.getByLabel('Review selected notes')).toHaveValue(/## Authentication/);
+
+    await notes.getByText('Review draft').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath('notes.png') });
+    expect(await notes.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    const auditNotes = await new AxeBuilder({ page })
+      .include('.knowledge')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
+      .analyze();
+    expect(auditNotes.violations.map((v) => [v.id, v.nodes.map((n) => n.target)])).toEqual([]);
+    await notes.getByText('Forget…').click();
+    await notes.getByText('Forget note').click();
+    await expect(notes.getByText('Authentication', { exact: true })).toHaveCount(0);
+    await notes.getByLabel('Scope').selectOption('1');
+    await notes.getByText('Add preference').click();
+    await notes.getByLabel('Topic').fill('Style');
+    await notes.getByRole('textbox', { name: 'Note', exact: true }).fill('Prefer short summaries');
+    await expect(notes.getByText('Save note')).toBeDisabled();
+    await notes.getByRole('switch', { name: /Share this preference/ }).click();
+    await notes.getByText('Save note').click();
+    await expect(notes.getByText('Style', { exact: true })).toBeVisible();
+    await notes.getByText('Session memory').click();
     await arch.getByRole('button', { name: 'Read auth/login.ts' }).click();
     await arch.getByLabel('Compare connected file').selectOption('ui/session.tsx');
     await expect(arch.locator('.source-lines')).toHaveCount(2);

@@ -59,13 +59,24 @@ function Pane({
     if (start) move(Math.floor((start - 1) / pageSize));
   }, [start]);
   useEffect(() => {
+    if (ref.current) ref.current.scrollTop = 0;
+  }, [page]);
+  useEffect(() => {
     const box = ref.current;
     if (box) {
-      box.scrollTop = 0;
       const target = box.querySelector<HTMLElement>('[aria-pressed=true]');
-      if (target) box.scrollTop = Math.max(0, target.offsetTop - 40);
+      if (target) {
+        const bounds = box.getBoundingClientRect(),
+          line = target.getBoundingClientRect();
+        if (line.top < bounds.top || line.bottom > bounds.bottom)
+          box.scrollTop += line.top - bounds.top - 40;
+      }
     }
   }, [start, page]);
+  const rendered = useMemo(
+    () => file.lines.slice(page * pageSize, (page + 1) * pageSize).map(highlight),
+    [file, page],
+  );
   return (
     <section className="source-pane">
       <strong>{file.path}</strong>
@@ -76,7 +87,7 @@ function Pane({
         role="region"
         aria-label={'Source for ' + file.path}
       >
-        {file.lines.slice(page * pageSize, (page + 1) * pageSize).map((text, i) => {
+        {rendered.map((text, i) => {
           const n = page * pageSize + i + 1;
           return (
             <div key={n} className="source-line">
@@ -87,7 +98,7 @@ function Pane({
               >
                 {n}
               </button>
-              <code>{highlight(text)}</code>
+              <code>{text}</code>
             </div>
           );
         })}
@@ -130,13 +141,18 @@ export function SourceDesk({
   const [hit, select] = useState<Hit & { end: number }>({ path, line: 1, end: 1 });
   const [intent, act] = useState('Explain');
   const [symbol, find] = useState('');
-  const links = nodes.filter(
-    (n) =>
-      n.digest &&
-      n.path !== path &&
-      (n.links.some((l) => l.path === path) ||
-        nodes.find((f) => f.path === path)?.links.some((l) => l.path === n.path)),
-  );
+  const links = useMemo(() => {
+    const outgoing = new Set(nodes.find((n) => n.path === path)?.links.map((l) => l.path));
+    return nodes.filter(
+      (n) =>
+        n.digest &&
+        n.path !== path &&
+        (outgoing.has(n.path) || n.links.some((l) => l.path === path)),
+    );
+  }, [nodes, path]);
+  useEffect(() => {
+    if (other && !links.some((n) => n.path === other)) pair('');
+  }, [links, other]);
   const relation =
     other &&
     [path, other]
@@ -278,7 +294,7 @@ export function SourceDesk({
             ))}
           </div>
           <small>Select a line number. Shift-click another to extend.</small>
-          <div className="arch-actions">
+          <div className="arch-actions source-request">
             <select
               aria-label="Request for Muse"
               value={intent}

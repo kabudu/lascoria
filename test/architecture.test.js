@@ -182,6 +182,28 @@ test(
     await assert.rejects(local({ projectRevision: 0 }));
     await assert.rejects(local(scope(2)));
     const before = model.requests.length;
+    const notes = (i, patch = {}) =>
+      request(directory, 'architecture/knowledge', { ...scope(i), action: 'read', ...patch });
+    const change = {
+      action: 'save',
+      kind: 'Constraint',
+      topic: 'Authentication',
+      note: 'Use the system keychain',
+      path: source.path,
+      digest: source.digest,
+      revision: 0,
+    };
+    const book = await notes(0, change);
+    assert.equal(book.entries[0].session, ids[0]);
+    assert.equal((await notes(1, { query: 'keychain' })).hits[0].id, book.entries[0].id);
+    assert.deepEqual((await notes(2, { folderId: folders[1].id })).entries, []);
+    await assert.rejects(notes(1, change));
+    await assert.rejects(notes(1, { projectRevision: 0 }));
+    assert.equal(
+      (await notes(2, { action: 'forget', revision: 1, id: book.entries[0].id })).entries.length,
+      0,
+    );
+    assert.deepEqual((await notes(0, { query: 'keychain' })).hits, []);
     await request(directory, 'architecture/save', {
       ...scope(0),
       pins: ['shared.ts'],

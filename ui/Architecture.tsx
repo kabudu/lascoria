@@ -1,3 +1,4 @@
+import { ProjectKnowledge } from './ProjectKnowledge';
 import { SourceDesk } from './SourceDesk';
 import { useState, useEffect, useRef } from 'react';
 import { request } from './api';
@@ -11,6 +12,7 @@ import type { OverlapScan } from './TaskHandoffs';
 import { ArchitectureHistory, CheckState, type Snapshot } from './ArchitectureHistory';
 import { ArchitectureReferences } from './ArchitectureReferences';
 type Props = {
+  living?: boolean;
   initialFolder?: string;
   editorError?: string;
   turn?: string;
@@ -56,7 +58,7 @@ export function Architecture(props: Props) {
       {props.editorError && <p role="alert">{props.editorError}</p>}
       <MapView
         {...props}
-        key={JSON.stringify([folder, props.session.projectContext?.revision])}
+        key={JSON.stringify([props.session.id, folder, props.session.projectContext?.revision])}
         folder={folder}
       />
     </section>
@@ -64,6 +66,7 @@ export function Architecture(props: Props) {
 }
 
 function MapView({
+  living,
   turn,
   session,
   draft,
@@ -445,6 +448,18 @@ function MapView({
                 </button>
               </div>
             ))}
+            {living && (
+              <ProjectKnowledge
+                session={session}
+                folder={folder}
+                nodes={nodes}
+                selected={selected}
+                append={append}
+                draft={draft}
+                isolate={isolate}
+                blocked={busy || error || needsScan}
+              />
+            )}
             <ArchitectureMemory
               sessionId={session.id}
               folderId={folder}

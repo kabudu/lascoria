@@ -14,6 +14,8 @@ use std::{
 use tokio::sync::Semaphore;
 
 mod history;
+mod knowledge;
+pub(crate) use knowledge::knowledge;
 mod source;
 pub(crate) use source::source;
 // One active scan and one waiting request for a folder or revision switch.
