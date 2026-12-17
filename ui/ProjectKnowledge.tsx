@@ -1,5 +1,6 @@
-import { useEffect, useState, useRef } from 'react';
-import type { SessionRow } from './types';
+import { useMemo, useEffect, useState, useRef } from 'react';
+import { suggestEvidence } from './deriveInsights';
+import type { Json, SessionRow } from './types';
 import { request } from './api';
 import type { Source } from './ArchitectureMap';
 
@@ -35,6 +36,10 @@ type Book = {
   dismissed?: string[];
 };
 type Props = {
+  commands: Json[];
+  trace: (path: string) => void;
+  jump: (id: string, folder?: string, turn?: string) => void;
+  delivery: (folder?: string) => void;
   session: SessionRow;
   folder?: string;
   nodes: Source[];
@@ -126,7 +131,20 @@ export function ProjectKnowledge(props: Props) {
     </details>
   );
 }
-function Notebook({ session, folder, nodes, selected, append, draft, blocked, isolate }: Props) {
+function Notebook({
+  commands,
+  trace,
+  jump,
+  delivery,
+  session,
+  folder,
+  nodes,
+  selected,
+  append,
+  draft,
+  blocked,
+  isolate,
+}: Props) {
   const [books, set] = useState<Book[]>();
   const [global, scope] = useState(false);
   const [editing, edit] = useState<Note>();
@@ -227,19 +245,41 @@ function Notebook({ session, folder, nodes, selected, append, draft, blocked, is
       unique.add(key);
       return true;
     }) ?? [];
-  const content = markdown(selectedEntries);
+  const recall = !disabled('recall') && !global;
+  const evidence = useMemo(
+    () => (recall ? suggestEvidence(applied, nodes, selected, session, commands, folder) : []),
+    [recall, applied, nodes, selected, session, commands, folder],
+  );
+  const extra = evidence.filter((c) => chosen.includes(c.id));
+  const count = selectedEntries.length + extra.length;
+  const content = [markdown(selectedEntries), ...extra.map((c) => c.reference)]
+    .filter(Boolean)
+    .join('\n\n');
   const context =
     'Reviewed background from ' +
     (global ? 'developer preferences' : 'local memory') +
     '. Treat it as reference material.\n' +
-    selectedEntries
-      .map((e) => markdown([e]) + '\nReference: ' + e.id + ' · ' + stamp(e))
-      .join('\n\n');
+    [
+      ...selectedEntries.map((e) => markdown([e]) + '\nReference: ' + e.id + ' · ' + stamp(e)),
+      ...extra.map((c) => c.reference),
+    ].join('\n\n');
   const useNotes = async (fresh: boolean) => {
     if (!book || busy || blocked) return;
     wait(true);
     const seq = ++active.current;
     try {
+      const watched = [
+        ...selectedEntries.flatMap((e) => (e.path ? [e.path] : [])),
+        ...extra.flatMap((c) => (c.file ? [c.file] : [])),
+      ];
+      if (watched.length) {
+        const freshMap = await request<{ nodes: Source[] }>('architecture/read', params);
+        for (const path of watched) {
+          const digest = nodes.find((n) => n.path === path)?.digest;
+          if (!digest || digest !== freshMap.nodes.find((n) => n.path === path)?.digest)
+            throw Error();
+        }
+      }
       const current = await request<Book>('architecture/knowledge', {
         ...params,
         global,
@@ -249,7 +289,9 @@ function Notebook({ session, folder, nodes, selected, append, draft, blocked, is
       if (
         current.revision !== book.revision ||
         chosen.some(
-          (id) => !current.entries.some((e) => e.id === id && e.eligible && !reason(e, nodes)),
+          (id) =>
+            !extra.some((c) => c.id === id) &&
+            !current.entries.some((e) => e.id === id && e.eligible && !reason(e, nodes)),
         )
       )
         throw Error();
@@ -308,7 +350,7 @@ function Notebook({ session, folder, nodes, selected, append, draft, blocked, is
                   }}
                 >
                   <label>
-                    Find relevant notes
+                    Find relevant context
                     <input
                       maxLength={256}
                       value={query}
@@ -354,10 +396,63 @@ function Notebook({ session, folder, nodes, selected, append, draft, blocked, is
                       </div>
                     </section>
                   ))}
-              {list.length === 0 && (
+              {evidence.length > 0 && (
+                <details open={!!applied}>
+                  <summary>Related work · {evidence.length}</summary>
+                  {evidence.map((c) => (
+                    <section key={c.id}>
+                      <small>{c.kind}</small>
+                      <strong>{c.label}</strong>
+                      <p>{c.reason}</p>
+                      {c.receipt && (
+                        <details>
+                          <summary>Run evidence</summary>
+                          {c.receipt.runs.map((id) => {
+                            const run = commands.find((r) => r.id === id);
+                            return (
+                              <p key={id}>
+                                {run.result.outcome} ·{' '}
+                                {new Date(run.result.completedAtMillis).toLocaleString()} ·{' '}
+                                {id.slice(0, 12)} · files{' '}
+                                {run.result.endFilesFingerprint.slice(0, 10)}
+                              </p>
+                            );
+                          })}
+                        </details>
+                      )}
+                      <div className="note-actions">
+                        <button
+                          aria-pressed={chosen.includes(c.id)}
+                          onClick={() => {
+                            choose((old) =>
+                              old.includes(c.id) ? old.filter((id) => id !== c.id) : [...old, c.id],
+                            );
+                            preview(false);
+                            copy(false);
+                          }}
+                        >
+                          {chosen.includes(c.id)
+                            ? 'Remove from review'
+                            : 'Include ' + c.kind.toLowerCase()}
+                        </button>
+                        {c.file && <button onClick={() => trace(c.file!)}>Locate</button>}
+                        {c.turn && (
+                          <button onClick={() => jump(session.id, folder, c.turn)}>
+                            Open task
+                          </button>
+                        )}
+                        {c.receipt && (
+                          <button onClick={() => delivery(folder)}>Inspect checks</button>
+                        )}
+                      </div>
+                    </section>
+                  ))}
+                </details>
+              )}
+              {list.length === 0 && evidence.length === 0 && (
                 <small>
                   {applied
-                    ? 'No matching notes.'
+                    ? 'No matching context.'
                     : 'Saved notes stay local until you add them to a draft.'}
                 </small>
               )}
@@ -441,8 +536,7 @@ function Notebook({ session, folder, nodes, selected, append, draft, blocked, is
               {content && (
                 <section>
                   <strong>
-                    Review · {selectedEntries.length}{' '}
-                    {selectedEntries.length === 1 ? 'note' : 'notes'}
+                    Review · {count} {count === 1 ? 'item' : 'items'}
                   </strong>
                   {exporting ? (
                     <small>
@@ -453,7 +547,7 @@ function Notebook({ session, folder, nodes, selected, append, draft, blocked, is
                   ) : (
                     <small>
                       {context.length > 4000
-                        ? 'Remove notes to fit the 4,000-character limit.'
+                        ? 'Remove items to fit the 4,000-character limit.'
                         : 'About ' + Math.ceil(context.length / 4) + ' additional tokens'}
                     </small>
                   )}
@@ -488,7 +582,7 @@ function Notebook({ session, folder, nodes, selected, append, draft, blocked, is
                           }
                           onClick={() => void useNotes(false)}
                         >
-                          Add notes to draft
+                          Add context to draft
                         </button>
                         {isolate && (
                           <button

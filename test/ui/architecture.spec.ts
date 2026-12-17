@@ -172,6 +172,12 @@ for (const width of [1440, 640, 1024, 480]) {
     await page.getByRole('button', { name: 'Select auth/login.ts' }).click();
     const arch = page.locator('.architecture');
     await expect(arch.getByText('Files changed since check')).toBeVisible();
+    const impact = arch.locator('.impact-preview');
+    await impact.getByText('Preview change impact').click();
+    await expect(impact.getByText(/files in scope/)).toBeVisible();
+    if (width === 1440 || width === 640)
+      await expect(impact).toContainText('ui/session.tsx:4 → auth/login.ts');
+    await impact.getByText('Preview change impact').click();
     const notes = arch.locator('.knowledge');
     await notes.getByText('Session memory').click();
     await notes.getByText('Review preference').click();
@@ -192,6 +198,15 @@ for (const width of [1440, 640, 1024, 480]) {
     await notes.getByRole('switch', { name: 'Pin note' }).click();
     await notes.getByText('Save note').click();
     await notes.getByText('Include', { exact: true }).click();
+    await notes.getByText(/Related work/).click();
+    await notes.getByText('Include file').click();
+    await expect(notes.getByLabel('Review selected notes')).toHaveValue(/File ui\/session.tsx/);
+    await notes
+      .locator('details')
+      .filter({ hasText: 'Related work' })
+      .getByText('Remove from review')
+      .click();
+    await expect(notes.getByLabel('Review selected notes')).not.toHaveValue(/File ui\/session.tsx/);
     await notes.getByText('Preview Markdown').click();
     await expect(notes.getByLabel('Review selected notes')).toHaveValue(/## Authentication/);
 
@@ -401,11 +416,23 @@ for (const width of [1440, 640, 1024, 480]) {
     await expect(page.locator('#message')).toHaveValue(
       /^Original draft\n\nExplain[\s\S]*auth\/login.ts/,
     );
-    if (width === 1440) {
+    if (width === 640) {
       await button.click();
       await page.getByRole('button', { name: 'Select auth/login.ts' }).click();
       await page.getByRole('button', { name: 'Prepare isolated session…' }).click();
       await expect(page.getByLabel('Initial task')).toHaveValue(/auth\/login.ts/);
+    }
+    if (width === 1440) {
+      await button.click();
+      await page.getByRole('button', { name: 'Select auth/login.ts' }).click();
+      await notes.getByText('Session memory').click();
+      await notes.getByText(/Related work/).click();
+      await notes.getByText('Include file').click();
+      await expect(notes.getByText(/additional tokens/)).toBeVisible();
+      await notes.getByText('New session…').click();
+      await expect(page.getByLabel('Initial task')).toHaveValue(/File ui\/session.tsx/);
+      await page.getByLabel('Initial task').fill('Review the session view.');
+      await expect(page.getByLabel('Initial task')).toHaveValue('Review the session view.');
       await expect(page.getByRole('button', { name: 'Start session and send' })).toBeVisible();
       await expect(page.locator('[name=isolated]')).toBeChecked();
       await expect(page.locator('[name=isolated]')).toBeDisabled();

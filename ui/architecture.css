@@ -636,3 +636,26 @@ dialog.architecture-dialog {
   border: 0;
   padding-inline: 0;
 }
+.arch-grid aside details.impact-preview > div {
+  gap: 12px;
+  font-size: 0.85rem;
+}
+.impact-preview section {
+  display: grid;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.impact-preview p {
+  margin: 0;
+  line-height: 1.5;
+}
+.impact-preview section button {
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+  color: var(--accent);
+  font-size: 0.85rem;
+}

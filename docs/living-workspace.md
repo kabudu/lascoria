@@ -16,7 +16,7 @@ Test with two independent projects plus a third unrelated project. Include a sha
 - [x] 01 Project memory persists conventions, constraints and implementation context across sessions.
 - [x] 02 Repeated developer instructions yield opt-in project or global preferences with dismissal.
 - [x] 03 Decision history retains rationale, revisions and rejected alternatives.
-- [ ] 04 Recognise repeated failures and link to a verified recovery or an unsuccessful attempt.
+- [x] 04 Recognise repeated failures and link to a verified recovery or an unsuccessful attempt.
 - [x] 05 Edit, pin, expire, forget and export memories, flag stale and conflicting entries.
 
 ### Coordination
@@ -34,11 +34,11 @@ Test with two independent projects plus a third unrelated project. Include a sha
 - [ ] 15 Back and forward preserve locations and handle stale targets.
 
 ### Context
-- [ ] 16 Rank relevant files, decisions, earlier tasks and fixes with reasons.
-- [ ] 17 Preview and remove individual recommendations before drafting.
+- [x] 16 Rank relevant files, decisions, earlier tasks and fixes with reasons.
+- [x] 17 Preview and remove individual recommendations before drafting.
 - [ ] 18 Bound additional context and surface estimated tokens separately from provider usage.
 - [ ] 19 Deduplicate and exclude superseded context before composing.
-- [ ] 20 Open a fresh session with an editable summary linked to prior evidence.
+- [x] 20 Open a fresh session with an editable summary linked to prior evidence.
 
 ### Awareness
 - [ ] 21 Show material changes since last visit, suppress empty summaries.
@@ -52,7 +52,7 @@ Test with two independent projects plus a third unrelated project. Include a sha
 - [x] 27 Jump to definitions and references with explicit coverage limits.
 - [x] 28 Open connected files side by side and explain the link.
 - [x] 29 Select lines to explain, investigate, refactor or test in a reviewed Muse draft.
-- [ ] 30 Preview the impact of proposed changes across components before acceptance.
+- [x] 30 Preview the impact of proposed changes across components before acceptance.
 
 ### Trust
 - [x] 31 Show source, time and applicable revision for each memory.
@@ -72,6 +72,8 @@ Test with two independent projects plus a third unrelated project. Include a sha
 - [ ] Repository checks, local CI and hosted CI at reviewed head. Draft PR only.
 
 ## Evidence and dependency refresh
+
+- 04, 16, 17, 20 and 30. The controlled workflow observed two failures followed by a stable pass on changed files. The UI labels correlation without claiming causation. Separate fixtures excluded unrelated, duplicate and unstable results. Five browser checks passed with dependency paths, inclusion/removal of linked context, visible token estimate, editable new-session prompt and the original isolated-session flow. Bounds and stale-context tests remain in progress.
 
 - 01 to 03, 05, 31 and 33. The Rust supervisor uses Mnemara Core 0.6.0 for local term ranking with SQLite as the single storage layer. Five Rust tests cover edits, revision history (four previous versions), stale and conflicting records, expiry, explicit global preferences, revoked folder access and deletion. A controlled three-session Muse 1.5.0 test confirmed cross-session recall, sibling folder isolation, stale write rejection and forgetting without model calls. Browser fixtures exercised review and dismissal of repeated instructions, explicit preference confirmation, pinning, source selection, Markdown preview and forgetting in light and dark layouts at 480, 640, 1024 and 1440 px. Native clipboard and live acceptance remain open.
 - First Neon static review covered source, canvas locations, memory and the browser worker. Fixed stale conflicts, source scroll jumps, repeated link searches, unstable action spacing, duplicate view submission, pipe termination and URL guards. Controlled macOS browser preview and clean replay passed. A Windows hosted preview startup timeout is under investigation. Final full review remains open.

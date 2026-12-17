@@ -1,3 +1,4 @@
+import { ImpactPreview, impact } from './ImpactPreview';
 import { ProjectKnowledge } from './ProjectKnowledge';
 import { SourceDesk } from './SourceDesk';
 import { useState, useEffect, useRef } from 'react';
@@ -195,16 +196,7 @@ function MapView({
     if (!groups.has(group)) groups.set(group, []);
     groups.get(group)!.push(node);
   }
-  const incoming = new Map<string, string[]>();
-  for (const node of nodes)
-    for (const link of node.links) {
-      if (!incoming.has(link.path)) incoming.set(link.path, []);
-      incoming.get(link.path)!.push(node.path);
-    }
-  // Set iteration visits newly discovered paths exactly once, including cycles.
-  const affected = new Set(selected);
-  for (const path of affected)
-    for (const dependent of incoming.get(path) ?? []) affected.add(dependent);
+  const { affected } = impact(nodes, selected);
   const related = nodes.filter((n) => affected.has(n.path) && !selected.includes(n.path));
   const tests = related.filter((n) =>
     /(^|\/)(__tests__|tests?|spec)\/|\.(test|spec)\.|_test\./i.test(n.path),
@@ -409,6 +401,9 @@ function MapView({
             ) : (
               <CheckState snapshot={snapshot} />
             )}
+            {living && (
+              <ImpactPreview nodes={nodes} selected={selected} trace={trace} partial={partial} />
+            )}
             <ArchitectureReferences turn={turn} session={session} nodes={nodes} trace={trace} />
             {!!tests.length && (
               <details className="arch-references">
@@ -450,6 +445,10 @@ function MapView({
             ))}
             {living && (
               <ProjectKnowledge
+                commands={commands}
+                trace={trace}
+                jump={jump}
+                delivery={delivery}
                 session={session}
                 folder={folder}
                 nodes={nodes}

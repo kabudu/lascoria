@@ -1,5 +1,5 @@
 import test from 'node:test';
-import { insights, revisionInsight } from '../ui/deriveInsights.ts';
+import { insights, revisionInsight, recoveries, suggestEvidence } from '../ui/deriveInsights.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, realpath, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -269,10 +269,59 @@ test(
     const regression = insights(await status()).find((i) => i.kind === 'regression');
     assert.deepEqual(regression?.runs, ['check-fail', 'check-pass']);
     assert.equal(regression.targets[0].folderId, folders[0].id);
+    await verify('check-fail-again', 'failed');
+    const results = async () => recoveries((await status()).commands, row, folders[0].id);
+    assert.equal((await results())[0]?.status, 'failed');
     await writeFile(join(row.workspace, 'shared.ts'), 'export const key=4;\n');
     await verify('check-fixed', 'passed');
     assert.deepEqual(insights(await status()), []);
+    assert.deepEqual((await results())[0].runs, ['check-fixed', 'check-fail-again', 'check-fail']);
+    assert.equal((await results())[0].status, 'recovered');
+    assert.deepEqual(recoveries((await status()).commands, row, folders[1].id), []);
     assert.equal(model.requests.length, before);
     assert.equal(await readFile(join(repos.app, 'shared.ts'), 'utf8'), 'export const key=1;\n');
   },
 );
+
+test('Evidence recommendations exclude unrelated activity, unstable checks and duplicate task titles', () => {
+  const session = {
+    id: 'current',
+    state: {
+      turns: ['a', 'b', 'c'].map((turnId) => ({ turnId, terminal: 'completed' })),
+      items: ['a', 'b', 'c'].map((turnId) => ({
+        turnId,
+        kind: 'userMessage',
+        text: turnId === 'c' ? 'Login private' : 'Login test',
+        sourceSessionId: turnId === 'c' ? 'unrelated' : undefined,
+      })),
+    },
+  };
+  const run = (id, passed, time) => ({
+    sessionId: 'current',
+    operation: 'workspace/run',
+    id,
+    status: 'applied',
+    params: { command: 'check login --private' },
+    result: {
+      startedAtMillis: time,
+      completedAtMillis: time + 1,
+      contentUnchanged: true,
+      outcome: passed ? 'passed' : 'failed',
+      exitCode: passed ? 0 : 1,
+      endFilesFingerprint: id,
+    },
+  });
+  const commands = [run('new', true, 5), run('old', false, 1)];
+  const evidence = suggestEvidence('Login', [], [], session, commands);
+  assert.equal(evidence.filter((e) => e.turn).length, 1);
+  assert.equal(evidence[0].receipt.status, 'recovered');
+  assert.ok(!JSON.stringify(evidence.map((e) => e.reference)).includes('private'));
+  commands[0].result.contentUnchanged = false;
+  assert.deepEqual(recoveries(commands, session), []);
+  commands[0].result.contentUnchanged = true;
+  commands[0].result.startedAtMillis = 1;
+  assert.deepEqual(recoveries(commands, session), []);
+  commands[0].result.startedAtMillis = 5;
+  commands[0].sessionId = 'other';
+  assert.deepEqual(recoveries(commands, session), []);
+});
