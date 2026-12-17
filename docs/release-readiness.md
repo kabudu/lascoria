@@ -4,8 +4,9 @@ Updated 8 November 2026, after v0.3.0. This is the consolidated product/release 
 
 ## Living Workspace
 
-- [ ] Complete the [35-item Living Workspace checklist](living-workspace.md) and verify cross-project boundaries, resource limits, desktop acceptance and the dependency refresh.
-- [ ] Resolve independent review findings and verify the reviewed revision locally and on all hosted platforms.
+- [x] Complete the [35-item Living Workspace checklist](living-workspace.md) and verify cross-project boundaries, resource limits, desktop acceptance and the dependency refresh.
+- [x] Resolve independent review findings and verify [PR #61](https://github.com/kabudu/lascoria/pull/61) locally and on all hosted platforms.
+- [x] Prepare v0.13.0 manifests, changelog and [release notes](releases/v0.13.0.md). Track signed builds and public updater verification in the release PR.
 
 ## Autonomous Missions
 

@@ -69,7 +69,7 @@ Test with two independent projects plus a third unrelated project. Include a sha
 - [x] Security review of authority, content handling, retention, concurrency and replay.
 - [x] Performance comparison with matched workloads, including latency, idle CPU, memory, disk and context costs.
 - [x] Antigravity Neon review, findings resolved and retested.
-The [draft PR validation checklist](https://github.com/kabudu/lascoria/pull/61) tracks repository checks, local CI and hosted CI against the exact reviewed commit.
+The [PR validation checklist](https://github.com/kabudu/lascoria/pull/61) tracks repository checks, local CI and hosted CI against the exact reviewed commit.
 
 ## Evidence and dependency refresh
 

@@ -4,6 +4,8 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+## 0.13.0 - 2026-12-17
+
 - See active projects together, follow work that needs attention and save canvas views.
 - Link project missions to a shared outcome with prerequisites and limits on new starts.
 - Read connected source files side by side and preview which components a proposed change may affect.
