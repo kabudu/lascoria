@@ -93,6 +93,14 @@ for (const width of [1440, 640, 1024, 480]) {
                     session: global ? null : 's1',
                   },
                 ];
+              if (action === 'visit') {
+                book.visit = { at: Date.now(), files: fields.files };
+                book.activityBytes = 128;
+              }
+              if (action === 'clearActivity') {
+                delete book.visit;
+                book.activityBytes = 0;
+              }
               if (action === 'dismiss') book.dismissed = [fields.fingerprint];
               if (action === 'forget') book.entries = [];
               if (action === 'settings') book.disabled = fields.disabled;
@@ -137,7 +145,7 @@ for (const width of [1440, 640, 1024, 480]) {
               nodes: [
                 {
                   path: 'auth/login.ts',
-                  digest: 'login',
+                  digest: (window as any).changedFile ? 'changed' : 'login',
                   changed: true,
                   links: dense ? [{ path: 'core/session.ts', line: 2 }] : [],
                 },
@@ -218,6 +226,32 @@ for (const width of [1440, 640, 1024, 480]) {
       .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
       .analyze();
     expect(auditNotes.violations.map((v) => [v.id, v.nodes.map((n) => n.target)])).toEqual([]);
+    if (width === 1440) {
+      await notes.getByText('Activity timeline').click();
+      await notes.getByRole('button', { name: /Decision · Authentication/ }).click();
+      await expect(notes.locator('#memory-note1')).toBeFocused();
+      await notes.getByText('Mark as reviewed').click();
+      await expect(notes.getByText(/^Reviewed [0-9]/)).toBeVisible();
+      await expect(notes.getByText('Since your last review')).toHaveCount(0);
+      await page.evaluate(() => {
+        (window as any).changedFile = true;
+      });
+      await arch.getByRole('button', { name: 'Refresh', exact: true }).click();
+      await expect(notes.getByText(/File changed. Check/)).toBeVisible();
+      await expect(notes.getByText('Include', { exact: true })).toHaveCount(0);
+      await notes.getByText('Since your last review').click();
+      await expect(notes.getByText('Changed · auth/login.ts')).toBeVisible();
+      await notes.getByText('Memory settings').click();
+      await notes.getByRole('button', { name: /Clear comparison/ }).click();
+      await expect(notes.getByText('Since your last review')).toHaveCount(0);
+      await notes.getByRole('switch', { name: 'Show recent activity' }).click();
+      await expect(notes.getByText('Activity timeline')).toHaveCount(0);
+      await page.evaluate(() => {
+        (window as any).changedFile = false;
+      });
+      await arch.getByRole('button', { name: 'Refresh', exact: true }).click();
+      await expect(notes.getByText('Include', { exact: true })).toBeVisible();
+    }
     await notes.getByText('Forget…').click();
     await notes.getByText('Forget note').click();
     await expect(notes.getByText('Authentication', { exact: true })).toHaveCount(0);
@@ -229,6 +263,13 @@ for (const width of [1440, 640, 1024, 480]) {
     await notes.getByRole('switch', { name: /Share this preference/ }).click();
     await notes.getByText('Save note').click();
     await expect(notes.getByText('Style', { exact: true })).toBeVisible();
+    if (width === 640) {
+      await notes.getByText('Memory settings').click();
+      await notes.getByRole('switch', { name: 'Suggest relevant notes' }).click();
+      await notes.getByLabel('Scope').selectOption('0');
+      await expect(notes.getByRole('switch', { name: 'Suggest relevant notes' })).toBeDisabled();
+      await expect(notes.getByLabel('Find relevant context')).toHaveCount(0);
+    }
     await notes.getByText('Session memory').click();
     await arch.getByRole('button', { name: 'Read auth/login.ts' }).click();
     await arch.getByLabel('Compare connected file').selectOption('ui/session.tsx');

@@ -49,6 +49,7 @@ type Props = {
   folderId?: string;
   projectRevision?: number;
   entries: Revision[];
+  initial?: string;
   back: () => void;
 };
 export function ArchitectureHistory({
@@ -56,9 +57,10 @@ export function ArchitectureHistory({
   folderId,
   projectRevision,
   entries,
+  initial,
   back,
 }: Props) {
-  const [commit, choose] = useState(entries[0].id);
+  const [commit, choose] = useState(entries.find((e) => e.id === initial)?.id ?? entries[0].id);
   const [snapshot, set] = useState<Snapshot>();
   const [failed, fail] = useState(false);
   const [attempt, retry] = useState(0);

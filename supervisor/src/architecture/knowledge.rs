@@ -87,17 +87,36 @@ fn rank(key: &str, entries: &[Value], query: String) -> Result<Vec<Value>> {
 pub(crate) fn knowledge(db: &Db, p: &Value) -> Result<Value> {
     let row = scope(db, p)?;
     let local = memory_key(&row, p)?;
-    if let Some(id) = row["projectContext"]["id"].as_str() {
-        let current = db
-            .get("presentation", &format!("project:{id}"))?
-            .context("Project no longer available")?;
-        ensure!(
-            current["revision"] == p["projectRevision"]
-                && memory_key(&json!({"projectContext":current}), p)? == local,
-            "Project changed. Refresh the session folders first."
-        );
-    }
+    let policy_key = row["projectContext"]["id"].as_str().map_or_else(
+        || format!("intelligence:{local}"),
+        |id| format!("intelligence:project:{id}"),
+    );
     let global = p["global"] == true;
+    let settings = if global {
+        "intelligence:global"
+    } else {
+        &policy_key
+    };
+    let mut policy = db
+        .get("presentation", settings)?
+        .unwrap_or_else(|| json!({"revision":0,"disabled":[]}));
+    let peer = db
+        .get(
+            "presentation",
+            if global {
+                &policy_key
+            } else {
+                "intelligence:global"
+            },
+        )?
+        .unwrap_or_default();
+    let disabled = |policy: &Value, key: &str| {
+        policy["disabled"]
+            .as_array()
+            .is_some_and(|flags| flags.iter().any(|item| item == key))
+    };
+    let activity = !disabled(&policy, "activity") && !disabled(&peer, "activity");
+
     let key = if global {
         "knowledge:preferences".to_string()
     } else {
@@ -188,6 +207,26 @@ pub(crate) fn knowledge(db: &Db, p: &Value) -> Result<Value> {
             "forget" => {
                 entries.remove(index.context("Entry removed")?);
             }
+            "visit" => {
+                ensure!(!global && activity, "Activity is off");
+                let files = p["files"].as_object().context("Missing file digests")?;
+                ensure!(
+                    files.len() <= 512
+                        && files.iter().all(|(path, v)| valid(path)
+                            && v.as_str().is_some_and(|v| v.len() == 43
+                                && v.bytes().all(
+                                    |b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')
+                                ))),
+                    "Invalid file digests"
+                );
+                book["visit"] = json!({"at":now,"files":files});
+            }
+            "clearActivity" => {
+                ensure!(!global, "Choose a local session first");
+                book.as_object_mut()
+                    .context("Invalid notebook")?
+                    .remove("visit");
+            }
             "dismiss" => {
                 let key = p["fingerprint"].as_str().context("Missing suggestion")?;
                 ensure!(
@@ -219,11 +258,18 @@ pub(crate) fn knowledge(db: &Db, p: &Value) -> Result<Value> {
                         )),
                     "Invalid setting"
                 );
-                book["disabled"] = json!(items);
+                let prior = policy["revision"].as_u64().context("Invalid settings")?;
+                ensure!(
+                    p["settingsRevision"] == prior,
+                    "Settings changed. Refresh first."
+                );
+                policy = json!({"revision":prior.checked_add(1).context("Revision exhausted")?,"disabled":items});
             }
             _ => bail!("Unknown memory action"),
         }
-        book["revision"] = json!(version.checked_add(1).context("Revision exhausted")?);
+        if action != "settings" {
+            book["revision"] = json!(version.checked_add(1).context("Revision exhausted")?);
+        }
     }
     book["entries"] = json!(entries);
     let bytes = serde_json::to_vec(&book)?.len();
@@ -232,24 +278,7 @@ pub(crate) fn knowledge(db: &Db, p: &Value) -> Result<Value> {
         "Memory is full. Shorten or forget a note."
     );
     let query = text(p, "query", 256)?;
-    let disabled = |b: &Value| {
-        b["disabled"]
-            .as_array()
-            .is_some_and(|a| a.iter().any(|s| s == "recall"))
-    };
-    let local_key = format!("knowledge:{local}");
-    let allow = !disabled(&book)
-        && !disabled(
-            &db.get(
-                "presentation",
-                if global {
-                    &local_key
-                } else {
-                    "knowledge:preferences"
-                },
-            )?
-            .unwrap_or_default(),
-        );
+    let allow = !disabled(&policy, "recall") && !disabled(&peer, "recall");
     for e in &mut entries {
         e["expired"] = json!(e["expires"].as_u64().is_some_and(|t| t <= now));
         e["stale"] = json!(!global && e["projectRevision"] != *revision);
@@ -272,8 +301,23 @@ pub(crate) fn knowledge(db: &Db, p: &Value) -> Result<Value> {
     } else {
         vec![]
     };
-    if action != "read" {
+    if action == "settings" {
+        db.put("presentation", settings, &policy)?;
+    } else if action != "read" {
         db.put("presentation", &key, &book)?;
+    }
+    book["disabled"] = policy["disabled"].clone();
+    book["settingsRevision"] = policy["revision"].clone();
+    book["otherSettingsRevision"] = peer["revision"].clone();
+    book["activityBytes"] = json!(if book["visit"].is_null() {
+        0
+    } else {
+        serde_json::to_vec(&book["visit"])?.len()
+    });
+    if !activity || disabled(&policy, "activity") {
+        book.as_object_mut()
+            .context("Invalid notebook")?
+            .remove("visit");
     }
     book["hits"] = json!(hits);
     book["bytes"] = json!(bytes);
@@ -306,6 +350,32 @@ mod tests {
     }
     fn params() -> Value {
         json!({"sessionId":"a","folderId":"root","projectRevision":1,"action":"save","revision":0,"kind":"Decision","topic":"Checkout retry","note":"Preserve basket","why":"Avoid loss","rejected":"Reset order","query":"basket"})
+    }
+    #[test]
+    fn disposable_visit_and_policy_cas() -> Result<()> {
+        let db = state()?;
+        let mut p = params();
+        knowledge(&db, &p)?;
+        p["revision"] = json!(1);
+        p["action"] = json!("visit");
+        p["files"] = json!({"../outside":"a".repeat(43)});
+        assert!(knowledge(&db, &p).is_err());
+        p["files"] = json!({"app.ts":"a".repeat(43)});
+        let saved = knowledge(&db, &p)?;
+        assert!(saved["activityBytes"].as_u64().unwrap() > 0);
+        p["action"] = json!("settings");
+        p["revision"] = json!(2);
+        p["settingsRevision"] = json!(0);
+        p["disabled"] = json!(["activity"]);
+        assert!(knowledge(&db, &p)?["visit"].is_null());
+        assert!(knowledge(&db, &p).is_err());
+        p["action"] = json!("visit");
+        assert!(knowledge(&db, &p).is_err());
+        p["action"] = json!("clearActivity");
+        let cleaned = knowledge(&db, &p)?;
+        assert_eq!(cleaned["activityBytes"], 0);
+        assert_eq!(cleaned["entries"], saved["entries"]);
+        Ok(())
     }
     #[test]
     fn scope_and_history() -> Result<()> {
@@ -409,6 +479,7 @@ mod tests {
         let mut settings = params();
         settings["sessionId"] = json!("c");
         settings["action"] = json!("settings");
+        settings["settingsRevision"] = json!(0);
         settings["disabled"] = json!(["recall"]);
         knowledge(&db, &settings)?;
         assert_eq!(knowledge(&db, &p)?["hits"], json!([]));

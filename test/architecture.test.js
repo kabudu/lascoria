@@ -284,6 +284,31 @@ test(
     assert.equal((await results())[0].status, 'recovered');
     assert.deepEqual(recoveries((await status()).commands, row, folders[1].id), []);
     assert.equal(model.requests.length, before);
+    await request(
+      directory,
+      'project/save',
+      {
+        id: project.id,
+        name: 'API only',
+        expectedRevision: 1,
+        folders: [folders[1]],
+      },
+      'remove-app',
+    );
+    for (const attempt of [
+      () => read(0),
+      () => local({}),
+      () => notes(1, {}),
+      () => request(directory, 'architecture/memory', scope(2)),
+      () =>
+        request(directory, 'architecture/save', {
+          ...scope(0),
+          pins: [],
+          decisions: [],
+          revision: 1,
+        }),
+    ])
+      await assert.rejects(attempt(), /Project changed|Folder no longer available/);
     assert.equal(await readFile(join(repos.app, 'shared.ts'), 'utf8'), 'export const key=1;\n');
   },
 );
@@ -446,3 +471,20 @@ test(
     assert.equal(view.usage.launches, 2);
   },
 );
+
+test('Context budgets include references, skip exact repeats and keep a new session self-contained', async () => {
+  const { literal, memoryContext } = await import('../ui/memoryContext.ts');
+  const note = 'Use strict mode\nReference: a';
+  const first = memoryContext([note, note], '', false);
+  assert.equal(first.context.split(note).length, 2);
+  assert.equal(first.estimate, Math.ceil(first.context.length / 4));
+  const repeat = memoryContext([note], first.context, false);
+  assert.equal(repeat.canAppend, false);
+  assert.equal(repeat.fresh, first.context);
+  assert.equal(repeat.canStart, true);
+  const full = note + 'x'.repeat(4000 - first.context.length);
+  assert.equal(memoryContext([full], '', false).canAppend, true);
+  assert.equal(memoryContext([full + 'x'], '', false).canStart, false);
+  assert.equal(memoryContext([full], 'x'.repeat(11999), false).canAppend, false);
+  assert.equal(literal('![x](u)<a>'), String.raw`\!\[x\]\(u\)\<a\>`);
+});

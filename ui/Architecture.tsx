@@ -84,7 +84,7 @@ function MapView({
   refreshOverlap,
 }: Props & { folder?: string }) {
   const [source, inspect] = useState('');
-  const [history, browse] = useState(false);
+  const [history, browse] = useState<string>();
   const [pivot, focus] = useState('');
   const [map, showMap] = useState(true);
   const [revision, refresh] = useState(0);
@@ -222,8 +222,9 @@ function MapView({
           folderId={folder}
           projectRevision={session.projectContext?.revision}
           entries={snapshot.history}
+          initial={history}
           back={() => {
-            browse(false);
+            browse(undefined);
             reload();
           }}
         />
@@ -243,7 +244,7 @@ function MapView({
           close={() => inspect('')}
         />
       )}
-      <div className="arch-current" hidden={history || !!source}>
+      <div className="arch-current" hidden={!!history || !!source}>
         <div className="arch-actions">
           <button aria-pressed={map} onClick={() => showMap(true)}>
             Map
@@ -257,7 +258,7 @@ function MapView({
             {snapshot.history?.length ? 'since HEAD' : 'before first commit'}
           </small>
           {!!snapshot.history?.length && (
-            <button disabled={busy} onClick={() => browse(true)}>
+            <button disabled={busy} onClick={() => browse(snapshot.history?.[0].id)}>
               History
             </button>
           )}
@@ -445,6 +446,8 @@ function MapView({
             ))}
             {living && (
               <ProjectKnowledge
+                snapshot={snapshot}
+                openRevision={browse}
                 commands={commands}
                 trace={trace}
                 jump={jump}

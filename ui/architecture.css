@@ -659,3 +659,13 @@ dialog.architecture-dialog {
   color: var(--accent);
   font-size: 0.85rem;
 }
+.notebook .activity section button {
+  display: grid;
+  text-align: left;
+  gap: 5px;
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+.notebook .activity section button small {
+  color: var(--muted);
+}

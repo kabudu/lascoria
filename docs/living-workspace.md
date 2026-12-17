@@ -36,16 +36,16 @@ Test with two independent projects plus a third unrelated project. Include a sha
 ### Context
 - [x] 16 Rank relevant files, decisions, earlier tasks and fixes with reasons.
 - [x] 17 Preview and remove individual recommendations before drafting.
-- [ ] 18 Bound additional context and surface estimated tokens separately from provider usage.
-- [ ] 19 Deduplicate and exclude superseded context before composing.
+- [x] 18 Bound additional context and surface estimated tokens separately from provider usage.
+- [x] 19 Deduplicate and exclude superseded context before composing.
 - [x] 20 Open a fresh session with an editable summary linked to prior evidence.
 
 ### Awareness
 - [ ] 21 Show material changes since last visit, suppress empty summaries.
 - [ ] 22 Trace impact to dependent projects with supporting evidence.
-- [ ] 23 Surface implementation drift against saved constraints and distinguish uncertainty.
+- [x] 23 Surface implementation drift against saved constraints and distinguish uncertainty.
 - [x] 24 Recommend the next intervention with rationale and dismissal.
-- [ ] 25 Navigate a bounded timeline of changes, decisions, failures and recoveries.
+- [x] 25 Navigate a bounded timeline of changes, decisions, failures and recoveries.
 
 ### Source
 - [x] 26 Read syntax-highlighted tracked source on the canvas with safe size limits.
@@ -56,10 +56,10 @@ Test with two independent projects plus a third unrelated project. Include a sha
 
 ### Trust
 - [x] 31 Show source, time and applicable revision for each memory.
-- [ ] 32 Verify isolation between projects including revoked grants and stale requests.
+- [x] 32 Verify isolation between projects including revoked grants and stale requests.
 - [x] 33 Export selected knowledge as reviewable Markdown for repository guidance.
-- [ ] 34 Disable individual intelligence features globally and within a project.
-- [ ] 35 Inspect storage, index activity, stale knowledge and reclaim disposable data.
+- [x] 34 Disable individual intelligence features globally and within a project.
+- [x] 35 Inspect storage, index activity, stale knowledge and reclaim disposable data.
 
 ## Review and validation
 
@@ -87,3 +87,6 @@ Test with two independent projects plus a third unrelated project. Include a sha
 - [ ] Upgrade stable Muse CLI and SDK together. Verify fingerprint, staging, relay, controlled and live sessions.
 - [ ] Refresh Rust, Node, Cargo and npm dependencies, audit provenance and validate all platforms.
 - Stable pins checked 17 December. The isolated vendor build 1.5.0-R11039.1 matched SDK 1.5.0 and its schema. Twelve controlled tests passed including permissions, relay trust, replay, peer identity and linked preview. The packaged text compaction patch still matches upstream bytes and passes its test. Rust 1.100.1 and Node 26.15.1 LTS passed both lint commands. Windows x64 cross-checks passed for supervisor and desktop. The dependency audit covered 840 crates and reported only previously reviewed warnings and no npm vulnerabilities. This is not native or live provider acceptance.
+
+- 18, 19, 23 and 25. Controlled tests cover duplicate draft references, the 4,000-character context and 16,000-character composer limits, fresh-session references and escaped Markdown. Playwright verified timeline navigation to a decision and exclusion after a watched file changed. Estimates use four characters per token and are distinct from reported usage.
+- 32, 34 and 35. The three-session fixture removed a project folder with sessions open. Map, source, recall, saved decisions and writes were refused on the stale revision. Rust tests exercised repointed folders, concurrent settings edits and clearing visit data. Playwright checked global and local controls, comparison removal, and hidden activity. For 21 the current comparison begins at an explicit review marker. Automatic last-visit comparison remains open.

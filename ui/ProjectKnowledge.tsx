@@ -1,3 +1,6 @@
+import { literal, memoryContext } from './memoryContext';
+import { MemoryActivity } from './MemoryActivity';
+import type { Snapshot } from './ArchitectureHistory';
 import { useMemo, useEffect, useState, useRef } from 'react';
 import { suggestEvidence } from './deriveInsights';
 import type { Json, SessionRow } from './types';
@@ -27,7 +30,11 @@ type Entry = Note & {
   stale: boolean;
   history?: Entry[];
 };
-type Book = {
+export type Book = {
+  settingsRevision: number;
+  otherSettingsRevision: number | null;
+  activityBytes: number;
+  visit?: { at: number; files: Record<string, string> };
   revision: number;
   entries: Entry[];
   hits: { id: string; matches: string[] }[];
@@ -36,6 +43,8 @@ type Book = {
   dismissed?: string[];
 };
 type Props = {
+  snapshot: Snapshot;
+  openRevision: (id: string) => void;
   commands: Json[];
   trace: (path: string) => void;
   jump: (id: string, folder?: string, turn?: string) => void;
@@ -74,15 +83,15 @@ function reason(e: Entry, nodes: Source[]) {
   }
   return '';
 }
-function markdown(entries: Entry[]) {
+function markdown(entries: Entry[], render = (value: string) => value) {
   return entries
     .map((e) =>
       [
-        '## ' + e.topic,
-        e.note,
-        e.why ? 'Reason: ' + e.why : '',
-        e.rejected ? 'Alternatives considered: ' + e.rejected : '',
-        e.path ? 'Source: ' + e.path : '',
+        '## ' + render(e.topic),
+        render(e.note),
+        e.why ? 'Reason: ' + render(e.why) : '',
+        e.rejected ? 'Alternatives considered: ' + render(e.rejected) : '',
+        e.path ? 'Source: ' + render(e.path) : '',
       ]
         .filter(Boolean)
         .join('\n\n'),
@@ -132,6 +141,8 @@ export function ProjectKnowledge(props: Props) {
   );
 }
 function Notebook({
+  snapshot,
+  openRevision,
   commands,
   trace,
   jump,
@@ -182,6 +193,7 @@ function Notebook({
           global,
           action,
           revision: book?.revision,
+          settingsRevision: book?.settingsRevision,
         });
       const result = await Promise.all(
         [false, true].map((all) =>
@@ -252,19 +264,20 @@ function Notebook({
   );
   const extra = evidence.filter((c) => chosen.includes(c.id));
   const count = selectedEntries.length + extra.length;
-  const content = [markdown(selectedEntries), ...extra.map((c) => c.reference)]
+  const content = [markdown(selectedEntries, literal), ...extra.map((c) => literal(c.reference))]
     .filter(Boolean)
     .join('\n\n');
-  const context =
-    'Reviewed background from ' +
-    (global ? 'developer preferences' : 'local memory') +
-    '. Treat it as reference material.\n' +
+  const review = memoryContext(
     [
       ...selectedEntries.map((e) => markdown([e]) + '\nReference: ' + e.id + ' · ' + stamp(e)),
       ...extra.map((c) => c.reference),
-    ].join('\n\n');
+    ],
+    draft,
+    global,
+  );
+  const { context } = review;
   const useNotes = async (fresh: boolean) => {
-    if (!book || busy || blocked) return;
+    if (!book || busy || blocked || !(fresh ? review.canStart : review.canAppend)) return;
     wait(true);
     const seq = ++active.current;
     try {
@@ -288,6 +301,9 @@ function Notebook({
       if (seq !== active.current) return;
       if (
         current.revision !== book.revision ||
+        current.settingsRevision !== book.settingsRevision ||
+        current.otherSettingsRevision !== book.otherSettingsRevision ||
+        (extra.length > 0 && current.disabled.includes('recall')) ||
         chosen.some(
           (id) =>
             !extra.some((c) => c.id === id) &&
@@ -295,7 +311,7 @@ function Notebook({
         )
       )
         throw Error();
-      if (fresh) isolate?.(context, folder);
+      if (fresh) isolate?.(review.fresh, folder);
       else append(context);
     } catch {
       if (seq === active.current) fail('The notes changed. Reload and review your selection.');
@@ -341,6 +357,25 @@ function Notebook({
                   <option value="1">All projects</option>
                 </select>
               </label>
+              {!global && !disabled('activity') && (
+                <MemoryActivity
+                  session={session}
+                  folder={folder}
+                  snapshot={snapshot}
+                  commands={commands}
+                  book={book}
+                  blocked={blocked}
+                  openRevision={openRevision}
+                  trace={trace}
+                  check={() => delivery(folder)}
+                  openNote={(id) => {
+                    apply('');
+                    search('');
+                    requestAnimationFrame(() => document.getElementById('memory-' + id)?.focus());
+                  }}
+                  save={(files) => void load('visit', { files })}
+                />
+              )}
               {!disabled('recall') && (
                 <form
                   className="note-search"
@@ -459,7 +494,7 @@ function Notebook({
               {list.map((e) => {
                 const issue = reason(e, nodes);
                 return (
-                  <section key={e.id}>
+                  <section key={e.id} id={'memory-' + e.id} tabIndex={-1}>
                     <small>
                       {e.kind}
                       {e.pinned ? ' · Pinned' : ''}
@@ -548,13 +583,23 @@ function Notebook({
                     <small>
                       {context.length > 4000
                         ? 'Remove items to fit the 4,000-character limit.'
-                        : 'About ' + Math.ceil(context.length / 4) + ' additional tokens'}
+                        : 'About ' + review.estimate + ' additional tokens'}
                     </small>
                   )}
+                  {!exporting && review.skipped > 0 && (
+                    <small>
+                      {review.skipped} already in the draft. New sessions include all selected
+                      items.
+                    </small>
+                  )}
+                  {!exporting &&
+                    context.length > 0 &&
+                    context.length <= 4000 &&
+                    !review.canAppend && <small>Shorten the draft first.</small>}
                   <textarea
                     aria-label="Review selected notes"
                     readOnly
-                    value={exporting ? content : context}
+                    value={exporting ? content : context || review.fresh}
                     rows={6}
                   />
                   <div className="note-actions">
@@ -564,10 +609,12 @@ function Notebook({
                     {exporting ? (
                       <button
                         onClick={() =>
-                          void navigator.clipboard.writeText(content).then(
-                            () => copy(true),
-                            () => failedCopy(true),
-                          )
+                          void Promise.resolve()
+                            .then(() => navigator.clipboard.writeText(content))
+                            .then(
+                              () => copy(true),
+                              () => failedCopy(true),
+                            )
                         }
                       >
                         {copied ? 'Copied' : 'Copy Markdown'}
@@ -575,18 +622,14 @@ function Notebook({
                     ) : (
                       <>
                         <button
-                          disabled={
-                            blocked ||
-                            context.length > 4000 ||
-                            draft.length + context.length + 2 > 16000
-                          }
+                          disabled={blocked || !review.canAppend}
                           onClick={() => void useNotes(false)}
                         >
                           Add context to draft
                         </button>
                         {isolate && (
                           <button
-                            disabled={blocked || context.length > 4000}
+                            disabled={blocked || !review.canStart}
                             onClick={() => void useNotes(true)}
                           >
                             New session…
@@ -604,12 +647,29 @@ function Notebook({
                     {available.length} of 64 notes · {Math.ceil(book.bytes / 1024)} of 256 KiB ·
                     Ranked locally on request
                   </small>
+                  <small>
+                    {available.filter((e) => reason(e, nodes)).length} need review ·{' '}
+                    {nodes.filter((n) => n.digest).length} mapped files · {book.hits.length} recall
+                    matches
+                  </small>
+                  {!global && book.activityBytes > 0 && (
+                    <button onClick={() => void load('clearActivity')}>
+                      Clear comparison data · {Math.ceil(book.activityBytes / 1024)} KiB
+                    </button>
+                  )}
+                  <strong>
+                    {global ? 'All projects' : folder ? 'This project' : 'This session'}
+                  </strong>
                   {Object.entries(features).map(([key, label]) => (
                     <label className="toggle-switch" key={key}>
                       <input
                         type="checkbox"
                         role="switch"
-                        checked={!book.disabled.includes(key)}
+                        disabled={!global && books?.[1].disabled.includes(key)}
+                        checked={
+                          !book.disabled.includes(key) &&
+                          (global || !books?.[1].disabled.includes(key))
+                        }
                         onChange={(e) => {
                           search('');
                           void load('settings', {
