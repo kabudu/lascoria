@@ -1972,8 +1972,8 @@ export function App() {
   const sessionsTop = Math.max(panelTopInset, sessionsLayout?.y ?? 150);
   const attentionTop = stackedPanels
     ? Math.min(
-        Math.max(sessionsTop + 72, attentionLayout?.y ?? 460),
-        panelViewportHeight - discoveryInset - 64,
+        Math.max(sessionsTop + (sessionsLayout?.collapsed ? 72 : 220), attentionLayout?.y ?? 460),
+        panelViewportHeight - discoveryInset - (!attentionExpanded ? 64 : queue.length ? 112 : 96),
       )
     : panelTopInset;
   function toggleGroup(node: Task) {
@@ -2556,9 +2556,11 @@ export function App() {
           >
             <div className="section-heading">
               <h2>Sessions</h2>
-              <button onClick={() => setModal('start')} aria-label="Start a session">
-                +
-              </button>
+              {!session && (
+                <button onClick={() => setModal('start')} aria-label="Start a session">
+                  +
+                </button>
+              )}
             </div>
             <label className="toggle-switch">
               <input
@@ -2711,7 +2713,8 @@ export function App() {
                   {session.projectContext && (
                     <details className="project-context">
                       <summary title={session.projectContext.name}>
-                        {session.projectContext.folders.length} folders
+                        {session.projectContext.folders.length}{' '}
+                        {session.projectContext.folders.length === 1 ? 'folder' : 'folders'}
                       </summary>
                       <div
                         className="project-context-popover"
@@ -3532,13 +3535,15 @@ export function App() {
                     {visible.length} {visible.length === 1 ? 'task' : 'tasks'} ·{' '}
                     {nodes.length - visible.length} hidden
                   </span>
-                  <details className="connection-legend">
-                    <summary>Connections · dotted lines show session order</summary>
-                    <p>
-                      Dotted: successive tasks in this session, not dependencies. Solid: started by
-                      Muse. Dashed: links you added.
-                    </p>
-                  </details>
+                  {visible.length > 1 && (
+                    <details className="connection-legend">
+                      <summary>Connections · dotted lines show session order</summary>
+                      <p>
+                        Dotted: successive tasks in this session, not dependencies. Solid: started
+                        by Muse. Dashed: links you added.
+                      </p>
+                    </details>
+                  )}
                 </div>
               </section>
               <FloatingPanel

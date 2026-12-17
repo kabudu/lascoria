@@ -185,3 +185,60 @@ test('A large map folds subtasks, keeps attention visible and jumps to what need
   await expect(needsInput).toHaveCount(0);
   await expect(jump).toBeVisible();
 });
+
+test('Snapped Windows workspace keeps session rows usable below the expanded tools', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 816, height: 675 });
+  const status = {
+    pid: 1,
+    version: 'empty:1',
+    features: ['taskWorkspaces', 'livingWorkspace', 'architecture', 'relayMap', 'projectMission'],
+    commands: [],
+    sessions: ['Review authentication', 'Update the checkout form', 'Refresh charts'].map(
+      (name, i) => ({
+        ...session(String(i), name, [], []),
+        state: {
+          ...session(String(i), name, [], []).state,
+          modelRoute: { modelId: 'stage-c-fixture' },
+        },
+        projectContext: {
+          id: 'p' + i,
+          name: 'Project ' + i,
+          revision: 1,
+          folders: [{ id: 'f', name: 'Source', path: '/fixture/' + i }],
+        },
+      }),
+    ),
+  };
+  const value = { sessionId: '0', canvasControlsCollapsed: false };
+  let revision = 0;
+  await page.exposeFunction('hierarchyBridge', async (command: string, args: any) => {
+    if (command === 'connect_supervisor' || args?.operation === 'status') return status;
+    if (args?.operation === 'presentation/get') return { revision, value };
+    if (args?.operation === 'presentation/save') {
+      Object.assign(value, args.params.value);
+      return { revision: ++revision, value };
+    }
+    if (args?.operation === 'review/list') return { artifacts: [], evidence: [] };
+    if (args?.operation === 'drafts/get') return { drafts: {} };
+    return {};
+  });
+  await page.addInitScript(() => {
+    (window as any).__TAURI_INTERNALS__ = {
+      invoke: (c: string, a: any) => (window as any).hierarchyBridge(c, a),
+    };
+  });
+  await page.goto('/');
+
+  const sessions = page.getByRole('region', { name: 'Sessions panel' });
+  const attention = page.getByRole('region', { name: 'Attention panel' });
+  await expect(sessions).toBeVisible();
+  await expect(page.getByText('Hide tools')).toBeVisible();
+  await expect(page.locator('.connection-legend')).toHaveCount(0);
+  await expect(sessions.locator('.session-card').first()).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: info.outputPath('snapped.png') });
+  await expect.poll(async () => (await sessions.boundingBox())?.height).toBeGreaterThan(145);
+  const box = (await sessions.boundingBox())!;
+  expect((await attention.boundingBox())!.y).toBeGreaterThanOrEqual(box.y + box.height);
+});

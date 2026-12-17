@@ -15,7 +15,7 @@ export type Insight = {
   focus: 'delivery' | 'overlap' | 'handoffs';
   targets: Destination[];
 };
-function available(row: SessionRow | undefined, folder?: string | null) {
+export function available(row: SessionRow | undefined, folder?: string | null) {
   if (!row || row.lifecycle === 'archived' || row.workspaceDiscarded) return false;
   return folder != null
     ? !!row.projectContext?.folders.some((f) => f.id === folder)
@@ -235,7 +235,7 @@ type Evidence = {
   matches: string;
 };
 export function recoveries(commands: Json[], session: SessionRow, folder?: string): Evidence[] {
-  if (session.lifecycle === 'archived' || session.workspaceDiscarded) return [];
+  if (!available(session, folder)) return [];
   const groups = new Map<string, Json[]>();
   for (const c of commands.slice(0, 100)) {
     if (
@@ -372,7 +372,7 @@ export function suggestEvidence(
   }
   for (const receipt of recoveries(commands, session, folder)) {
     const hits = match(receipt.matches);
-    if (terms.length && !hits.length) continue;
+    if (query.trim() && !hits.length) continue;
     candidates.push({
       id: 'run:' + receipt.id,
       kind: 'Validation',

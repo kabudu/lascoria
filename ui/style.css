@@ -5386,3 +5386,13 @@ dialog.storage-dialog {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+@media (max-height: 760px) {
+  .floating-panel[aria-label='Sessions panel'] .panel-content {
+    padding-block: 2px 8px;
+  }
+  .session-card {
+    padding-block: 8px;
+    gap: 4px;
+  }
+}

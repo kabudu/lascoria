@@ -77,12 +77,12 @@ const stamp = (e: Entry) =>
   ]
     .filter(Boolean)
     .join(' · ');
-function reason(e: Entry, nodes: Source[]) {
+function reason(e: Entry, digests: ReadonlyMap<string, Source['digest']>) {
   if (e.expired || (e.expires != null && e.expires <= Date.now())) return 'Expired';
   if (e.conflict) return 'Conflicting notes on this topic';
   if (e.stale) return 'Earlier project revision';
   if (e.path) {
-    const digest = nodes.find((n) => n.path === e.path)?.digest;
+    const digest = digests.get(e.path);
     if (!digest) return 'File unavailable for comparison';
     if (digest !== e.digest) return 'File changed. Check whether this still applies.';
   }
@@ -230,6 +230,7 @@ function Notebook({
       if (seq !== active.current) return;
       apply(action === 'read' ? query.trim() : '');
       if (action !== 'read') search('');
+      if (action === 'read') warn(false);
       if (action === 'visit' || action === 'clearActivity') {
         compare(undefined);
         warn(false);
@@ -252,7 +253,8 @@ function Notebook({
         fail('Note saved. Reload memory to see it.');
         set(undefined);
       } else if (editing) {
-        if (message.includes('Memory is full') || message.includes('Forget an entry first'))
+        if (action === 'read') fail('Could not reload memory. Your draft is still here.');
+        else if (message.includes('Memory is full') || message.includes('Forget an entry first'))
           fail('Memory is full. Shorten the note or remove an older entry.');
         else
           fail(
@@ -287,7 +289,8 @@ function Notebook({
     if (!books || visits === handled.current || busy || blocked || global) return;
     handled.current = visits;
     const local = books[0];
-    if (!local.visit || disabled('activity') || !snapshot.revisionKey || snapshot.commit) return;
+    if (editing || !local.visit || disabled('activity') || !snapshot.revisionKey || snapshot.commit)
+      return;
     if (!nodes.some((n) => n.digest)) return;
     const seq = ++active.current;
     wait(true);
@@ -314,10 +317,11 @@ function Notebook({
           ]);
           warn(false);
         },
-        () => {
+        (cause) => {
           if (seq === active.current) {
             warn(true);
-            refreshMap();
+            if (String(cause).includes('Map changed')) refreshMap();
+            else fail('Comparison unchanged. Reload memory before trying again.');
           }
         },
       )
@@ -341,16 +345,19 @@ function Notebook({
   }, [offer, session.state.items]);
   const start = (value?: Note) => {
     fail('');
+    copy(false);
+    failedCopy(false);
     edit(value);
     setAsCopy(false);
     approve(false);
     forget('');
     preview(false);
   };
+  const digests = useMemo(() => new Map(nodes.map((n) => [n.path, n.digest])), [nodes]);
   const unique = new Set<string>();
   const selectedEntries =
     book?.entries.filter((e) => {
-      if (!chosen.includes(e.id) || reason(e, nodes)) return false;
+      if (!chosen.includes(e.id) || reason(e, digests)) return false;
       const key = markdown([e]).trim().toLowerCase();
       if (unique.has(key)) return false;
       unique.add(key);
@@ -410,7 +417,8 @@ function Notebook({
         current.otherSettingsRevision !== book.otherSettingsRevision ||
         (extra.length > 0 && current.disabled.includes('recall')) ||
         selectedEntries.some(
-          ({ id }) => !current.entries.some((e) => e.id === id && e.eligible && !reason(e, nodes)),
+          ({ id }) =>
+            !current.entries.some((e) => e.id === id && e.eligible && !reason(e, digests)),
         )
       )
         throw Error();
@@ -429,6 +437,13 @@ function Notebook({
   const list = applied
     ? (book?.hits.flatMap((h) => sorted.filter((e) => e.id === h.id)) ?? [])
     : sorted;
+  const canSave =
+    !!editing &&
+    !busy &&
+    !!editing.topic.trim() &&
+    !!editing.note.trim() &&
+    (!global || confirm) &&
+    (!editing.path || nodes.some((n) => n.path === editing.path && n.digest));
   const update = (patch: Partial<Note>) => edit((old) => old && { ...old, ...patch });
   return (
     <div className="notebook">
@@ -462,7 +477,7 @@ function Notebook({
               </label>
               {!global && unsaved && (
                 <small role="status">
-                  Comparison unchanged. Close and reopen the map to try again.
+                  Comparison unchanged. Check the map and mark it as reviewed to try again.
                 </small>
               )}
               {!global && !disabled('activity') && (
@@ -605,7 +620,7 @@ function Notebook({
                 </small>
               )}
               {list.map((e) => {
-                const issue = reason(e, nodes);
+                const issue = reason(e, digests);
                 return (
                   <section key={e.id} id={'memory-' + e.id} tabIndex={-1}>
                     <small>
@@ -616,12 +631,16 @@ function Notebook({
                     <p>{e.note}</p>
                     {issue && (
                       <small>
-                        {e.path && !e.conflict && !e.stale && !e.expired && disabled('drift')
+                        {e.path &&
+                        !e.conflict &&
+                        !e.stale &&
+                        issue !== 'Expired' &&
+                        disabled('drift')
                           ? 'Review before using'
                           : issue}
                       </small>
                     )}
-                    {book.hits.find((h) => h.id === e.id) && (
+                    {applied && book.hits.find((h) => h.id === e.id) && (
                       <small>
                         Matches {book.hits.find((h) => h.id === e.id)?.matches.join(', ')}
                       </small>
@@ -650,8 +669,8 @@ function Notebook({
                             <small>{stamp(prior)}</small>
                             <strong>{prior.topic}</strong>
                             <p>{prior.note}</p>
-                            <p>{prior.why}</p>
-                            <p>{prior.rejected}</p>
+                            {prior.why && <p>Reason · {prior.why}</p>}
+                            {prior.rejected && <p>Alternatives · {prior.rejected}</p>}
                           </section>
                         ))}
                     </details>
@@ -770,7 +789,7 @@ function Notebook({
                     Ranked locally on request
                   </small>
                   <small>
-                    {available.filter((e) => reason(e, nodes)).length} need review ·{' '}
+                    {available.filter((e) => reason(e, digests)).length} need review ·{' '}
                     {nodes.filter((n) => n.digest).length} mapped files · {book.hits.length} recall
                     matches
                   </small>
@@ -815,7 +834,7 @@ function Notebook({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (busy || (global && !confirm)) return;
+                if (!canSave) return;
                 void load('save', {
                   id: asCopy ? undefined : editing.id,
                   topic: editing.topic,
@@ -917,9 +936,11 @@ function Notebook({
                       ? new Date(editing.expires).toISOString().slice(0, 10)
                       : ''
                   }
-                  onChange={(e) =>
-                    update({ expires: e.target.value ? Date.parse(e.target.value) : undefined })
-                  }
+                  onChange={(e) => {
+                    const expires = e.currentTarget.valueAsNumber;
+                    if (!e.currentTarget.value || e.currentTarget.validity.valid)
+                      update({ expires: Number.isFinite(expires) ? expires : undefined });
+                  }}
                 />
               </label>
               <label className="toggle-switch">
@@ -943,15 +964,7 @@ function Notebook({
                 </label>
               )}
               <div className="note-actions">
-                <button
-                  className="primary"
-                  disabled={
-                    !editing.topic.trim() ||
-                    !editing.note.trim() ||
-                    (global && !confirm) ||
-                    (!!editing.path && !nodes.find((n) => n.path === editing.path)?.digest)
-                  }
-                >
+                <button className="primary" disabled={!canSave}>
                   {asCopy ? 'Save as new note' : 'Save note'}
                 </button>
                 <button type="button" onClick={() => start()}>

@@ -63,11 +63,11 @@ Test with two independent projects plus a third unrelated project. Include a sha
 
 ## Review and validation
 
-- [ ] Isolated end-to-end workflow including restart, denied access, stale revisions and live Muse.
+- [x] Isolated end-to-end workflow including restart, denied access, stale revisions and live Muse.
 - [ ] Light and dark, compact and wide, keyboard, zoom, reduced motion, loading, error and empty states. Review actual screenshots.
 - [ ] Native macOS, Windows and Linux acceptance.
-- [ ] Security review of authority, content handling, retention, concurrency and replay.
-- [ ] Performance comparison with matched workloads, including latency, idle CPU, memory, disk and context costs.
+- [x] Security review of authority, content handling, retention, concurrency and replay.
+- [x] Performance comparison with matched workloads, including latency, idle CPU, memory, disk and context costs.
 - [ ] Antigravity Neon review, findings resolved and retested.
 - [ ] Repository checks, local CI and hosted CI at reviewed head. Draft PR only.
 
@@ -110,7 +110,7 @@ Test with two independent projects plus a third unrelated project. Include a sha
 - [x] Live Muse subscription with three synthetic isolated projects and read-only sessions. One turn returned 42 and cited shared.ts:1 from the reviewed context. The same path had a different value in the other projects. Cross-project note lookup returned no entries, a mismatched source fingerprint was rejected, and the outcome linked only the two selected projects. First run stopped on a session start assertion after login, before a turn. A controlled preflight and fresh subscription run passed. The initial failure was not diagnosed.
 - [x] Linux ARM64 native WebKit, wide and compact. Confirmed project zoom, task navigation, source map, Knowledge overlay, comparison marker, Find alignment, source-backed recall, preview, and clipboard contents in an isolated display.
 - [x] macOS native WebKit. Followed the prerequisite to the Accounts API project, expanded session tasks, opened source, searched with Return, reviewed the note with token estimate, and added it to the draft. Selecting the unrelated reporting session kept the prior draft out of that composer. The matched note required scrolling after keyboard search.
-- [ ] Windows native package. Transfer and checksum verification succeeded. Investigating two failing integration cases before the visual pass.
+- [x] Windows native package after the startup fix. Verified transfer checksum, architecture suite, three-project launch, expanded overview and dependency, and mapped changed file. A snapped window left too little space for sessions. Repeat after the layout fix.
 - [ ] Neon follow-up. Verify stale map recovery, save retry and conflict handling, revision isolation, settings independence, UTC expiry semantics and visit admission. Repeat affected platform checks.
 
 ### Follow-up validation
@@ -136,3 +136,11 @@ Two five-session echo comparisons on Apple silicon, reversing order on the repea
 | Five Muse hosts physical footprint, MiB | 392-427 | 458-477 |
 
 All four samples had stable process counts and no read failures. The increase in measured physical footprint is in the Muse hosts. These samples cannot attribute the difference to a specific dependency. RSS includes shared pages.
+
+The staged runtime occupied about 155 versus 186 MiB. Node accounted for about 26 MiB of the difference. The separate Muse binary grew from 442 to 497 MiB. These are local test files, not release download sizes. The context checks use estimates, with no extra model call for lookup or ranking.
+
+### Final adjustments
+
+- [x] Windows cold start and mapped source passed on the physical laptop. At 816 by 675 the expanded tools squeezed Sessions into a header. Reserve space for both panels, remove the redundant new-session row, and hide connection help when there is no pair to connect. The regression test includes a model label, requires the first card to fit in full and checks for panel overlap. The large-map and compact tests passed.
+- [x] Follow-up Neon static review checked drafts, scope, dates, activity markers and stale files. Added shared availability checks, guarded date conversion and form submission, deduplicated dismissal and settings values, and limited rejection details to decisions. Cached file digests for note comparisons. Eight Rust memory tests and five architecture UI tests passed. Project changes already remount the map using the session, folder and revision key.
+- [ ] Record platform retests and clean local and hosted CI results for the final revision in the draft PR.

@@ -213,7 +213,9 @@ pub(crate) fn knowledge(db: &Db, p: &Value) -> Result<Value> {
                     entry["projectRevision"] = Value::Null;
                 } else {
                     entry["why"] = json!(text(p, "why", 400)?);
-                    entry["rejected"] = json!(text(p, "rejected", 400)?);
+                    if kind == "Decision" {
+                        entry["rejected"] = json!(text(p, "rejected", 400)?);
+                    }
                     if let Some(path) = text(p, "path", 240)? {
                         let digest = p["digest"].as_str().context("Choose a scanned file")?;
                         ensure!(
@@ -288,6 +290,7 @@ pub(crate) fn knowledge(db: &Db, p: &Value) -> Result<Value> {
                     .as_array()
                     .cloned()
                     .unwrap_or_default();
+                dismissed.retain(|item| item != key);
                 dismissed.push(json!(key));
                 book["dismissed"] = json!(
                     dismissed
@@ -308,6 +311,9 @@ pub(crate) fn knowledge(db: &Db, p: &Value) -> Result<Value> {
                         )),
                     "Invalid setting"
                 );
+                let mut items = items.clone();
+                items.sort_unstable_by(|a, b| a.as_str().cmp(&b.as_str()));
+                items.dedup();
                 let prior = policy["revision"].as_u64().context("Invalid settings")?;
                 ensure!(
                     p["settingsRevision"] == prior,
@@ -447,6 +453,27 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn notebook_normalizes_duplicate_controls_and_category_fields() -> Result<()> {
+        let db = state()?;
+        let mut p = params();
+        p["kind"] = json!("Constraint");
+        assert!(knowledge(&db, &p)?["entries"][0]["rejected"].is_null());
+        p["action"] = json!("dismiss");
+        p["fingerprint"] = json!("a".repeat(64));
+        for rev in 1..=2 {
+            p["revision"] = json!(rev);
+            assert_eq!(knowledge(&db, &p)?["dismissed"], json!(["a".repeat(64)]));
+        }
+        p["action"] = json!("settings");
+        p["settingsRevision"] = json!(0);
+        p["disabled"] = json!(["recall", "activity", "recall"]);
+        assert_eq!(
+            knowledge(&db, &p)?["disabled"],
+            json!(["activity", "recall"])
+        );
+        Ok(())
+    }
     #[test]
     fn disposable_visit_and_policy_cas() -> Result<()> {
         let db = state()?;

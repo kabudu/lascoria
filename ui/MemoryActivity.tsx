@@ -1,7 +1,7 @@
 import type { Snapshot } from './ArchitectureHistory';
 import type { Book } from './ProjectKnowledge';
 import type { SessionRow, Json } from './types';
-import { recoveries } from './deriveInsights';
+import { available, recoveries } from './deriveInsights';
 
 type Props = {
   session: SessionRow;
@@ -33,9 +33,11 @@ export function MemoryActivity({
   const files = Object.fromEntries(
     snapshot.nodes.flatMap((n) => (n.digest ? [[n.path, n.digest]] : [])),
   );
-  const visit = book.visit;
+  const visit = snapshot.commit ? undefined : book.visit;
   const changed = visit
-    ? Object.keys(files).filter((path) => files[path] !== visit.files[path])
+    ? Object.keys(files).filter(
+        (path) => !Object.hasOwn(visit.files, path) || files[path] !== visit.files[path],
+      )
     : [];
   const missing = visit
     ? Object.keys(visit.files).filter((path) => !Object.hasOwn(files, path))
@@ -58,6 +60,9 @@ export function MemoryActivity({
   const evidence = recoveries(commands, session, folder);
   for (const run of commands.slice(0, 100)) {
     if (
+      !available(session, folder) ||
+      typeof run.id !== 'string' ||
+      !run.id ||
       run.operation !== 'workspace/run' ||
       run.sessionId !== session.id ||
       (run.params?.folderId ?? undefined) !== folder ||
@@ -86,7 +91,7 @@ export function MemoryActivity({
             <small>{new Date(visit.at).toLocaleString()} · Compared with the latest map</small>
             {changed.slice(0, 8).map((path) => (
               <button key={path} onClick={() => trace(path)}>
-                {visit.files[path] ? 'Changed' : 'New to map'} · {path}
+                {Object.hasOwn(visit.files, path) ? 'Changed' : 'New to map'} · {path}
               </button>
             ))}
             {changed.length > 8 && <small>And {changed.length - 8} more files</small>}
@@ -94,6 +99,9 @@ export function MemoryActivity({
               <small>
                 {missing.length} no longer mapped. They may be unavailable or outside this scan.
               </small>
+            )}
+            {recent.length > 5 && (
+              <small>Showing the latest 5 of {recent.length} recent events</small>
             )}
             {recent.slice(0, 5).map((e) => (
               <button key={e.key} onClick={e.go}>
@@ -124,8 +132,7 @@ export function MemoryActivity({
           {visit && <small>Reviewed {new Date(visit.at).toLocaleString()}</small>}
           {timeline.map((e) => (
             <button key={e.key} onClick={e.go}>
-              <small>{new Date(e.at).toLocaleString()}</small>
-              {e.title}
+              <small>{new Date(e.at).toLocaleString()}</small> {e.title}
             </button>
           ))}
         </section>
