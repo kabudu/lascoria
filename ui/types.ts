@@ -117,6 +117,7 @@ export interface NotificationPrefs {
   mutedSessions?: string[];
 }
 export interface Prefs {
+  bookmarks?: import('./CanvasPlaces').Bookmark[];
   defaultPermissionProfile?: string;
   canvasControlsCollapsed?: boolean;
   zoom?: number;

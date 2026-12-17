@@ -30,7 +30,7 @@ Test with two independent projects plus a third unrelated project. Include a sha
 - [ ] 11 Navigate by zoom through workspace, project, work and source detail.
 - [ ] 12 Compact active constellations with current activity and attention.
 - [ ] 13 Switch dependency, knowledge, ownership, change and risk overlays.
-- [ ] 14 Save and restore view, selection, scale and panels.
+- [x] 14 Save and restore view, selection, scale and panels.
 - [ ] 15 Back and forward preserve locations and handle stale targets.
 
 ### Context
@@ -72,6 +72,8 @@ Test with two independent projects plus a third unrelated project. Include a sha
 - [ ] Repository checks, local CI and hosted CI at reviewed head. Draft PR only.
 
 ## Evidence and dependency refresh
+
+- 14 and 15. Four browser checks passed including saving a view across reload and navigating back and forward in standalone and project sessions. Stale target coverage remains open.
 
 - 26 to 29. The supervisor and controlled three-session Muse test verified tracked source against the map digest, stale project and file rejection and worktree isolation. Five Architecture browser tests passed, including four layouts, both themes, connected source, symbol matches, accessibility and selection to draft. Text matching covers open files and is labelled as approximate. Source is limited to 64 KiB per file. Native review remains open.
 - [ ] Upgrade stable Muse CLI and SDK together. Verify fingerprint, staging, relay, controlled and live sessions.

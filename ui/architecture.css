@@ -550,3 +550,24 @@ dialog.architecture-dialog {
     flex: 1 1 auto;
   }
 }
+.canvas-places {
+  padding: 10px 14px;
+}
+.canvas-places summary {
+  cursor: pointer;
+}
+.canvas-places form,
+.canvas-places .arch-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.canvas-places input {
+  flex: 1;
+  min-width: 9rem;
+}
+.canvas-places button {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}

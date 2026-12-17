@@ -195,6 +195,17 @@ for (const project of [false, true])
     await clear(sent);
     await expect(page.locator('.session-edge')).toHaveCount(3);
     await expect.poll(() => presentation.positions?.['s1:t4']).toBeTruthy();
+    const places = async () => {
+      await page.getByRole('button', { name: 'Open command palette' }).click();
+      if (!(await page.getByLabel('Name this view').isVisible()))
+        await page.getByText('Canvas history and saved views').click();
+      return page.locator('.canvas-places');
+    };
+    await places();
+    await page.getByLabel('Name this view').fill('Delivery view');
+    await page.getByRole('button', { name: 'Save view' }).click();
+    await expect.poll(() => presentation.bookmarks?.length).toBe(1);
+    await page.keyboard.press('Escape');
     const saved = structuredClone(presentation.positions);
     await page.reload();
     await clear(sent);
@@ -206,6 +217,16 @@ for (const project of [false, true])
       .click();
     await expect(page.locator('.session-edge')).toHaveCount(0);
     await expect(page.locator('.task-node')).toHaveCount(0);
+    await (await places()).getByText('Back', { exact: true }).click();
+    await clear(sent);
+    await (await places()).getByText('Forward', { exact: true }).click();
+    await expect(page.locator('.task-node')).toHaveCount(0);
+    await (await places()).getByText('Delivery view').click();
+    await clear(sent);
+    await page
+      .getByRole('navigation', { name: 'Sessions', exact: true })
+      .getByRole('button', { name: /Other session/ })
+      .click();
     await page
       .getByRole('navigation', { name: 'Sessions', exact: true })
       .getByRole('button', { name: /Discovery trial/ })

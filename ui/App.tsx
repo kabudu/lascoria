@@ -1,3 +1,4 @@
+import { CanvasPlaces, capture as captureCanvas, reachable, type Place } from './CanvasPlaces';
 import { Insights, useInsights } from './Insights';
 import { Architecture } from './Architecture';
 import { ComputerUseSettings, ComputerWindowCard, useComputerUse } from './ComputerUse';
@@ -1019,7 +1020,66 @@ export function App() {
       clearTimeout(timer);
     };
   }, []);
-  function updatePrefs(patch: Partial<Prefs>) {
+  const trail = useRef<{ past: Place[]; future: Place[] }>({ past: [], future: [] });
+  function currentPlace() {
+    if (!session || session.lifecycle === 'archived' || session.workspaceDiscarded) return;
+    return captureCanvas(latestPrefs.current, session, task?.id);
+  }
+  function visit(place: Place, fromHistory = false) {
+    if (!reachable(place, status.sessions)) return;
+    enteredSession.current = place.sessionId;
+    setRevealTarget(null);
+    const {
+      sessionId,
+      selection,
+      zoom,
+      canvasOffset,
+      viewport,
+      panels,
+      view,
+      canvasControlsCollapsed,
+    } = place;
+    updatePrefs(
+      {
+        sessionId,
+        selection,
+        zoom,
+        canvasOffset,
+        viewport,
+        panels,
+        view,
+        canvasControlsCollapsed,
+        search: '',
+      },
+      fromHistory,
+    );
+    dismissDialog();
+  }
+  function travel(step: -1 | 1) {
+    const { past, future } = trail.current;
+    const [from, to] = step === -1 ? [past, future] : [future, past];
+    while (from.length) {
+      const place = from.pop()!;
+      if (!reachable(place, status.sessions)) continue;
+      const current = currentPlace();
+      if (current) to.push(current);
+      visit(place, true);
+      return;
+    }
+    setNotice('That view is no longer available.');
+  }
+  function updatePrefs(patch: Partial<Prefs>, fromHistory = false) {
+    if (
+      !fromHistory &&
+      patch.sessionId &&
+      (patch.sessionId !== session?.id || (patch.selection && patch.selection !== task?.id))
+    ) {
+      const current = currentPlace();
+      if (current) {
+        trail.current.past = [...trail.current.past.slice(-29), current];
+        trail.current.future = [];
+      }
+    }
     if (patch.selection !== undefined || patch.sessionId !== undefined)
       navigationStart.current = performance.now();
     dirty.current = true;
@@ -5506,6 +5566,15 @@ export function App() {
         )}
         {modal === 'palette' && (
           <>
+            <CanvasPlaces
+              current={currentPlace()}
+              prefs={prefs}
+              rows={status.sessions}
+              visit={visit}
+              update={updatePrefs}
+              history={trail.current}
+              travel={travel}
+            />
             {session && status.features?.includes('architecture') && (
               <button
                 onClick={() => {
