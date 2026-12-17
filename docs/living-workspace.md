@@ -104,3 +104,35 @@ Test with two independent projects plus a third unrelated project. Include a sha
 - [x] Exercise a 512-file comparison above the request size limit, reject stale and client-supplied inventories, and keep comparison changes independent from note edits. Seven focused Rust tests passed on macOS. All four controlled Linux architecture tests passed with supervisor-side inventory lookup.
 - [x] Five focused browser tests passed at 480, 640, 1024 and 1440 px including failed-save draft preservation at both extremes and partial comparisons at 1440 px. The four macOS architecture integration tests passed. Native visual recheck remains open.
 - The interim local CI run completed all 84 UI tests before the memory form changes. Hosted macOS passed on 3669f39. Windows reported an unknown outcome during initial session creation and Ubuntu timed out on blank browser discovery. Recheck after the bounded startup changes. Local permission lifecycle and simulated stalled browser recovery passed. No approved action is retried.
+
+### Native and live review at 7137637
+
+- [x] Live Muse subscription with three synthetic isolated projects and read-only sessions. One turn returned 42 and cited shared.ts:1 from the reviewed context. The same path had a different value in the other projects. Cross-project note lookup returned no entries, a mismatched source fingerprint was rejected, and the outcome linked only the two selected projects. First run stopped on a session start assertion after login, before a turn. A controlled preflight and fresh subscription run passed. The initial failure was not diagnosed.
+- [x] Linux ARM64 native WebKit, wide and compact. Confirmed project zoom, task navigation, source map, Knowledge overlay, comparison marker, Find alignment, source-backed recall, preview, and clipboard contents in an isolated display.
+- [x] macOS native WebKit. Followed the prerequisite to the Accounts API project, expanded session tasks, opened source, searched with Return, reviewed the note with token estimate, and added it to the draft. Selecting the unrelated reporting session kept the prior draft out of that composer. The matched note required scrolling after keyboard search.
+- [ ] Windows native package. Transfer and checksum verification succeeded. Investigating two failing integration cases before the visual pass.
+- [ ] Neon follow-up. Verify stale map recovery, save retry and conflict handling, revision isolation, settings independence, UTC expiry semantics and visit admission. Repeat affected platform checks.
+
+### Follow-up validation
+
+- [x] The interim local run at 7137637 passed including 84 UI tests. Hosted Ubuntu, Windows and macOS passed at that revision. The local checkout changed during the run, so a clean run at the reviewed revision is still required.
+- [x] Reproduced the Windows startup timeout independently of Lascoria. Three fresh SDK sessions on a physical Windows laptop took 19.2, 22.2 and 22.2 seconds after host initialization. Allow 32 seconds for discovery and session creation, 36 for the worker reply, and 65 for the client around the supervisor's 60-second request bound. No automatic replay of an uncertain start.
+- [x] Five focused UI tests passed including a failed save with reload, preservation of the draft, and a successful write followed by a failed refresh. The retry flow distinguishes a committed note from an unconfirmed one. A changed notebook revision allows a separate copy only. The architecture integration test rejects regression evidence from a different project revision.
+- [x] Restarted the controlled supervisor after two linked mission launches. Both launch counts and the evidence receipt survived. An attempt to reuse the old launch was refused with no additional provider request. All four integration cases passed.
+- [x] Supply-chain check examined 841 Rust crates with five previously reviewed advisories and zero npm vulnerabilities.
+
+### Matched resource sample
+
+Two five-session echo comparisons on Apple silicon, reversing order on the repeat. Each version used its corresponding Muse SDK, CLI and runtime, 300 reads, three waves of turns and 60 idle samples. These are development builds with no GUI. Other work overlapped, so use these as ranges, not a five-minute acceptance benchmark.
+
+| Measurement | v0.12.0 | Living Workspace at 7137637 |
+| --- | ---: | ---: |
+| Snapshot p95, ms | 5.5-6.6 | 6.2-15.2 |
+| Unchanged read p95, ms | 1.0-1.5 | 1.3-1.5 |
+| Full status p95 during turns, ms | 191-193 | 161-179 |
+| Control idle CPU, percent of one core | 0.05 | 0.05-0.06 |
+| Mean control RSS, MiB | 68-82 | 83-89 |
+| Control physical footprint, MiB | 28-29 | 26-27 |
+| Five Muse hosts physical footprint, MiB | 392-427 | 458-477 |
+
+All four samples had stable process counts and no read failures. The increase in measured physical footprint is in the Muse hosts. These samples cannot attribute the difference to a specific dependency. RSS includes shared pages.

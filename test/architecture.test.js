@@ -66,26 +66,28 @@ async function fixture(t) {
     );
   }
   const model = await provider(root, { responseDelayMs: 20 });
-  const daemon = spawn(supervisor, [], {
-    env: {
-      ...process.env,
-      ...model.env,
-      SCH_STATE_DIR: directory,
-      SCH_PROVIDER: 'meta',
-      SCH_AUTH_MANAGED: '0',
-      ...(installed
-        ? { SCH_RESOURCES: join(installed, 'runtime'), SCH_NODE: process.execPath }
-        : {}),
-      GIT_AUTHOR_NAME: 'QA',
-      GIT_AUTHOR_EMAIL: 'qa@example.test',
-      GIT_COMMITTER_NAME: 'QA',
-      GIT_COMMITTER_EMAIL: 'qa@example.test',
-      XDG_CONFIG_HOME: join(root, 'config'),
-      XDG_DATA_HOME: join(root, 'data'),
-      XDG_CACHE_HOME: join(root, 'cache'),
-    },
-    stdio: 'ignore',
-  });
+  const launch = () =>
+    spawn(supervisor, [], {
+      env: {
+        ...process.env,
+        ...model.env,
+        SCH_STATE_DIR: directory,
+        SCH_PROVIDER: 'meta',
+        SCH_AUTH_MANAGED: '0',
+        ...(installed
+          ? { SCH_RESOURCES: join(installed, 'runtime'), SCH_NODE: process.execPath }
+          : {}),
+        GIT_AUTHOR_NAME: 'QA',
+        GIT_AUTHOR_EMAIL: 'qa@example.test',
+        GIT_COMMITTER_NAME: 'QA',
+        GIT_COMMITTER_EMAIL: 'qa@example.test',
+        XDG_CONFIG_HOME: join(root, 'config'),
+        XDG_DATA_HOME: join(root, 'data'),
+        XDG_CACHE_HOME: join(root, 'cache'),
+      },
+      stdio: 'ignore',
+    });
+  let daemon = launch();
   t.after(async () => {
     if (daemon.exitCode === null && daemon.signalCode === null) {
       const exit = new Promise((r) => daemon.once('exit', r));
@@ -99,12 +101,20 @@ async function fixture(t) {
   const status = () => request(directory, 'status');
   await until(status, (s) => s.pid === daemon.pid);
   assert.ok((await status()).features.includes('architecture'));
-  return { directory, model, status, repos };
+  const restart = async () => {
+    const sessions = (await status()).sessions.map(({ id }) => id);
+    const exit = new Promise((resolve) => daemon.once('exit', resolve));
+    assert.equal((await request(directory, 'stop', { sessions })).stopping, true);
+    await bounded(exit, 20000);
+    daemon = launch();
+    await until(status, (s) => s.pid === daemon.pid);
+  };
+  return { directory, model, status, repos, restart };
 }
 
 test(
   'Architecture scopes changes, decisions and validation across three isolated Muse sessions',
-  { timeout: 120000 },
+  { timeout: process.platform === 'win32' ? 240000 : 120000 },
   async (t) => {
     const { directory, model, status, repos } = await fixture(t);
     const folders = [
@@ -282,6 +292,12 @@ test(
     const regression = insights(await status()).find((i) => i.kind === 'regression');
     assert.deepEqual(regression?.runs, ['check-fail', 'check-pass']);
     assert.equal(regression.targets[0].folderId, folders[0].id);
+    const stale = await status();
+    stale.commands.find((item) => item.id === 'check-pass').params.projectRevision = 0;
+    assert.equal(
+      insights(stale).some((i) => i.kind === 'regression'),
+      false,
+    );
     await verify('check-fail-again', 'failed');
     const results = async () => recoveries((await status()).commands, row, folders[0].id);
     assert.equal((await results())[0]?.status, 'failed');
@@ -366,9 +382,9 @@ test('Evidence recommendations exclude unrelated activity, unstable checks and d
 
 test(
   'Independent missions enforce prerequisites and shared execution limits without copying project data',
-  { timeout: 120000 },
+  { timeout: process.platform === 'win32' ? 240000 : 120000 },
   async (t) => {
-    const { directory, model, status, repos } = await fixture(t);
+    const { directory, model, status, repos, restart } = await fixture(t);
     const call = (op, p) => request(directory, op, p, randomUUID());
     const members = [];
     const state = [];
@@ -381,7 +397,9 @@ test(
         expectedRevision: 0,
         folders: [{ id: randomUUID(), name: 'Code', path }],
       });
-      const { sessionId } = await call('start', { projectId, projectRevision: 1, isolated: true });
+      const start = await call('start', { projectId, projectRevision: 1, isolated: true });
+      assert.equal(start.status, 'applied', JSON.stringify(start));
+      const { sessionId } = start;
       const row = (s) => s.sessions.find((r) => r.id === sessionId);
       const live = await until(
         status,
@@ -483,6 +501,18 @@ test(
       JSON.stringify(view.trace),
       /Private account decision|Only local information|shared\.ts/,
     );
+    const requests = model.requests.length;
+    await restart();
+    const restored = await call('workspace/outcome', { action: 'read' });
+    assert.equal(restored.usage.launches, 2);
+    assert.deepEqual(restored.trace[0].dependants, [b.projectId]);
+    assert.equal(restored.trace[0].receipts.length, 1);
+    assert.doesNotMatch(
+      JSON.stringify(restored.trace),
+      /Private account decision|Only local information|shared\.ts/,
+    );
+    await assert.rejects(call('mission/launch', params(b)));
+    assert.equal(model.requests.length, requests);
   },
 );
 

@@ -522,6 +522,7 @@ function MapView({
             ))}
             {living && (
               <ProjectKnowledge
+                refreshMap={reload}
                 showLabels={lens === 'Knowledge' || lens === 'Risk'}
                 report={report}
                 snapshot={snapshot}

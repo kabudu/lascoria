@@ -102,6 +102,9 @@ export function insights(
     if (
       receipt.operation !== 'workspace/run' ||
       !receipt.id ||
+      (receipt.params?.folderId &&
+        receipt.params.projectRevision !==
+          sessions.get(receipt.sessionId)?.projectContext?.revision) ||
       !available(sessions.get(receipt.sessionId), receipt.params?.folderId)
     )
       continue;

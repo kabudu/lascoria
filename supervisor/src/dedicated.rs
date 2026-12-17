@@ -170,7 +170,7 @@ impl Dedicated {
         self.pending.lock().unwrap().insert(id.clone(), tx);
         let line = format!("{request}\n");
         let deadline = if cfg!(windows) && request["operation"] == "start" {
-            22
+            36
         } else {
             15
         };

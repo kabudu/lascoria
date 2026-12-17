@@ -534,7 +534,7 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
       // Share one cold-start budget across discovery and creation. Never
       // replay a session/start whose acknowledgement might have been lost.
       const windowsStart = process.platform === 'win32' && operation === 'start';
-      const limit = performance.now() + 19000;
+      const limit = performance.now() + 32000;
       const remaining = () => {
         if (!windowsStart) return undefined;
         const ms = Math.floor(limit - performance.now());

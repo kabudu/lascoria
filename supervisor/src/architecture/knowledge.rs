@@ -84,7 +84,24 @@ fn rank(key: &str, entries: &[Value], query: String) -> Result<Vec<Value>> {
         .collect())
 }
 
-pub(crate) fn knowledge(db: &Db, p: &Value) -> Result<Value> {
+struct Notebook {
+    row: Value,
+    settings: String,
+    policy: Value,
+    peer: Value,
+    key: String,
+    book: Value,
+}
+
+fn disabled(policy: &Value, key: &str) -> bool {
+    policy["disabled"]
+        .as_array()
+        .is_some_and(|flags| flags.iter().any(|item| item == key))
+}
+
+// Called both before a visit scan and when committing it. Never hold the
+// database lock during Git or filesystem reads.
+fn load(db: &Db, p: &Value) -> Result<Notebook> {
     let row = scope(db, p)?;
     let local = memory_key(&row, p)?;
     let policy_key = row["projectContext"]["id"].as_str().map_or_else(
@@ -97,7 +114,7 @@ pub(crate) fn knowledge(db: &Db, p: &Value) -> Result<Value> {
     } else {
         &policy_key
     };
-    let mut policy = db
+    let policy = db
         .get("presentation", settings)?
         .unwrap_or_else(|| json!({"revision":0,"disabled":[]}));
     let peer = db
@@ -110,21 +127,49 @@ pub(crate) fn knowledge(db: &Db, p: &Value) -> Result<Value> {
             },
         )?
         .unwrap_or_default();
-    let disabled = |policy: &Value, key: &str| {
-        policy["disabled"]
-            .as_array()
-            .is_some_and(|flags| flags.iter().any(|item| item == key))
-    };
-    let activity = !disabled(&policy, "activity") && !disabled(&peer, "activity");
-
     let key = if global {
         "knowledge:preferences".to_string()
     } else {
         format!("knowledge:{local}")
     };
-    let mut book = db
+    let book = db
         .get("presentation", &key)?
         .unwrap_or_else(|| json!({"revision":0,"entries":[],"disabled":[]}));
+    if p["action"] == "visit" {
+        ensure!(
+            !global && !disabled(&policy, "activity") && !disabled(&peer, "activity"),
+            "Activity is off"
+        );
+        ensure!(
+            p["activityRevision"] == book["activityRevision"].as_u64().unwrap_or_default(),
+            "Memory changed. Refresh before editing."
+        );
+    }
+    Ok(Notebook {
+        row,
+        settings: settings.into(),
+        policy,
+        peer,
+        key,
+        book,
+    })
+}
+
+pub(super) fn check_visit(db: &Db, p: &Value) -> Result<()> {
+    ensure!(p["action"] == "visit", "Expected a visit");
+    load(db, p).map(drop)
+}
+
+pub(crate) fn knowledge(db: &Db, p: &Value) -> Result<Value> {
+    let Notebook {
+        row,
+        settings,
+        mut policy,
+        peer,
+        key,
+        mut book,
+    } = load(db, p)?;
+    let global = p["global"] == true;
     let version = book["revision"].as_u64().context("Invalid notebook")?;
     let action = p["action"].as_str().context("Choose an action")?;
     let activity_version = book["activityRevision"].as_u64().unwrap_or_default();
@@ -138,10 +183,10 @@ pub(crate) fn knowledge(db: &Db, p: &Value) -> Result<Value> {
         .clone();
     if action != "read" {
         ensure!(
-            if marker {
-                p["activityRevision"] == activity_version
-            } else {
-                p["revision"] == version
+            match action {
+                "settings" | "visit" => true, // Independent settings and visit revisions.
+                "clearActivity" => p["activityRevision"] == activity_version,
+                _ => p["revision"] == version,
             },
             "Memory changed. Refresh before editing."
         );
@@ -214,7 +259,6 @@ pub(crate) fn knowledge(db: &Db, p: &Value) -> Result<Value> {
                 entries.remove(index.context("Entry removed")?);
             }
             "visit" => {
-                ensure!(!global && activity, "Activity is off");
                 let files = p["files"].as_object().context("Missing file digests")?;
                 ensure!(
                     files.len() <= 512
@@ -329,7 +373,7 @@ pub(crate) fn knowledge(db: &Db, p: &Value) -> Result<Value> {
         vec![]
     };
     if action == "settings" {
-        db.put("presentation", settings, &policy)?;
+        db.put("presentation", &settings, &policy)?;
     } else if action != "read" {
         db.put("presentation", &key, &book)?;
     }
@@ -340,7 +384,7 @@ pub(crate) fn knowledge(db: &Db, p: &Value) -> Result<Value> {
     if !marker {
         book["activityRevision"] = json!(activity_version);
     }
-    if !activity || disabled(&policy, "activity") {
+    if disabled(&peer, "activity") || disabled(&policy, "activity") {
         book.as_object_mut()
             .context("Invalid notebook")?
             .remove("visit");
@@ -420,11 +464,22 @@ mod tests {
         assert_eq!(saved["revision"], 1);
         assert_eq!(saved["activityRevision"], 1);
         p["settingsRevision"] = json!(0);
+        p["revision"] = json!(0); // Stale note revision must not prevent changing settings.
         p["disabled"] = json!(["activity"]);
         assert!(knowledge(&db, &p)?["visit"].is_null());
         assert!(knowledge(&db, &p).is_err());
         p["action"] = json!("visit");
         assert!(knowledge(&db, &p).is_err());
+        p["activityRevision"] = json!(1);
+        assert!(check_visit(&db, &p).is_err());
+        p["action"] = json!("settings");
+        p["settingsRevision"] = json!(1);
+        p["disabled"] = json!([]);
+        assert_eq!(knowledge(&db, &p)?["visit"], saved["visit"]);
+        p["action"] = json!("visit");
+        check_visit(&db, &p)?;
+        p["activityRevision"] = json!(0);
+        assert!(check_visit(&db, &p).is_err());
         p["action"] = json!("clearActivity");
         assert!(knowledge(&db, &p).is_err());
         p["activityRevision"] = json!(1);

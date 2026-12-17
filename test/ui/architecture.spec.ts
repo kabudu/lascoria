@@ -82,6 +82,8 @@ for (const width of [1440, 640, 1024, 480]) {
             const { action, global, revision, ...fields } = a.params;
             if (action === 'save' && (window as any).failSave) throw Error();
             const book = books[Number(global)];
+            if (action === 'read' && (window as any).failRefresh && book.entries.length)
+              throw Error();
             if (action !== 'read') {
               if (action === 'visit' || action === 'clearActivity') {
                 if (fields.activityRevision !== book.activityRevision) throw Error();
@@ -232,7 +234,21 @@ for (const width of [1440, 640, 1024, 480]) {
       await page.evaluate(() => {
         (window as any).failSave = false;
       });
-      await notes.getByText('Cancel').click();
+      await notes.getByRole('button', { name: 'Reload memory' }).click();
+      await expect(notes.getByRole('textbox', { name: 'Note', exact: true })).toHaveValue(
+        'Keep this draft',
+      );
+      await page.evaluate(() => {
+        (window as any).failRefresh = true;
+      });
+      await notes.getByText('Save note').click();
+      await expect(notes.getByRole('alert')).toContainText('Note saved');
+      await expect(notes.getByText('Save note')).toHaveCount(0);
+      await page.evaluate(() => {
+        (window as any).failRefresh = false;
+      });
+      await notes.getByRole('button', { name: 'Reload memory' }).click();
+      await expect(notes.getByText('Keep this draft', { exact: true })).toBeVisible();
     }
     await notes.getByText('Add note').click();
     await notes.getByLabel('Category').selectOption('Decision');

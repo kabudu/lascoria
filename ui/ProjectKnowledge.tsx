@@ -45,6 +45,7 @@ export type Book = {
   dismissed?: string[];
 };
 type Props = {
+  refreshMap: () => void;
   showLabels: boolean;
   report: (book?: Book) => void;
   snapshot: Snapshot;
@@ -77,7 +78,7 @@ const stamp = (e: Entry) =>
     .filter(Boolean)
     .join(' · ');
 function reason(e: Entry, nodes: Source[]) {
-  if (e.expired || (e.expires && e.expires <= Date.now())) return 'Expired';
+  if (e.expired || (e.expires != null && e.expires <= Date.now())) return 'Expired';
   if (e.conflict) return 'Conflicting notes on this topic';
   if (e.stale) return 'Earlier project revision';
   if (e.path) {
@@ -151,6 +152,7 @@ export function ProjectKnowledge(props: Props) {
 }
 function Notebook({
   visits,
+  refreshMap,
   report,
   snapshot,
   openRevision,
@@ -172,6 +174,8 @@ function Notebook({
   const [editing, edit] = useState<Note>();
   const [remove, forget] = useState('');
   const [busy, wait] = useState(false);
+  const searchForm = useRef<HTMLFormElement>(null);
+  const [asCopy, setAsCopy] = useState(false);
   const [error, fail] = useState('');
   const [applied, apply] = useState('');
   const [query, search] = useState('');
@@ -231,17 +235,33 @@ function Notebook({
         warn(false);
       }
       set(result);
-      edit(undefined);
+      if (editing && action === 'read') {
+        // Reloading after a failed write must never replace a concurrent edit.
+        if (book?.revision !== result[Number(global)].revision) setAsCopy(true);
+      } else {
+        edit(undefined);
+        setAsCopy(false);
+      }
       forget('');
       approve(false);
-    } catch {
-      if (seq === active.current) {
-        if (action === 'save' && !written && editing) {
+    } catch (cause) {
+      if (seq !== active.current) return;
+      const message = String(cause);
+      if (action === 'save' && written) {
+        edit(undefined);
+        fail('Note saved. Reload memory to see it.');
+        set(undefined);
+      } else if (editing) {
+        if (message.includes('Memory is full') || message.includes('Forget an entry first'))
+          fail('Memory is full. Shorten the note or remove an older entry.');
+        else
           fail(
-            'Could not confirm the save. Copy your draft before reloading to check for changes.',
+            'Could not confirm the save. Reload memory to check for changes. Your draft will stay here.',
           );
-          return;
-        }
+      } else if (action === 'visit' && !written && message.includes('Map changed')) {
+        refreshMap();
+        warn(true);
+      } else {
         fail('Unable to refresh memory. Check the project and reload before editing.');
         set(undefined);
       }
@@ -295,7 +315,10 @@ function Notebook({
           warn(false);
         },
         () => {
-          if (seq === active.current) warn(true);
+          if (seq === active.current) {
+            warn(true);
+            refreshMap();
+          }
         },
       )
       .finally(() => {
@@ -319,6 +342,7 @@ function Notebook({
   const start = (value?: Note) => {
     fail('');
     edit(value);
+    setAsCopy(false);
     approve(false);
     forget('');
     preview(false);
@@ -364,8 +388,14 @@ function Notebook({
         const freshMap = await request<{ nodes: Source[] }>('architecture/read', params);
         for (const path of watched) {
           const digest = nodes.find((n) => n.path === path)?.digest;
-          if (!digest || digest !== freshMap.nodes.find((n) => n.path === path)?.digest)
-            throw Error();
+          if (!digest || digest !== freshMap.nodes.find((n) => n.path === path)?.digest) {
+            if (seq === active.current) {
+              choose([]);
+              refreshMap();
+              fail('A linked file changed. Reload memory and review the updated map.');
+            }
+            return;
+          }
         }
       }
       const current = await request<Book>('architecture/knowledge', {
@@ -456,10 +486,15 @@ function Notebook({
               )}
               {!disabled('recall') && (
                 <form
+                  ref={searchForm}
                   className="note-search"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    void load();
+                    void load().then(() =>
+                      requestAnimationFrame(() =>
+                        searchForm.current?.scrollIntoView({ block: 'start' }),
+                      ),
+                    );
                   }}
                 >
                   <label>
@@ -599,7 +634,12 @@ function Notebook({
                           {e.path} · {e.digest?.slice(0, 10)}
                         </p>
                       )}
-                      {e.expires && <p>Expires {new Date(e.expires).toLocaleDateString()}</p>}
+                      {e.expires != null && (
+                        <p>
+                          Expires{' '}
+                          {new Date(e.expires).toLocaleDateString(undefined, { timeZone: 'UTC' })}
+                        </p>
+                      )}
                       {e.why && <p>Reason · {e.why}</p>}
                       {e.rejected && <p>Alternatives · {e.rejected}</p>}
                       {e.history
@@ -775,8 +815,9 @@ function Notebook({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
+                if (busy || (global && !confirm)) return;
                 void load('save', {
-                  id: editing.id,
+                  id: asCopy ? undefined : editing.id,
                   topic: editing.topic,
                   note: editing.note,
                   kind: editing.kind,
@@ -790,6 +831,12 @@ function Notebook({
                 });
               }}
             >
+              {asCopy && (
+                <p role="status">
+                  Memory changed while you were editing. Saving creates a separate note. Cancel to
+                  review existing notes.
+                </p>
+              )}
               {!global && (
                 <label>
                   Category
@@ -863,9 +910,12 @@ function Notebook({
                 Expires at the start of (UTC)
                 <input
                   type="date"
+                  min="1970-01-01"
                   max="9999-12-31"
                   value={
-                    editing.expires ? new Date(editing.expires).toISOString().slice(0, 10) : ''
+                    editing.expires != null
+                      ? new Date(editing.expires).toISOString().slice(0, 10)
+                      : ''
                   }
                   onChange={(e) =>
                     update({ expires: e.target.value ? Date.parse(e.target.value) : undefined })
@@ -896,14 +946,13 @@ function Notebook({
                 <button
                   className="primary"
                   disabled={
-                    !!error ||
                     !editing.topic.trim() ||
                     !editing.note.trim() ||
                     (global && !confirm) ||
                     (!!editing.path && !nodes.find((n) => n.path === editing.path)?.digest)
                   }
                 >
-                  Save note
+                  {asCopy ? 'Save as new note' : 'Save note'}
                 </button>
                 <button type="button" onClick={() => start()}>
                   Cancel

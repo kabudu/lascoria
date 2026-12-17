@@ -33,6 +33,7 @@ pub async fn visit(db: &SharedDb, p: &Value) -> Result<Value> {
         p["commit"].is_null() && p["global"] != true && p["files"].is_null(),
         "Choose a current local map"
     );
+    knowledge::check_visit(&db.lock().unwrap(), p)?;
     let map = read(db, p).await?;
     ensure!(
         map["revisionKey"].is_string() && map["revisionKey"] == p["revisionKey"],
