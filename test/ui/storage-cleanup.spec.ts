@@ -13,7 +13,7 @@ test('storage cleanup opens from both shortcuts and removes only the reviewed pa
 }) => {
   const root = await mkdtemp(join(tmpdir(), 'lsc-storage-'));
   const directory = join(root, 'state');
-  const runtime = join(directory, 'runtime', '1.4.28-R10562.1');
+  const runtime = join(directory, 'runtime', '1.5.0-R11039.1');
   const suffix = process.platform === 'win32' ? '.exe' : '';
   const partial = join(runtime, 'muse.partial');
   const installed = join(runtime, 'muse' + suffix);

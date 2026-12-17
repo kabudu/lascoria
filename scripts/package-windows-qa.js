@@ -56,16 +56,16 @@ const archive = resolve(process.env.LASCORIA_WINDOWS_NODE_ARCHIVE || '.dev/node-
 if (
   createHash('sha256')
     .update(await readFile(archive))
-    .digest('hex') !== 'e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f'
+    .digest('hex') !== 'd2547f11d5f9b9d227c73ae32ce7c47ea9acfdf1fe77421268909c5e0c37de1e'
 )
   throw Error('Windows Node archive checksum mismatch');
 // Read only named entries from the verified archive. A previously extracted Node
 // directory may be from an older QA build.
 for (const [name, destination, digest] of [
-  ['node.exe', 'node.exe', '86fc4785327db5f5c7558dc6156c543b433c313e813a222e088086222ab4afa6'],
-  ['LICENSE', 'NODE-LICENSE', 'ed34dd8e3f0a78dbaf00d0444ce8e285b015b765379c2e17880455f70370f8e9'],
+  ['node.exe', 'node.exe', 'b1ace379282a421fdd144e7b4b6870bec23daba268f8919e3405b307d7c5500e'],
+  ['LICENSE', 'NODE-LICENSE', '3beb78cf1cf99561e707dca09955f16a08daa91fa38a4f13860dd04311f75042'],
 ]) {
-  const bytes = execFileSync('/usr/bin/unzip', ['-p', archive, 'node-v24.22.3-win-x64/' + name], {
+  const bytes = execFileSync('/usr/bin/unzip', ['-p', archive, 'node-v26.15.1-win-x64/' + name], {
     maxBuffer: 128 * 1024 * 1024,
   });
   if (createHash('sha256').update(bytes).digest('hex') !== digest)
@@ -90,7 +90,7 @@ await writeFile(
       revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
       dirty: execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }) !== '',
       ...sdk,
-      node: '24.22.3',
+      node: '26.15.1',
       desktopSha256: await hash(join(output, 'Lascoria.exe')),
       supervisorSha256: await hash(join(runtime, 'constellation-supervisor.exe')),
       nodeSha256: await hash(join(runtime, 'node.exe')),
