@@ -1174,6 +1174,9 @@ main {
 .map-scroll {
   overscroll-behavior: none;
 }
+.map-scroll[data-empty] {
+  overflow: hidden;
+}
 
 /* Session controls share the inspector's inset and compact visual hierarchy. */
 .inspector-heading {
@@ -5387,6 +5390,11 @@ dialog.storage-dialog {
   overflow-wrap: anywhere;
 }
 
+@media (max-width: 1100px) and (max-height: 760px) {
+  .workspace-chrome > .surface-toolbar:not(.is-collapsed) {
+    width: min(760px, 100%);
+  }
+}
 @media (max-height: 760px) {
   .floating-panel[aria-label='Sessions panel'] .panel-content {
     padding-block: 2px 8px;

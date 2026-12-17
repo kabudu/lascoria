@@ -193,7 +193,15 @@ test('Snapped Windows workspace keeps session rows usable below the expanded too
   const status = {
     pid: 1,
     version: 'empty:1',
-    features: ['taskWorkspaces', 'livingWorkspace', 'architecture', 'relayMap', 'projectMission'],
+    features: [
+      'taskWorkspaces',
+      'livingWorkspace',
+      'architecture',
+      'relayMap',
+      'projectMission',
+      'sessionNames',
+      'transcriptExport',
+    ],
     commands: [],
     sessions: ['Review authentication', 'Update the checkout form', 'Refresh charts'].map(
       (name, i) => ({
@@ -236,6 +244,12 @@ test('Snapped Windows workspace keeps session rows usable below the expanded too
   await expect(sessions).toBeVisible();
   await expect(page.getByText('Hide tools')).toBeVisible();
   await expect(page.locator('.surface-foot')).toHaveCount(0);
+  await expect(page.locator('.map-scroll')).toHaveCSS('overflow', 'hidden');
+  // Reserve room for wider platform fonts instead of wrapping Expand onto a third row.
+  await page.addStyleTag({ content: '.canvas-tools button { padding-inline: 12px }' });
+  await expect
+    .poll(async () => (await page.locator('.canvas-tools').boundingBox())?.height)
+    .toBeLessThan(110);
   await expect(sessions.locator('.session-card').first()).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: info.outputPath('snapped.png') });
   await expect.poll(async () => (await sessions.boundingBox())?.height).toBeGreaterThan(145);

@@ -3202,6 +3202,7 @@ export function App() {
                 ) : (
                   <div
                     className="map-scroll"
+                    data-empty={nodes.length === 0 || undefined}
                     title="Two-finger scroll to pan; pinch or Ctrl/Cmd+wheel to zoom"
                     role="region"
                     aria-label="Constellation canvas"
