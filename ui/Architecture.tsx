@@ -1,3 +1,8 @@
+import { mapLabels, lenses, type Lens } from './mapLens';
+import type { Book } from './ProjectKnowledge';
+import { ImpactPreview, impact } from './ImpactPreview';
+import { ProjectKnowledge } from './ProjectKnowledge';
+import { SourceDesk } from './SourceDesk';
 import { useState, useEffect, useRef } from 'react';
 import { request } from './api';
 import { nearbyChanges, workspaceActivity } from './architectureActivity';
@@ -10,6 +15,7 @@ import type { OverlapScan } from './TaskHandoffs';
 import { ArchitectureHistory, CheckState, type Snapshot } from './ArchitectureHistory';
 import { ArchitectureReferences } from './ArchitectureReferences';
 type Props = {
+  living?: boolean;
   initialFolder?: string;
   editorError?: string;
   turn?: string;
@@ -29,9 +35,14 @@ type Props = {
 
 export function Architecture(props: Props) {
   const folders = props.session.projectContext?.folders;
-  const [folder, setFolder] = useState(
-    folders?.find((f) => f.id === props.initialFolder)?.id ?? folders?.[0]?.id,
-  );
+  const scope = JSON.stringify([
+    props.session.id,
+    props.initialFolder,
+    props.session.projectContext?.revision,
+  ]);
+  const [choice, setChoice] = useState({ scope, id: props.initialFolder });
+  const preferred = choice.scope === scope ? choice.id : props.initialFolder;
+  const folder = folders?.find((f) => f.id === preferred)?.id ?? folders?.[0]?.id;
 
   return (
     <section className="architecture">
@@ -40,7 +51,7 @@ export function Architecture(props: Props) {
           <select
             aria-label="Repository"
             value={folder}
-            onChange={(e) => setFolder(e.target.value)}
+            onChange={(e) => setChoice({ scope, id: e.target.value })}
           >
             {folders.map((f) => (
               <option key={f.id} value={f.id}>
@@ -55,7 +66,7 @@ export function Architecture(props: Props) {
       {props.editorError && <p role="alert">{props.editorError}</p>}
       <MapView
         {...props}
-        key={JSON.stringify([folder, props.session.projectContext?.revision])}
+        key={JSON.stringify([props.session.id, folder, props.session.projectContext?.revision])}
         folder={folder}
       />
     </section>
@@ -63,6 +74,7 @@ export function Architecture(props: Props) {
 }
 
 function MapView({
+  living,
   turn,
   session,
   draft,
@@ -78,8 +90,11 @@ function MapView({
   delivery,
   refreshOverlap,
 }: Props & { folder?: string }) {
-  const [history, browse] = useState(false);
+  const [source, inspect] = useState('');
+  const [history, browse] = useState<string>();
   const [pivot, focus] = useState('');
+  const [lens, changeLens] = useState<Lens>('Dependencies');
+  const [book, report] = useState<Book>();
   const [map, showMap] = useState(true);
   const [revision, refresh] = useState(0);
   const [busy, loading] = useState(false);
@@ -190,16 +205,28 @@ function MapView({
     if (!groups.has(group)) groups.set(group, []);
     groups.get(group)!.push(node);
   }
-  const incoming = new Map<string, string[]>();
-  for (const node of nodes)
-    for (const link of node.links) {
-      if (!incoming.has(link.path)) incoming.set(link.path, []);
-      incoming.get(link.path)!.push(node.path);
+  const { affected } = impact(nodes, selected);
+  const owners = new Map<string, string[]>();
+  if (lens !== 'Dependencies') {
+    const byId = new Map(sessions.map((s) => [s.id, s]));
+    for (const match of [...shared, ...nearby]) {
+      const names = new Set(owners.get(match.path));
+      for (const owner of match.owners) {
+        const row = byId.get(owner.sessionId);
+        if (row) names.add(sessionName(row));
+      }
+      owners.set(match.path, [...names]);
     }
-  // Set iteration visits newly discovered paths exactly once, including cycles.
-  const affected = new Set(selected);
-  for (const path of affected)
-    for (const dependent of incoming.get(path) ?? []) affected.add(dependent);
+  }
+  const labels = mapLabels(
+    lens,
+    snapshot,
+    book,
+    collisions,
+    owners,
+    affected,
+    !book?.disabled.includes('drift') && !book?.globalDriftDisabled,
+  );
   const related = nodes.filter((n) => affected.has(n.path) && !selected.includes(n.path));
   const tests = related.filter((n) =>
     /(^|\/)(__tests__|tests?|spec)\/|\.(test|spec)\.|_test\./i.test(n.path),
@@ -225,13 +252,29 @@ function MapView({
           folderId={folder}
           projectRevision={session.projectContext?.revision}
           entries={snapshot.history}
+          initial={history}
           back={() => {
-            browse(false);
+            browse(undefined);
             reload();
           }}
         />
       ) : null}
-      <div className="arch-current" hidden={history}>
+      {source && (
+        <SourceDesk
+          key={JSON.stringify([source, snapshot.revisionKey])}
+          path={source}
+          sessionId={session.id}
+          folderId={folder}
+          projectRevision={session.projectContext?.revision}
+          folderName={folderName}
+          draft={draft}
+          append={append}
+          blocked={busy || error || needsScan}
+          nodes={nodes}
+          close={() => inspect('')}
+        />
+      )}
+      <div className="arch-current" hidden={!!history || !!source}>
         <div className="arch-actions">
           <button aria-pressed={map} onClick={() => showMap(true)}>
             Map
@@ -245,7 +288,7 @@ function MapView({
             {snapshot.history?.length ? 'since HEAD' : 'before first commit'}
           </small>
           {!!snapshot.history?.length && (
-            <button disabled={busy} onClick={() => browse(true)}>
+            <button disabled={busy} onClick={() => browse(snapshot.history?.[0].id)}>
               History
             </button>
           )}
@@ -269,6 +312,52 @@ function MapView({
         <div className="arch-grid">
           {map ? (
             <ArchitectureMap
+              labels={lens === 'Dependencies' ? undefined : labels}
+              tools={
+                living && (
+                  <div className="map-lens">
+                    <select
+                      aria-label="Map overlay"
+                      value={lens}
+                      onChange={(e) => changeLens(e.target.value as Lens)}
+                    >
+                      {lenses.map((l) => (
+                        <option key={l}>{l}</option>
+                      ))}
+                    </select>
+                    {lens !== 'Dependencies' &&
+                      (labels.size ? (
+                        <select
+                          aria-label="Trace highlighted file"
+                          value=""
+                          onChange={(e) => {
+                            focus(e.target.value);
+                          }}
+                        >
+                          <option value="" disabled>
+                            Trace a file ({labels.size})
+                          </option>
+                          {[...labels].map(([path, reason]) => (
+                            <option key={path} value={path}>
+                              {path} · {reason}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <small>No matches in this scan.</small>
+                      ))}
+                    {lens !== 'Dependencies' && labels.has(pivot) && (
+                      <small>{labels.get(pivot)}</small>
+                    )}
+                    {['Knowledge', 'Risk'].includes(lens) && !book && (
+                      <small>Saved notes unavailable.</small>
+                    )}
+                    {['Ownership', 'Changes', 'Risk'].includes(lens) && (
+                      <small>Based on observed changes in open sessions.</small>
+                    )}
+                  </div>
+                )
+              }
               pivot={pivot}
               focus={focus}
               nodes={nodes}
@@ -389,6 +478,9 @@ function MapView({
             ) : (
               <CheckState snapshot={snapshot} />
             )}
+            {living && (
+              <ImpactPreview nodes={nodes} selected={selected} trace={trace} partial={partial} />
+            )}
             <ArchitectureReferences turn={turn} session={session} nodes={nodes} trace={trace} />
             {!!tests.length && (
               <details className="arch-references">
@@ -406,7 +498,20 @@ function MapView({
             )}
             {selected.map((path) => (
               <div key={path} className="arch-selected-file">
-                <button onClick={() => open(path, folder)}>Open {path} ↗</button>{' '}
+                {nodes.find((n) => n.path === path)?.digest ? (
+                  <button onClick={() => inspect(path)}>Read {path}</button>
+                ) : (
+                  <button onClick={() => open(path, folder)}>Open {path} ↗</button>
+                )}
+                {nodes.find((n) => n.path === path)?.digest && (
+                  <button
+                    aria-label={'Open ' + path + ' ↗'}
+                    title="Open in editor"
+                    onClick={() => open(path, folder)}
+                  >
+                    ↗
+                  </button>
+                )}{' '}
                 <button
                   aria-label={'Remove ' + path}
                   onClick={() => select(selected.filter((p) => p !== path))}
@@ -415,6 +520,27 @@ function MapView({
                 </button>
               </div>
             ))}
+            {living && (
+              <ProjectKnowledge
+                refreshMap={reload}
+                showLabels={lens === 'Knowledge' || lens === 'Risk'}
+                report={report}
+                snapshot={snapshot}
+                openRevision={browse}
+                commands={commands}
+                trace={trace}
+                jump={jump}
+                delivery={delivery}
+                session={session}
+                folder={folder}
+                nodes={nodes}
+                selected={selected}
+                append={append}
+                draft={draft}
+                isolate={isolate}
+                blocked={busy || error || needsScan}
+              />
+            )}
             <ArchitectureMemory
               sessionId={session.id}
               folderId={folder}

@@ -1,3 +1,4 @@
+import type { Source } from './ArchitectureMap';
 // Derive suggestions only from bounded snapshots already collected by the workspace.
 // Never re-run commands, persist command text, notify externally or mutate an approval.
 import type { Status, SessionRow, Json } from './types';
@@ -14,7 +15,7 @@ export type Insight = {
   focus: 'delivery' | 'overlap' | 'handoffs';
   targets: Destination[];
 };
-function available(row: SessionRow | undefined, folder?: string | null) {
+export function available(row: SessionRow | undefined, folder?: string | null) {
   if (!row || row.lifecycle === 'archived' || row.workspaceDiscarded) return false;
   return folder != null
     ? !!row.projectContext?.folders.some((f) => f.id === folder)
@@ -101,6 +102,9 @@ export function insights(
     if (
       receipt.operation !== 'workspace/run' ||
       !receipt.id ||
+      (receipt.params?.folderId &&
+        receipt.params.projectRevision !==
+          sessions.get(receipt.sessionId)?.projectContext?.revision) ||
       !available(sessions.get(receipt.sessionId), receipt.params?.folderId)
     )
       continue;
@@ -219,4 +223,174 @@ export function revisionInsight(snapshot: Snapshot, target: Destination): Insigh
 }
 export function dismissInsight(keys: readonly string[], key: string) {
   return [...keys.filter((k) => k !== key), key].slice(-64);
+}
+
+type Evidence = {
+  id: string;
+  title: string;
+  detail: string;
+  status: 'recovered' | 'failed' | 'inconsistent';
+  runs: string[];
+  at: number;
+  matches: string;
+};
+export function recoveries(commands: Json[], session: SessionRow, folder?: string): Evidence[] {
+  if (!available(session, folder)) return [];
+  const groups = new Map<string, Json[]>();
+  for (const c of commands.slice(0, 100)) {
+    if (
+      c.operation !== 'workspace/run' ||
+      c.sessionId !== session.id ||
+      !c.id ||
+      (c.params?.folderId ?? undefined) !== folder ||
+      typeof c.params?.command !== 'string'
+    )
+      continue;
+    if (
+      folder &&
+      (!session.projectContext?.folders.some((f) => f.id === folder) ||
+        c.params.projectRevision !== session.projectContext.revision)
+    )
+      continue;
+    const group = groups.get(c.params.command) ?? [];
+    group.push(c);
+    groups.set(c.params.command, group);
+  }
+  const result: Evidence[] = [];
+  for (const [command, group] of groups) {
+    const [latest, ...prior] = group;
+    if (
+      !comparable(latest) ||
+      !Number.isSafeInteger(latest.result.completedAtMillis) ||
+      !Number.isSafeInteger(latest.result.startedAtMillis)
+    )
+      continue;
+    const failures: Json[] = [];
+    let start = latest.result.startedAtMillis;
+    for (const run of prior) {
+      if (
+        !comparable(run) ||
+        run.result.outcome !== 'failed' ||
+        !Number.isSafeInteger(run.result.completedAtMillis) ||
+        run.result.completedAtMillis > start ||
+        !Number.isSafeInteger(run.result.startedAtMillis)
+      )
+        break;
+      failures.push(run);
+      start = run.result.startedAtMillis;
+    }
+    if (!failures.length) continue;
+    const pass = latest.result.outcome === 'passed';
+    const changed = failures[0].result.endFilesFingerprint !== latest.result.endFilesFingerprint;
+    const runs = [latest, ...failures].map((c) => c.id);
+    result.push({
+      id: latest.id,
+      runs,
+      at: latest.result.completedAtMillis,
+      status: !pass ? 'failed' : changed ? 'recovered' : 'inconsistent',
+      title: !pass
+        ? 'Check failed ' + runs.length + ' times'
+        : changed
+          ? 'Check passed after a change'
+          : 'Same files, different results',
+      detail: !pass
+        ? 'The latest attempt still failed.'
+        : changed
+          ? 'The same check passed on changed files. The cause is unconfirmed.'
+          : 'The same command failed and passed on identical files.',
+      matches: command.slice(0, 512),
+    });
+  }
+  return result.slice(0, 8);
+}
+export type Suggestion = {
+  id: string;
+  kind: string;
+  label: string;
+  reason: string;
+  reference: string;
+  score: number;
+  turn?: string;
+  file?: string;
+  receipt?: Evidence;
+};
+export function suggestEvidence(
+  query: string,
+  nodes: Source[],
+  selected: string[],
+  session: SessionRow,
+  commands: Json[],
+  folder?: string,
+) {
+  const terms = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}_-]{3,}/gu) ?? [])].slice(0, 16);
+  const match = (s: string) => terms.filter((t) => s.toLowerCase().includes(t));
+  const candidates: Suggestion[] = [];
+  const linked = new Set(
+    nodes.filter((n) => selected.includes(n.path)).flatMap((n) => n.links.map((l) => l.path)),
+  );
+  for (const node of nodes) {
+    const hits = match(node.path);
+    const related = linked.has(node.path) || node.links.some((l) => selected.includes(l.path));
+    if (!node.digest || (!related && !hits.length) || selected.includes(node.path)) continue;
+    candidates.push({
+      id: 'file:' + node.path,
+      kind: 'File',
+      file: node.path,
+      label: node.path,
+      reason: related ? 'Linked to a selected file' : 'Matches ' + hits.join(', '),
+      reference: 'File ' + node.path + ' · ' + node.digest.slice(0, 12),
+      score: hits.length + (related ? 2 : 0),
+    });
+  }
+  // Only this session's user-visible prompt titles. No tool outputs or relayed messages.
+  const completed = new Set(
+    session.state.turns?.filter((t) => t.terminal === 'completed').map((t) => t.turnId),
+  );
+  for (const item of (session.state.items ?? []).slice(-150).reverse()) {
+    if (
+      item.kind !== 'userMessage' ||
+      !item.turnId ||
+      !completed.has(item.turnId) ||
+      item.sourceSessionId
+    )
+      continue;
+    const title = String(item.displayText ?? item.text ?? '')
+      .trim()
+      .split('\n', 1)[0]
+      .slice(0, 120);
+    const hits = match(title);
+    if (hits.length)
+      candidates.push({
+        id: 'task:' + item.turnId,
+        kind: 'Earlier task',
+        label: title,
+        turn: item.turnId,
+        reason: 'Matches ' + hits.join(', '),
+        reference: 'Completed task ' + item.turnId + ' · ' + title,
+        score: hits.length,
+      });
+  }
+  for (const receipt of recoveries(commands, session, folder)) {
+    const hits = match(receipt.matches);
+    if (query.trim() && !hits.length) continue;
+    candidates.push({
+      id: 'run:' + receipt.id,
+      kind: 'Validation',
+      label: receipt.title,
+      receipt,
+      reason: receipt.detail,
+      reference: receipt.title + ' · Runs ' + receipt.runs.slice(0, 4).join(', '),
+      score: hits.length + 1,
+    });
+  }
+  const seen = new Set<string>();
+  return candidates
+    .sort((a, b) => b.score - a.score)
+    .filter((c) => {
+      const key = c.kind + ':' + (c.receipt ? c.id : c.label.toLowerCase());
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, 8);
 }

@@ -827,6 +827,8 @@ pub fn remove_archived(
             format!("draft:{id}"),
             format!("session-name:{id}"),
             format!("architecture-session:{id}"),
+            format!("knowledge:architecture-session:{id}"),
+            format!("intelligence:architecture-session:{id}"),
         ] {
             transaction.execute("DELETE FROM presentation WHERE id=?1", [key])?;
         }

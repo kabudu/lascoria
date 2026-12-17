@@ -462,11 +462,11 @@ fn references(value: &str, path: &Path) -> bool {
         Some(parent.join(value.strip_prefix(ancestor).ok()?))
     });
     fn contains(parent: &Path, child: &Path) -> bool {
-        if child.starts_with(parent) {
-            return true;
-        }
         #[cfg(any(windows, target_os = "macos"))]
         {
+            if child.starts_with(parent) {
+                return true;
+            }
             let mut child = child.components();
             parent.components().all(|component| {
                 child.next().is_some_and(|actual| {
@@ -477,7 +477,7 @@ fn references(value: &str, path: &Path) -> bool {
         }
         #[cfg(not(any(windows, target_os = "macos")))]
         {
-            false
+            child.starts_with(parent)
         }
     }
     [Some(value), canonical.as_deref()]

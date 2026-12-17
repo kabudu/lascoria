@@ -93,6 +93,7 @@ async function verifyButton(page, buttonLabel, expectedText, expiresAtMillis) {
   return 'notMatched';
 }
 class PreviewRequestGone extends Error {}
+class DiscoveryTimeout extends Error {}
 
 function browserPipe(process, onEvent) {
   const socket = process.stdio[3];
@@ -101,30 +102,36 @@ function browserPipe(process, onEvent) {
   let buffer = '';
   let failed = false;
   function close() {
+    if (failed) return;
     failed = true;
     for (const finish of pending.values()) finish({ error: true });
     socket.destroy();
+    process.stdio[4].destroy();
   }
   process.once('error', close);
   process.once('exit', close);
   socket.on('error', close);
-  process.stdio[4].setEncoding('utf8').on('data', (text) => {
-    if (failed) return;
-    buffer += text;
-    let end;
-    while ((end = buffer.indexOf('\0')) !== -1) {
-      try {
-        const message = JSON.parse(buffer.slice(0, end));
-        if (message.id) pending.get(message.id)?.(message);
-        else onEvent(message);
-      } catch {
-        close();
-        return;
+  process.stdio[4]
+    .once('error', close)
+    .once('end', close)
+    .setEncoding('utf8')
+    .on('data', (text) => {
+      if (failed) return;
+      buffer += text;
+      let end;
+      while ((end = buffer.indexOf('\0')) !== -1) {
+        try {
+          const message = JSON.parse(buffer.slice(0, end));
+          if (message.id) pending.get(message.id)?.(message);
+          else onEvent(message);
+        } catch {
+          close();
+          return;
+        }
+        buffer = buffer.slice(end + 1);
       }
-      buffer = buffer.slice(end + 1);
-    }
-    if (buffer.length > 512 * 1024) close();
-  });
+      if (buffer.length > 512 * 1024) close();
+    });
   return (method, params = {}, sessionId, timeout = 1800) =>
     new Promise((resolve, reject) => {
       if (failed) return reject(new Error('The preview browser closed.'));
@@ -137,7 +144,10 @@ function browserPipe(process, onEvent) {
       function finish(message) {
         clearTimeout(timer);
         pending.delete(id);
-        if (message.timedOut) reject(new Error(`The preview browser timed out during ${method}.`));
+        if (message.timedOut && method === 'Target.getTargets')
+          reject(new DiscoveryTimeout('The preview browser timed out during Target.getTargets.'));
+        else if (message.timedOut)
+          reject(new Error(`The preview browser timed out during ${method}.`));
         else if (
           method.startsWith('Fetch.') &&
           /^Invalid InterceptionId\.?$/i.test(message.error?.message ?? '')
@@ -169,8 +179,18 @@ async function denyProxy() {
   return server;
 }
 
-async function run({ port, token, page, replay, snapshotToken, proxy }, lifetime) {
+async function run({ port, token, page, replay, snapshotToken, proxy }, lifetime, retry = false) {
   const target = new URL(page);
+  if (
+    !['http:', 'https:'].includes(target.protocol) ||
+    !['localhost', '127.0.0.1', '[::1]'].includes(target.hostname) ||
+    target.username ||
+    target.password ||
+    target.search ||
+    target.port === '0'
+  )
+    throw new Error('Choose a local preview without credentials or query parameters.');
+  page = target.href;
   const origin = target.origin;
   const targetPort = target.port || (target.protocol === 'https:' ? '443' : '80');
   const bypass = `${target.protocol}//${target.hostname}:${targetPort}`;
@@ -293,7 +313,12 @@ async function run({ port, token, page, replay, snapshotToken, proxy }, lifetime
   if (lifetime.aborted) cancel();
   else lifetime.addEventListener('abort', cancel, { once: true });
   try {
-    const { targetInfos } = await cdp('Target.getTargets', {}, undefined, replay ? 6500 : 22000);
+    const { targetInfos } = await cdp(
+      'Target.getTargets',
+      {},
+      undefined,
+      replay ? 6500 : retry ? 18000 : 12000,
+    );
     const targetId = targetInfos.find(
       (target) => target.type === 'page' && target.url === 'about:blank',
     )?.targetId;
@@ -496,7 +521,11 @@ async function run({ port, token, page, replay, snapshotToken, proxy }, lifetime
     ]);
     if (!stopped) {
       child.kill('SIGKILL');
-      await Promise.race([closed, delay(700, undefined, { ref: false })]);
+      const exited = await Promise.race([
+        closed.then(() => true),
+        delay(700, false, { ref: false }),
+      ]);
+      if (!exited) throw new Error('The preview browser did not close.');
     }
     await rm(profile, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 }).catch(
       () => {},
@@ -505,11 +534,22 @@ async function run({ port, token, page, replay, snapshotToken, proxy }, lifetime
 }
 
 async function launch(message, lifetime) {
+  if (message.snapshot && !message.replay) throw new Error('A saved preview requires a replay.');
   const proxy = message.replay ? await denyProxy() : undefined;
   let server;
   try {
     const proxyPort = proxy?.address().port;
-    if (!message.snapshot) return await run({ ...message, proxy: proxyPort }, lifetime);
+    if (!message.snapshot) {
+      const options = { ...message, proxy: proxyPort };
+      try {
+        return await run(options, lifetime);
+      } catch (error) {
+        // Only the initial blank browser can be replaced. Its process has
+        // closed and no URL, session exchange, or user action was dispatched.
+        if (!(error instanceof DiscoveryTimeout) || lifetime.aborted || message.replay) throw error;
+        return await run(options, lifetime, true);
+      }
+    }
     server = await serveSnapshot(message.snapshot.assets);
     const page = new URL(message.snapshot.path, `${server.origin}/`);
     if (page.origin !== server.origin)

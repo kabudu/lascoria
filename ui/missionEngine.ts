@@ -17,6 +17,7 @@ export function drive(
   const current = () => driving(projectId, runId);
   const notify = () =>
     window.dispatchEvent(new CustomEvent('mission-progress', { detail: projectId }));
+  let lastWait: string | undefined;
   async function step() {
     if (!current()) return;
     let attempted: { requestId: string; revision: number } | undefined;
@@ -27,15 +28,26 @@ export function drive(
       else if (result.launch) {
         attempted = { requestId: result.launch.id, revision: result.revision };
         const receipt = await request('mission/launch', result.launch.params, result.launch.id);
+        if (receipt.status === 'waitingForSlot') {
+          if (current()) window.setTimeout(step, 2500);
+          return;
+        }
         if (!['applied', 'accepted'].includes(receipt.status)) throw Error('Check launch receipt');
       }
-      if (result.stop || result.launch || revision !== result.revision) notify();
+      if (
+        result.stop ||
+        result.launch ||
+        revision !== result.revision ||
+        lastWait !== result.waitingForOutcome
+      )
+        notify();
       else if (result.telemetry)
         window.dispatchEvent(
           new CustomEvent('mission-sample', {
             detail: { projectId, revision, ...result.telemetry },
           }),
         );
+      lastWait = result.waitingForOutcome;
       revision = result.revision;
       if (current()) window.setTimeout(step, result.launch ? 450 : 2500);
     } catch {

@@ -38,6 +38,7 @@ mod workspace;
 /// Capabilities this supervisor offers the desktop app, reported in every status snapshot.
 const FEATURES: &[&str] = &[
     "architecture",
+    "livingWorkspace",
     "storageCleanup",
     "browserVerification",
     "browserEvidence",
@@ -488,7 +489,16 @@ impl Actor {
                     "turn",
                     mission::alternatives::prepare_launch(&self.db, &params, id).await?,
                 ),
-                "mission/launch" => ("turn", mission::launch(&self.db, &params, id).await?),
+                "mission/launch" => match mission::launch(&self.db, &params, id).await {
+                    Ok(wire) => ("turn", wire),
+                    Err(error)
+                        if error.is::<mission::outcome::AtCapacity>()
+                            && params["scheduled"] == true =>
+                    {
+                        return Ok(json!({"status":"waitingForSlot"}));
+                    }
+                    Err(error) => return Err(error),
+                },
                 "mission/plan" | "mission/reviewPreview" | "mission/review" => {
                     let session = params["sessionId"]
                         .as_str()
@@ -1705,6 +1715,9 @@ async fn connection(
         if request["operation"] == "search" {
             return search::run(&db.lock().unwrap(), &request["params"]);
         }
+        if request["operation"]=="workspace/outcome" {
+            return mission::outcome::handle(&db.lock().unwrap(),&request["params"]);
+        }
         if request["operation"] == "project/list" {
             return Ok(json!({"projects":projects::list(&db.lock().unwrap())?}));
         }
@@ -1717,6 +1730,17 @@ async fn connection(
         }
         if let Some(operation @ ("architecture/memory" | "architecture/save")) = request["operation"].as_str() {
             return architecture::memory(&db.lock().unwrap(), &request["params"], operation == "architecture/save");
+        }
+        if request["operation"] == "architecture/knowledge" {
+            if request["params"]["action"] == "visit" {
+                return timeout(Duration::from_secs(12), architecture::visit(&db, &request["params"])).await
+                    .context("Map comparison timed out")?;
+            }
+            return architecture::knowledge(&db.lock().unwrap(), &request["params"]);
+        }
+        if request["operation"] == "architecture/source" {
+            return timeout(Duration::from_secs(12), architecture::source(&db, &request["params"])).await
+                .context("Source read timed out")?;
         }
         if request["operation"] == "architecture/read" {
             return timeout(Duration::from_secs(12), architecture::read(&db, &request["params"])).await

@@ -112,3 +112,28 @@ test('usage samples update the report without reloading Git evidence and a budge
     else globalThis.window = prior;
   }
 });
+
+test('a lost shared slot waits for a new scheduling decision without replaying a launch', async () => {
+  const calls = [],
+    pending = [];
+  const old = globalThis.window;
+  try {
+    globalThis.window = { setTimeout: (f) => pending.push(f), dispatchEvent: () => {} };
+    drive('linked', 'r', 1, async (op) => {
+      calls.push(op);
+      if (op === 'mission/advance')
+        return calls.length === 1
+          ? { revision: 1, launch: { params: { scheduled: true }, id: 'unique' } }
+          : { stop: true };
+      if (op === 'mission/launch') return { status: 'waitingForSlot' };
+    });
+    await pending.shift()();
+    assert.equal(driving('linked', 'r'), true);
+    await pending.shift()();
+    assert.deepEqual(calls, ['mission/advance', 'mission/launch', 'mission/advance']);
+    assert.equal(driving('linked', 'r'), false);
+  } finally {
+    if (old === undefined) delete globalThis.window;
+    else globalThis.window = old;
+  }
+});

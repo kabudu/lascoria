@@ -95,9 +95,10 @@ test(
     });
     assert.equal(updated.value.defaultPermissionProfile, ':unrestricted');
     const first = await request(directory, 'start', { workspace }, 'permission-start');
-    assert.equal(first.status, 'applied');
+    assert.equal(first.status, 'applied', JSON.stringify(first.error ?? {}));
     const sessionId = first.sessionId;
     const other = await request(directory, 'start', { workspace }, 'permission-peer');
+    assert.equal(other.status, 'applied', JSON.stringify(other.error ?? {}));
     const read = () => request(directory, 'permissions', { sessionId });
     const readPeer = () => request(directory, 'permissions', { sessionId: other.sessionId });
     const currentPermissions = (readPermissions) =>

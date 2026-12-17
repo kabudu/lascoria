@@ -9,7 +9,7 @@ struct Lease {
     id: String,
     heartbeat: Instant,
     permissions: BTreeMap<String, String>,
-    idle: Option<(String, u64, Instant)>,
+    idle: Option<(String, u64, Instant, Option<String>)>,
 }
 
 impl Lease {
@@ -60,6 +60,11 @@ pub(super) struct Run {
     holds: BTreeSet<String>,
     memory: Vec<Decision>,
     attempts: Vec<Attempt>,
+    outcome_revision: u64,
+    outcome_offset: usize,
+    outcome_starts: usize,
+    outcome_tokens: u64,
+    outcome_unknown: bool,
     history: Vec<Value>,
     reason: String,
     #[serde(skip)]
@@ -93,6 +98,45 @@ fn now() -> u64 {
 }
 
 impl Run {
+    pub(super) fn outcome_idle(&self, project: &str) -> bool {
+        !self.armed(project) && self.attempts.iter().all(|a| a.ended.is_some())
+    }
+    pub(super) fn join_outcome(&mut self, revision: u64) {
+        if self.outcome_revision != revision {
+            self.outcome_revision = revision;
+            self.outcome_offset = self.attempts.len();
+            self.outcome_starts = 0;
+            self.outcome_tokens = 0;
+            self.outcome_unknown = false;
+        }
+    }
+    pub(super) fn outcome_usage(&self, revision: u64) -> (usize, usize, u64, bool) {
+        if self.outcome_revision != revision {
+            return (0, 0, 0, false);
+        }
+        let mut usage = (
+            self.outcome_starts,
+            0,
+            self.outcome_tokens,
+            self.outcome_unknown,
+        );
+        for a in self.attempts.iter().skip(self.outcome_offset) {
+            usage.0 = usage.0.saturating_add(1);
+            usage.1 += usize::from(a.ended.is_none());
+            usage.2 = usage.2.saturating_add(a.tokens.unwrap_or_default());
+            usage.3 |= a.ended.is_some() && (a.tokens.is_none() || a.partial);
+        }
+        usage
+    }
+    fn roll_over(&mut self) {
+        let (starts, _, tokens, unknown) = self.outcome_usage(self.outcome_revision);
+        self.outcome_starts = starts;
+        self.outcome_tokens = tokens;
+        self.outcome_unknown = unknown;
+        self.outcome_offset = 0;
+        self.attempts.clear();
+    }
+
     pub(super) fn event(&mut self, label: &str, task: Option<&str>) {
         if self.history.len() >= 128 {
             self.history.remove(0);
@@ -288,12 +332,17 @@ pub(super) fn control(db: &Db, project: &str, params: &Value) -> Result<Value> {
             run.id = Uuid::new_v4().to_string();
             run.project_revision = saved["revision"].clone();
             run.started = now();
-            run.attempts.clear();
+            run.roll_over();
             run.limits = Some(limits);
             run.event("Run authorised", None);
             arm = true;
         }
         "resume" => {
+            ensure!(!run.armed(project), "Pause the mission before resuming");
+            ensure!(
+                run.project_revision == saved["revision"],
+                "Project changed. Review the folders and start a new run."
+            );
             ensure!(
                 run.limits.is_some() && run.blocked(now()).is_none(),
                 "Review the run limits first"
@@ -593,11 +642,11 @@ pub(super) fn advance(db: &Db, project: &str, params: &Value) -> Result<Value> {
         };
         lease.heartbeat = Instant::now();
         // A waiting mission needs no session projections until the journal changes.
-        if let Some((version, revision, last)) = &lease.idle
+        if let Some((version, revision, last, waiting)) = &lease.idle
             && *version == db.version()
             && last.elapsed() < Duration::from_secs(10)
         {
-            return Ok(json!({"stop":false,"revision":revision}));
+            return Ok(json!({"stop":false,"revision":revision,"waitingForOutcome":waiting}));
         }
         lease.idle = None;
     }
@@ -650,8 +699,12 @@ pub(super) fn advance(db: &Db, project: &str, params: &Value) -> Result<Value> {
             .enumerate()
             .find(|(i, _)| available(&plan, &rows, *i))
     {
-        result["launch"] = json!({"id":Uuid::new_v4().to_string(),"params":{"sessionId":task.spec.session_id,
-        "taskId":task.spec.id,"revision":plan.revision,"projectId":project,"runId":plan.run.id}});
+        if let Some(reason) = outcome::waiting(db, project)? {
+            result["waitingForOutcome"] = json!(reason);
+        } else {
+            result["launch"] = json!({"id":Uuid::new_v4().to_string(),"params":{"scheduled":true,"sessionId":task.spec.session_id,
+            "taskId":task.spec.id,"revision":plan.revision,"projectId":project,"runId":plan.run.id}});
+        }
     }
     if stop.is_none()
         && result.get("launch").is_none()
@@ -659,7 +712,12 @@ pub(super) fn advance(db: &Db, project: &str, params: &Value) -> Result<Value> {
         && !settling
         && let Some(lease) = ARMED.lock().unwrap().get_mut(project)
     {
-        lease.idle = Some((db.version(), plan.revision, Instant::now()));
+        lease.idle = Some((
+            db.version(),
+            plan.revision,
+            Instant::now(),
+            result["waitingForOutcome"].as_str().map(str::to_owned),
+        ));
     }
     Ok(result)
 }
@@ -794,6 +852,23 @@ mod tests {
         assert_eq!(run.history.len(), 128);
     }
     #[test]
+    fn run_reset_cannot_restore_shared_budget() {
+        let mut run = Run {
+            limits: Some(limits()),
+            ..Run::default()
+        };
+        run.reserve("old", "before");
+        run.join_outcome(3);
+        run.reserve("task", "a");
+        run.attempts[1].tokens = Some(17);
+        run.attempts[1].ended = Some(30);
+        run.roll_over();
+        run.join_outcome(3);
+        run.reserve("task", "b");
+        assert_eq!(run.outcome_usage(3), (2, 1, 17, false));
+        assert_eq!(run.outcome_usage(4), (0, 0, 0, false));
+    }
+    #[test]
     fn quota_recovers_on_reset_and_uses_more_restrictive_window() {
         let usage = json!({"weekly":{"resetsAtMs":1000,"usedPercent":92},"window":{"resetsAtMs":100,"usedPercent":100}});
         assert_eq!(provider_capacity(&usage, 99), 0);
@@ -877,6 +952,7 @@ mod tests {
         assert!(control(&db, &project, &start).is_err());
         let run = load(&db, &project)?.0.run;
         assert!(run.armed(&project));
+        assert!(control(&db, &project, &json!({"revision":2,"action":"resume"})).is_err());
         ARMED.lock().unwrap().remove(&project);
         assert_eq!(advance(&db, &project, &receipt)?["stop"], true);
         control(&db, &project, &json!({"revision":2,"action":"resume"}))?;

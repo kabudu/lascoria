@@ -50,6 +50,8 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
         "workspace/discard",
         "workspace/delivery",
         "architecture/read",
+        "architecture/source",
+        "architecture/knowledge",
         "architecture/memory",
         "architecture/save",
         "workspace/overlap",
@@ -100,6 +102,7 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
         "workspace/pullRequest",
         "session/archive",
         "session/rename",
+        "workspace/outcome",
         "project/list",
         "project/save",
         "status",
@@ -211,6 +214,9 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
     }
     let duration = if operation == "status" {
         Duration::from_millis(1500)
+    } else if cfg!(windows) && operation == "start" {
+        // A cold SDK host and session can take most of the supervisor's 60s envelope.
+        Duration::from_secs(65)
     } else if ["decision/evaluate", "decision/test"].contains(&operation) {
         // Vault (10s), two capture checks (10s each) and HTTP (20s), plus IPC overhead.
         Duration::from_secs(65)

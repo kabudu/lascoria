@@ -14,6 +14,10 @@ use std::{
 use tokio::sync::Semaphore;
 
 mod history;
+mod knowledge;
+pub(crate) use knowledge::knowledge;
+mod source;
+pub(crate) use source::source;
 // One active scan and one waiting request for a folder or revision switch.
 static ADMISSION: Semaphore = Semaphore::const_new(2);
 static SCAN: Semaphore = Semaphore::const_new(1);
@@ -21,6 +25,32 @@ const EXT: &[&str] = &[
     "ts", "tsx", "js", "jsx", "mjs", "rs", "py", "go", "vue", "svelte",
 ];
 const LIMIT: usize = 512;
+
+// A visit refers to the exact inventory shown. Never trust client-supplied
+// fingerprints or require a potentially large inventory on the request channel.
+pub async fn visit(db: &SharedDb, p: &Value) -> Result<Value> {
+    ensure!(
+        p["commit"].is_null() && p["global"] != true && p["files"].is_null(),
+        "Choose a current local map"
+    );
+    knowledge::check_visit(&db.lock().unwrap(), p)?;
+    let map = read(db, p).await?;
+    ensure!(
+        map["revisionKey"].is_string() && map["revisionKey"] == p["revisionKey"],
+        "Map changed. Refresh before marking as reviewed."
+    );
+    let mut request = p.clone();
+    let files: BTreeMap<_, _> = map["nodes"]
+        .as_array()
+        .context("Missing inventory")?
+        .iter()
+        .filter_map(|node| Some((node["path"].as_str()?, node["digest"].as_str()?)))
+        .collect();
+    ensure!(!files.is_empty(), "No mapped files to compare");
+    request["files"] = json!(files);
+    request["partial"] = map["partial"].clone();
+    knowledge(&db.lock().unwrap(), &request)
+}
 
 pub async fn read(db: &SharedDb, p: &Value) -> Result<Value> {
     let slot = ADMISSION
@@ -315,6 +345,7 @@ fn index(
         let file = root.join(path);
 
         let mut lines = 0;
+        let mut digest = None;
         {
             let read = if let Some(files) = historical {
                 files.get(*path).is_some_and(|data| {
@@ -332,6 +363,13 @@ fn index(
                 partial = true;
             } else {
                 partial |= bytes.len() as u64 == cap;
+                if historical.is_none()
+                    && (bytes.len() as u64) < cap
+                    && !bytes.contains(&0)
+                    && std::str::from_utf8(&bytes).is_ok()
+                {
+                    digest = Some(source::fingerprint(&bytes));
+                }
                 lines = bytes.iter().filter(|b| **b == b'\n').count()
                     + usize::from(!bytes.is_empty() && !bytes.ends_with(b"\n"));
                 let key: [u8; 32] = seed
@@ -357,7 +395,7 @@ fn index(
             .rmatch_indices('/')
             .find_map(|(i, _)| services.get(&path[..i]))
             .or_else(|| services.get(""));
-        let node = json!({"path":path,"lines":lines,"service":service,"package":package,"changed":dirty.contains(path.as_bytes()),"links":links});
+        let node = json!({"digest":digest,"path":path,"lines":lines,"service":service,"package":package,"changed":dirty.contains(path.as_bytes()),"links":links});
         let Some(remaining) = output_budget.checked_sub(serde_json::to_vec(&node)?.len() + 1)
         else {
             partial = true;
@@ -495,6 +533,17 @@ fn scope(db: &crate::db::Db, p: &Value) -> Result<Value> {
             p["folderId"].is_string() && p["projectRevision"] == row["projectContext"]["revision"],
             "Refresh the project first"
         );
+        let id = row["projectContext"]["id"]
+            .as_str()
+            .context("Missing project")?;
+        let current = db
+            .get("presentation", &format!("project:{id}"))?
+            .context("Project no longer available")?;
+        ensure!(
+            current["revision"] == p["projectRevision"]
+                && memory_key(&json!({"projectContext":current}), p)? == memory_key(&row, p)?,
+            "Project changed. Refresh the session folders first."
+        );
     } else {
         ensure!(p["folderId"].is_null(), "Select an existing folder");
     }
@@ -585,12 +634,23 @@ mod memory_tests {
         for (id, root) in [("a", "one"), ("b", "one"), ("c", "two")] {
             db.put("sessions",id,&json!({"lifecycle":"connected","projectContext":{"id":"project","revision":1,"folders":[{"id":"app","path":root}]}}))?;
         }
+        db.put(
+            "presentation",
+            "project:project",
+            &db.get("sessions", "a")?.unwrap()["projectContext"],
+        )?;
         let mut p = json!({"sessionId":"a","folderId":"app","projectRevision":1,"pins":["a.ts"],"decisions":[{"path":"a.ts","note":"Keep this local"}],"revision":0});
         let saved = memory(&db, &p, true)?;
         p["sessionId"] = json!("b");
         assert_eq!(memory(&db, &p, false)?, saved);
         assert!(memory(&db, &p, true).is_err());
         p["sessionId"] = json!("c");
+        assert!(memory(&db, &p, false).is_err());
+        db.put(
+            "presentation",
+            "project:project",
+            &db.get("sessions", "c")?.unwrap()["projectContext"],
+        )?;
         assert_eq!(memory(&db, &p, false)?["revision"], 0);
         p["pins"] = json!(["../escape"]);
         assert!(memory(&db, &p, true).is_err());

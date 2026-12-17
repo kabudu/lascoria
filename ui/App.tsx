@@ -1,3 +1,5 @@
+import { WorkspaceOverview } from './WorkspaceOverview';
+import { CanvasPlaces, capture as captureCanvas, reachable, type Place } from './CanvasPlaces';
 import { Insights, useInsights } from './Insights';
 import { Architecture } from './Architecture';
 import { ComputerUseSettings, ComputerWindowCard, useComputerUse } from './ComputerUse';
@@ -481,6 +483,7 @@ export function App() {
       | 'mission'
       | 'stop'
       | 'palette'
+      | 'overview'
       | 'insights'
       | 'architecture'
       | 'storageCleanup'
@@ -1019,7 +1022,66 @@ export function App() {
       clearTimeout(timer);
     };
   }, []);
-  function updatePrefs(patch: Partial<Prefs>) {
+  const trail = useRef<{ past: Place[]; future: Place[] }>({ past: [], future: [] });
+  function currentPlace() {
+    if (!session || session.lifecycle === 'archived' || session.workspaceDiscarded) return;
+    return captureCanvas(latestPrefs.current, session, task?.id);
+  }
+  function visit(place: Place, fromHistory = false) {
+    if (!reachable(place, status.sessions)) return;
+    enteredSession.current = place.sessionId;
+    setRevealTarget(null);
+    const {
+      sessionId,
+      selection,
+      zoom,
+      canvasOffset,
+      viewport,
+      panels,
+      view,
+      canvasControlsCollapsed,
+    } = place;
+    updatePrefs(
+      {
+        sessionId,
+        selection,
+        zoom,
+        canvasOffset,
+        viewport,
+        panels,
+        view,
+        canvasControlsCollapsed,
+        search: '',
+      },
+      fromHistory,
+    );
+    dismissDialog();
+  }
+  function travel(step: -1 | 1) {
+    const { past, future } = trail.current;
+    const [from, to] = step === -1 ? [past, future] : [future, past];
+    while (from.length) {
+      const place = from.pop()!;
+      if (!reachable(place, status.sessions)) continue;
+      const current = currentPlace();
+      if (current) to.push(current);
+      visit(place, true);
+      return;
+    }
+    setNotice('That view is no longer available.');
+  }
+  function updatePrefs(patch: Partial<Prefs>, fromHistory = false) {
+    if (
+      !fromHistory &&
+      patch.sessionId &&
+      (patch.sessionId !== session?.id || (patch.selection && patch.selection !== task?.id))
+    ) {
+      const current = currentPlace();
+      if (current) {
+        trail.current.past = [...trail.current.past.slice(-29), current];
+        trail.current.future = [];
+      }
+    }
     if (patch.selection !== undefined || patch.sessionId !== undefined)
       navigationStart.current = performance.now();
     dirty.current = true;
@@ -1765,7 +1827,7 @@ export function App() {
     }
     return entry.target;
   }
-  function goToAttention(blockingOnly = false) {
+  function goToAttention(blockingOnly = false, exact?: (typeof queue)[number]) {
     const items = blockingOnly
       ? latestQueue.current.filter(({ kind }) => kind === 'approval' || kind === 'question')
       : latestQueue.current;
@@ -1774,7 +1836,11 @@ export function App() {
         entry.id === lastJump.current &&
         attentionSelection(entry) === latestPrefs.current.selection,
     );
-    const entry = nextAttention(items, blockingOnly ? undefined : current?.id);
+    const entry = exact
+      ? items.find(
+          (e) => e.id === exact.id && e.kind === exact.kind && e.sessionId === exact.sessionId,
+        )
+      : nextAttention(items, blockingOnly ? undefined : current?.id);
     if (!entry) {
       setNotice('Nothing needs attention.');
       return;
@@ -1906,8 +1972,8 @@ export function App() {
   const sessionsTop = Math.max(panelTopInset, sessionsLayout?.y ?? 150);
   const attentionTop = stackedPanels
     ? Math.min(
-        Math.max(sessionsTop + 72, attentionLayout?.y ?? 460),
-        panelViewportHeight - discoveryInset - 64,
+        Math.max(sessionsTop + (sessionsLayout?.collapsed ? 72 : 220), attentionLayout?.y ?? 460),
+        panelViewportHeight - discoveryInset - (!attentionExpanded ? 64 : queue.length ? 112 : 96),
       )
     : panelTopInset;
   function toggleGroup(node: Task) {
@@ -2490,9 +2556,11 @@ export function App() {
           >
             <div className="section-heading">
               <h2>Sessions</h2>
-              <button onClick={() => setModal('start')} aria-label="Start a session">
-                +
-              </button>
+              {!session && (
+                <button onClick={() => setModal('start')} aria-label="Start a session">
+                  +
+                </button>
+              )}
             </div>
             <label className="toggle-switch">
               <input
@@ -2645,7 +2713,8 @@ export function App() {
                   {session.projectContext && (
                     <details className="project-context">
                       <summary title={session.projectContext.name}>
-                        {session.projectContext.folders.length} folders
+                        {session.projectContext.folders.length}{' '}
+                        {session.projectContext.folders.length === 1 ? 'folder' : 'folders'}
                       </summary>
                       <div
                         className="project-context-popover"
@@ -2751,6 +2820,9 @@ export function App() {
                 </button>
               </div>
               <div className="canvas-tools" hidden={!!prefs.canvasControlsCollapsed}>
+                {status.features?.includes('livingWorkspace') && (
+                  <button onClick={() => setModal('overview')}>Overview</button>
+                )}
                 {session && status.features?.includes('architecture') && (
                   <button
                     onClick={() => {
@@ -3130,6 +3202,7 @@ export function App() {
                 ) : (
                   <div
                     className="map-scroll"
+                    data-empty={nodes.length === 0 || undefined}
                     title="Two-finger scroll to pan; pinch or Ctrl/Cmd+wheel to zoom"
                     role="region"
                     aria-label="Constellation canvas"
@@ -3458,19 +3531,23 @@ export function App() {
                     </div>
                   </div>
                 )}
-                <div className="surface-foot">
-                  <span>
-                    {visible.length} {visible.length === 1 ? 'task' : 'tasks'} ·{' '}
-                    {nodes.length - visible.length} hidden
-                  </span>
-                  <details className="connection-legend">
-                    <summary>Connections · dotted lines show session order</summary>
-                    <p>
-                      Dotted: successive tasks in this session, not dependencies. Solid: started by
-                      Muse. Dashed: links you added.
-                    </p>
-                  </details>
-                </div>
+                {nodes.length > 0 && (
+                  <div className="surface-foot">
+                    <span>
+                      {visible.length} {visible.length === 1 ? 'task' : 'tasks'} ·{' '}
+                      {nodes.length - visible.length} hidden
+                    </span>
+                    {visible.length > 1 && (
+                      <details className="connection-legend">
+                        <summary>Connections · dotted lines show session order</summary>
+                        <p>
+                          Dotted: successive tasks in this session, not dependencies. Solid: started
+                          by Muse. Dashed: links you added.
+                        </p>
+                      </details>
+                    )}
+                  </div>
+                )}
               </section>
               <FloatingPanel
                 title="Task inspector"
@@ -4756,60 +4833,64 @@ export function App() {
         }}
         aria-labelledby="dialog-heading"
         className={
-          modal === 'architecture'
-            ? 'architecture-dialog'
-            : isSettingsSection(modal)
-              ? 'settings-dialog'
-              : modal === 'update'
-                ? 'update-dialog'
-                : modal === 'mission'
-                  ? 'mission-dialog'
-                  : modal === 'start' && startKind === 'session'
-                    ? 'start-session-dialog'
-                    : modal === 'storageCleanup'
-                      ? 'storage-dialog'
-                      : undefined
+          modal === 'overview'
+            ? 'overview-dialog'
+            : modal === 'architecture'
+              ? 'architecture-dialog'
+              : isSettingsSection(modal)
+                ? 'settings-dialog'
+                : modal === 'update'
+                  ? 'update-dialog'
+                  : modal === 'mission'
+                    ? 'mission-dialog'
+                    : modal === 'start' && startKind === 'session'
+                      ? 'start-session-dialog'
+                      : modal === 'storageCleanup'
+                        ? 'storage-dialog'
+                        : undefined
         }
       >
         <div className="dialog-heading">
           <h2 id="dialog-heading">
-            {modal === 'architecture'
-              ? 'Architecture'
-              : isSettingsSection(modal)
-                ? 'Settings'
-                : modal === 'mission'
-                  ? 'Project Mission'
-                  : modal === 'update'
-                    ? 'Update Lascoria'
-                    : modal === 'archive'
-                      ? 'Archive session'
-                      : modal === 'rename'
-                        ? 'Rename session'
-                        : modal === 'inbox'
-                          ? 'New local messages'
-                          : modal === 'help'
-                            ? 'Lascoria help'
-                            : modal === 'search'
-                              ? 'Search history'
-                              : modal === 'relay'
-                                ? 'Local session messages'
-                                : modal === 'account'
-                                  ? 'Your Muse connection'
-                                  : modal === 'start'
-                                    ? 'Start a Muse session'
-                                    : modal === 'stop'
-                                      ? 'Log out of Lascoria'
-                                      : modal === 'diagnostics'
-                                        ? 'Performance diagnostics'
-                                        : modal === 'permissions'
-                                          ? 'Session permissions'
-                                          : modal === 'settings'
-                                            ? 'Session model and effort'
-                                            : modal === 'storageCleanup'
-                                              ? 'Clean up storage'
-                                              : modal === 'insights'
-                                                ? 'Workspace insights'
-                                                : 'Command palette'}
+            {modal === 'overview'
+              ? 'Workspace overview'
+              : modal === 'architecture'
+                ? 'Architecture'
+                : isSettingsSection(modal)
+                  ? 'Settings'
+                  : modal === 'mission'
+                    ? 'Project Mission'
+                    : modal === 'update'
+                      ? 'Update Lascoria'
+                      : modal === 'archive'
+                        ? 'Archive session'
+                        : modal === 'rename'
+                          ? 'Rename session'
+                          : modal === 'inbox'
+                            ? 'New local messages'
+                            : modal === 'help'
+                              ? 'Lascoria help'
+                              : modal === 'search'
+                                ? 'Search history'
+                                : modal === 'relay'
+                                  ? 'Local session messages'
+                                  : modal === 'account'
+                                    ? 'Your Muse connection'
+                                    : modal === 'start'
+                                      ? 'Start a Muse session'
+                                      : modal === 'stop'
+                                        ? 'Log out of Lascoria'
+                                        : modal === 'diagnostics'
+                                          ? 'Performance diagnostics'
+                                          : modal === 'permissions'
+                                            ? 'Session permissions'
+                                            : modal === 'settings'
+                                              ? 'Session model and effort'
+                                              : modal === 'storageCleanup'
+                                                ? 'Clean up storage'
+                                                : modal === 'insights'
+                                                  ? 'Workspace insights'
+                                                  : 'Command palette'}
           </h2>
           <button onClick={dismissDialog} disabled={storageCleaning} aria-label="Close dialog">
             ×
@@ -5445,6 +5526,7 @@ export function App() {
           ))}
         {modal === 'architecture' && session && (
           <Architecture
+            living={status.features?.includes('livingWorkspace')}
             initialFolder={mapFolder}
             editorError={editorError}
             turn={task?.turnId ?? undefined}
@@ -5504,8 +5586,45 @@ export function App() {
         {modal === 'storageCleanup' && (
           <StorageCleanup close={dismissDialog} onCleaning={setStorageCleaning} />
         )}
+        {modal === 'overview' && (
+          <WorkspaceOverview
+            rows={status.sessions}
+            name={sessionName}
+            waiting={waiting}
+            source={(sessionId) => {
+              setMapFolder(undefined);
+              updatePrefs({ sessionId, selection: undefined, view: 'map', search: '' });
+              setModal('architecture');
+            }}
+            attend={(entry) => {
+              dismissDialog();
+              goToAttention(false, entry);
+            }}
+            mission={(id) => {
+              setMissionProject(id);
+              setModal('mission');
+            }}
+            visit={(sessionId, selection) => {
+              dismissDialog();
+              updatePrefs({ sessionId, selection, view: 'map', search: '' });
+              if (selection) setRevealTarget(selection);
+            }}
+          />
+        )}
         {modal === 'palette' && (
           <>
+            {status.features?.includes('livingWorkspace') && (
+              <button onClick={() => setModal('overview')}>Workspace overview</button>
+            )}
+            <CanvasPlaces
+              current={currentPlace()}
+              prefs={prefs}
+              rows={status.sessions}
+              visit={visit}
+              update={updatePrefs}
+              history={trail.current}
+              travel={travel}
+            />
             {session && status.features?.includes('architecture') && (
               <button
                 onClick={() => {

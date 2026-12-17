@@ -1,6 +1,10 @@
 # Roadmap
 
-Updated 16 December 2026. The source and binary releases are public. The [release-readiness backlog](docs/release-readiness.md) tracks implementation and acceptance.
+Updated 17 December 2026. The source and binary releases are public. The [release-readiness backlog](docs/release-readiness.md) tracks implementation and acceptance.
+
+## Living Workspace (v0.13.0, in development)
+
+Carry reviewed knowledge between sessions, coordinate independent projects and explore connected source on the map. See the [implementation plan and acceptance checklist](docs/living-workspace.md).
 
 ## Autonomous Missions (v0.12.0)
 

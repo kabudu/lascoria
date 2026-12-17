@@ -199,7 +199,14 @@ impl Broker {
             .lock()
             .unwrap()
             .insert(id.clone(), (key.to_string(), tx));
-        let result = timeout(Duration::from_secs(15), async {
+        let deadline = if cfg!(windows) && request["operation"] == "start" {
+            36
+        } else if cfg!(windows) && operation == "open" {
+            22
+        } else {
+            15
+        };
+        let result = timeout(Duration::from_secs(deadline), async {
             {
                 let mut guard = self.stdin.lock().await;
                 let input = guard.as_mut().context("Broker stdin closed")?;

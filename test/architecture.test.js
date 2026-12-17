@@ -1,5 +1,5 @@
 import test from 'node:test';
-import { insights, revisionInsight } from '../ui/deriveInsights.ts';
+import { insights, revisionInsight, recoveries, suggestEvidence } from '../ui/deriveInsights.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, realpath, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -42,34 +42,32 @@ async function until(fn, predicate) {
   throw new Error('Architecture fixture did not converge');
 }
 
-test(
-  'Architecture scopes changes, decisions and validation across three isolated Muse sessions',
-  { timeout: 120000 },
-  async (t) => {
-    const root = await realpath(await mkdtemp(join(tmpdir(), 'la-map-')));
-    const directory = join(root, 'state');
-    const repos = { app: join(root, 'app'), api: join(root, 'api') };
-    for (const path of Object.values(repos)) {
-      await mkdir(path);
-      await git(path, 'init', '-q');
-      await git(path, 'config', 'core.autocrlf', 'false');
+async function fixture(t) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'la-map-')));
+  const directory = join(root, 'state');
+  const repos = { app: join(root, 'app'), api: join(root, 'api') };
+  for (const path of Object.values(repos)) {
+    await mkdir(path);
+    await git(path, 'init', '-q');
+    await git(path, 'config', 'core.autocrlf', 'false');
 
-      await writeFile(join(path, 'app.ts'), "import './shared';\n");
-      await writeFile(join(path, 'shared.ts'), 'export const key=1;\n');
-      await git(path, 'add', '.');
-      await git(
-        path,
-        '-c',
-        'user.name=QA',
-        '-c',
-        'user.email=qa@example.test',
-        'commit',
-        '-qm',
-        'init',
-      );
-    }
-    const model = await provider(root, { responseDelayMs: 20 });
-    const daemon = spawn(supervisor, [], {
+    await writeFile(join(path, 'app.ts'), "import './shared';\n");
+    await writeFile(join(path, 'shared.ts'), 'export const key=1;\n');
+    await git(path, 'add', '.');
+    await git(
+      path,
+      '-c',
+      'user.name=QA',
+      '-c',
+      'user.email=qa@example.test',
+      'commit',
+      '-qm',
+      'init',
+    );
+  }
+  const model = await provider(root, { responseDelayMs: 20 });
+  const launch = () =>
+    spawn(supervisor, [], {
       env: {
         ...process.env,
         ...model.env,
@@ -89,19 +87,36 @@ test(
       },
       stdio: 'ignore',
     });
-    t.after(async () => {
-      if (daemon.exitCode === null && daemon.signalCode === null) {
-        const exit = new Promise((r) => daemon.once('exit', r));
-        daemon.kill('SIGTERM');
-        await bounded(exit, 10000).catch(() => {});
-        if (daemon.exitCode === null && daemon.signalCode === null) daemon.kill('SIGKILL');
-      }
-      await model.close();
-      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-    });
-    const status = () => request(directory, 'status');
+  let daemon = launch();
+  t.after(async () => {
+    if (daemon.exitCode === null && daemon.signalCode === null) {
+      const exit = new Promise((r) => daemon.once('exit', r));
+      daemon.kill('SIGTERM');
+      await bounded(exit, 10000).catch(() => {});
+      if (daemon.exitCode === null && daemon.signalCode === null) daemon.kill('SIGKILL');
+    }
+    await model.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
+  const status = () => request(directory, 'status');
+  await until(status, (s) => s.pid === daemon.pid);
+  assert.ok((await status()).features.includes('architecture'));
+  const restart = async () => {
+    const sessions = (await status()).sessions.map(({ id }) => id);
+    const exit = new Promise((resolve) => daemon.once('exit', resolve));
+    assert.equal((await request(directory, 'stop', { sessions })).stopping, true);
+    await bounded(exit, 20000);
+    daemon = launch();
     await until(status, (s) => s.pid === daemon.pid);
-    assert.ok((await status()).features.includes('architecture'));
+  };
+  return { directory, model, status, repos, restart };
+}
+
+test(
+  'Architecture scopes changes, decisions and validation across three isolated Muse sessions',
+  { timeout: process.platform === 'win32' ? 240000 : 120000 },
+  async (t) => {
+    const { directory, model, status, repos } = await fixture(t);
     const folders = [
       { id: randomUUID(), name: 'App', path: repos.app },
       { id: randomUUID(), name: 'API', path: repos.api },
@@ -173,7 +188,45 @@ test(
     assert.equal(first.nodes[0].links[0].path, 'shared.ts');
     assert.equal(first.nodes[1].changed, true);
     assert.equal((await read(2)).nodes[1].changed, false);
+    const source = { ...scope(0), path: 'shared.ts', digest: first.nodes[1].digest };
+    const local = (patch = {}) =>
+      request(directory, 'architecture/source', { ...source, ...patch });
+    assert.equal((await local()).text, 'export const key=2;\n');
+    await assert.rejects(local({ digest: 'stale' }));
+    await assert.rejects(local({ path: '../shared.ts' }));
+    await assert.rejects(local({ projectRevision: 0 }));
+    await assert.rejects(local(scope(2)));
     const before = model.requests.length;
+    const notes = (i, patch = {}) =>
+      request(directory, 'architecture/knowledge', { ...scope(i), action: 'read', ...patch });
+    const marker = { action: 'visit', activityRevision: 0, revisionKey: first.revisionKey };
+    await assert.rejects(notes(0, { ...marker, revisionKey: 'stale' }), /Map changed/);
+    await assert.rejects(notes(0, { ...marker, files: {} }), /current local map/);
+    const marked = await notes(0, marker);
+    assert.equal(marked.visit.files['shared.ts'], source.digest);
+    assert.equal(marked.revision, 0);
+    await assert.rejects(notes(0, marker), /Memory changed/);
+    await notes(0, { action: 'clearActivity', activityRevision: marked.activityRevision });
+    const change = {
+      action: 'save',
+      kind: 'Constraint',
+      topic: 'Authentication',
+      note: 'Use the system keychain',
+      path: source.path,
+      digest: source.digest,
+      revision: 0,
+    };
+    const book = await notes(0, change);
+    assert.equal(book.entries[0].session, ids[0]);
+    assert.equal((await notes(1, { query: 'keychain' })).hits[0].id, book.entries[0].id);
+    assert.deepEqual((await notes(2, { folderId: folders[1].id })).entries, []);
+    await assert.rejects(notes(1, change));
+    await assert.rejects(notes(1, { projectRevision: 0 }));
+    assert.equal(
+      (await notes(2, { action: 'forget', revision: 1, id: book.entries[0].id })).entries.length,
+      0,
+    );
+    assert.deepEqual((await notes(0, { query: 'keychain' })).hits, []);
     await request(directory, 'architecture/save', {
       ...scope(0),
       pins: ['shared.ts'],
@@ -239,10 +292,243 @@ test(
     const regression = insights(await status()).find((i) => i.kind === 'regression');
     assert.deepEqual(regression?.runs, ['check-fail', 'check-pass']);
     assert.equal(regression.targets[0].folderId, folders[0].id);
+    const stale = await status();
+    stale.commands.find((item) => item.id === 'check-pass').params.projectRevision = 0;
+    assert.equal(
+      insights(stale).some((i) => i.kind === 'regression'),
+      false,
+    );
+    await verify('check-fail-again', 'failed');
+    const results = async () => recoveries((await status()).commands, row, folders[0].id);
+    assert.equal((await results())[0]?.status, 'failed');
     await writeFile(join(row.workspace, 'shared.ts'), 'export const key=4;\n');
     await verify('check-fixed', 'passed');
     assert.deepEqual(insights(await status()), []);
+    assert.deepEqual((await results())[0].runs, ['check-fixed', 'check-fail-again', 'check-fail']);
+    assert.equal((await results())[0].status, 'recovered');
+    assert.deepEqual(recoveries((await status()).commands, row, folders[1].id), []);
     assert.equal(model.requests.length, before);
+    await request(
+      directory,
+      'project/save',
+      {
+        id: project.id,
+        name: 'API only',
+        expectedRevision: 1,
+        folders: [folders[1]],
+      },
+      'remove-app',
+    );
+    for (const attempt of [
+      () => read(0),
+      () => local({}),
+      () => notes(1, {}),
+      () => request(directory, 'architecture/memory', scope(2)),
+      () =>
+        request(directory, 'architecture/save', {
+          ...scope(0),
+          pins: [],
+          decisions: [],
+          revision: 1,
+        }),
+    ])
+      await assert.rejects(attempt(), /Project changed|Folder no longer available/);
     assert.equal(await readFile(join(repos.app, 'shared.ts'), 'utf8'), 'export const key=1;\n');
   },
 );
+
+test('Evidence recommendations exclude unrelated activity, unstable checks and duplicate task titles', () => {
+  const session = {
+    id: 'current',
+    state: {
+      turns: ['a', 'b', 'c'].map((turnId) => ({ turnId, terminal: 'completed' })),
+      items: ['a', 'b', 'c'].map((turnId) => ({
+        turnId,
+        kind: 'userMessage',
+        text: turnId === 'c' ? 'Login private' : 'Login test',
+        sourceSessionId: turnId === 'c' ? 'unrelated' : undefined,
+      })),
+    },
+  };
+  const run = (id, passed, time) => ({
+    sessionId: 'current',
+    operation: 'workspace/run',
+    id,
+    status: 'applied',
+    params: { command: 'check login --private' },
+    result: {
+      startedAtMillis: time,
+      completedAtMillis: time + 1,
+      contentUnchanged: true,
+      outcome: passed ? 'passed' : 'failed',
+      exitCode: passed ? 0 : 1,
+      endFilesFingerprint: id,
+    },
+  });
+  const commands = [run('new', true, 5), run('old', false, 1)];
+  const evidence = suggestEvidence('Login', [], [], session, commands);
+  assert.equal(evidence.filter((e) => e.turn).length, 1);
+  assert.equal(evidence[0].receipt.status, 'recovered');
+  assert.ok(!JSON.stringify(evidence.map((e) => e.reference)).includes('private'));
+  commands[0].result.contentUnchanged = false;
+  assert.deepEqual(recoveries(commands, session), []);
+  commands[0].result.contentUnchanged = true;
+  commands[0].result.startedAtMillis = 1;
+  assert.deepEqual(recoveries(commands, session), []);
+  commands[0].result.startedAtMillis = 5;
+  commands[0].sessionId = 'other';
+  assert.deepEqual(recoveries(commands, session), []);
+});
+
+test(
+  'Independent missions enforce prerequisites and shared execution limits without copying project data',
+  { timeout: process.platform === 'win32' ? 240000 : 120000 },
+  async (t) => {
+    const { directory, model, status, repos, restart } = await fixture(t);
+    const call = (op, p) => request(directory, op, p, randomUUID());
+    const members = [];
+    const state = [];
+    for (const [index, path] of Object.values(repos).entries()) {
+      const projectId = randomUUID();
+      await call('project/save', {
+        id: projectId,
+        name: 'Mission ' + index,
+        goal: 'Local goal ' + index,
+        expectedRevision: 0,
+        folders: [{ id: randomUUID(), name: 'Code', path }],
+      });
+      const start = await call('start', { projectId, projectRevision: 1, isolated: true });
+      assert.equal(start.status, 'applied', JSON.stringify(start));
+      const { sessionId } = start;
+      const row = (s) => s.sessions.find((r) => r.id === sessionId);
+      const live = await until(
+        status,
+        (s) => row(s)?.state.current && row(s)?.state.permissions?.current,
+      );
+      const id = randomUUID();
+      const saved = await call('mission/save', {
+        projectId,
+        revision: 0,
+        goal: 'Local goal ' + index,
+        tasks: [
+          {
+            id,
+            sessionId,
+            title: 'Inspect source',
+            brief: 'Only local information ' + index,
+            criteria: 'Identify function',
+            dependsOn: [],
+          },
+        ],
+      });
+      state.push({
+        projectId,
+        sessionId,
+        taskId: id,
+        revision: saved.revision,
+        permissions: { [sessionId]: row(live).state.permissions.key },
+        workspace: row(live).workspace,
+      });
+      members.push({ project: projectId, revision: 1, after: index ? [state[0].projectId] : [] });
+    }
+    const outcome = {
+      revision: 0,
+      members,
+      title: 'Paired implementation',
+      parallel: 1,
+      launches: 2,
+      tokens: 500000,
+    };
+    await call('workspace/outcome', { action: 'save', revision: 0, outcome, confirm: true });
+    for (const item of state) {
+      const { runId, revision } = await call('mission/control', {
+        projectId: item.projectId,
+        action: 'start',
+        permissions: item.permissions,
+        revision: item.revision,
+        limits: { guided: true, launches: 2, tokens: 500000, minutes: 5, parallel: 1 },
+      });
+      Object.assign(item, { runId, revision });
+    }
+    const params = ({ projectId, sessionId, revision, runId, taskId }) => ({
+      projectId,
+      sessionId,
+      revision,
+      runId,
+      taskId,
+      guided: true,
+    });
+    const [a, b] = state;
+    await assert.rejects(call('mission/launch', params(b)), /prerequisite/);
+    assert.equal(model.requests.length, 0);
+    const run = async (item) => {
+      const result = await call('mission/launch', params(item));
+      assert.ok(['accepted', 'applied'].includes(result.status));
+      await until(
+        status,
+        (s) =>
+          s.sessions.find((r) => r.id === item.sessionId)?.state.turns.at(-1)?.terminal ===
+          'completed',
+      );
+      const {
+        plan: { revision },
+      } = await call('mission/get', { projectId: item.projectId });
+      item.revision = revision;
+    };
+    await run(a);
+    await call('mission/advance', { projectId: a.projectId, runId: a.runId });
+    a.revision = (await call('mission/get', { projectId: a.projectId })).plan.revision;
+    const proof = { ...params(a), note: 'Private account decision' };
+    const preview = await call('mission/evidencePreview', proof);
+    await call('mission/accept', { ...proof, preview });
+    const file = join(a.workspace, 'shared.ts');
+    const original = await readFile(file, 'utf8');
+    await writeFile(file, 'export const changed=42;\n');
+    await assert.rejects(call('mission/launch', params(b)), /prerequisite/);
+    await writeFile(file, original);
+    const before = model.requests.length;
+    await run(b);
+    assert.ok(model.requests.length > before);
+    assert.doesNotMatch(
+      JSON.stringify(model.requests.slice(before)),
+      /Private account decision|Only local information 0/,
+    );
+    const view = await call('workspace/outcome', { action: 'read' });
+    assert.equal(view.usage.launches, 2);
+    assert.equal(view.trace[0].receipts.length, 1);
+    assert.deepEqual(view.trace[0].dependants, [b.projectId]);
+    assert.doesNotMatch(
+      JSON.stringify(view.trace),
+      /Private account decision|Only local information|shared\.ts/,
+    );
+    const requests = model.requests.length;
+    await restart();
+    const restored = await call('workspace/outcome', { action: 'read' });
+    assert.equal(restored.usage.launches, 2);
+    assert.deepEqual(restored.trace[0].dependants, [b.projectId]);
+    assert.equal(restored.trace[0].receipts.length, 1);
+    assert.doesNotMatch(
+      JSON.stringify(restored.trace),
+      /Private account decision|Only local information|shared\.ts/,
+    );
+    await assert.rejects(call('mission/launch', params(b)));
+    assert.equal(model.requests.length, requests);
+  },
+);
+
+test('Context budgets include references, skip exact repeats and keep a new session self-contained', async () => {
+  const { literal, memoryContext } = await import('../ui/memoryContext.ts');
+  const note = 'Use strict mode\nReference: a';
+  const first = memoryContext([note, note], '', false);
+  assert.equal(first.context.split(note).length, 2);
+  assert.equal(first.estimate, Math.ceil(first.context.length / 4));
+  const repeat = memoryContext([note], first.context, false);
+  assert.equal(repeat.canAppend, false);
+  assert.equal(repeat.fresh, first.context);
+  assert.equal(repeat.canStart, true);
+  const full = note + 'x'.repeat(4000 - first.context.length);
+  assert.equal(memoryContext([full], '', false).canAppend, true);
+  assert.equal(memoryContext([full + 'x'], '', false).canStart, false);
+  assert.equal(memoryContext([full], 'x'.repeat(11999), false).canAppend, false);
+  assert.equal(literal('![x](u)<a>'), String.raw`\!\[x\]\(u\)\<a\>`);
+});

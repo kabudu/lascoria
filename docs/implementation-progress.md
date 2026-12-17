@@ -2,6 +2,10 @@
 
 Started 15 October 2026 from `2253fd4`; reconciled 4 November after v0.1.9. Scope, acceptance criteria and the current status summary are in [release readiness](release-readiness.md#status-summary-4-november). **Implemented** and **verified** are separate; whole release gates stay unchecked until every acceptance item has evidence. The source has been public since 21 October and versioned binaries since v0.1.2; a published release does not close an open gate. Dated sections below record the state on their date.
 
+## Living Workspace, v0.13.0 in progress
+
+See the [running implementation and acceptance checklist](living-workspace.md). The draft combines scoped source inspection, developer-reviewed memory and coordination between project missions. Current controlled evidence is separate from live subscription and native platform acceptance.
+
 ## Decisions and environment
 
 - First release must support macOS, Windows and Linux. No macOS-only scope reduction.

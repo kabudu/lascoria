@@ -345,7 +345,7 @@ dialog.architecture-dialog {
     order: 1;
     flex-basis: 100%;
   }
-  .arch-actions button:last-child {
+  .architecture > header .arch-actions button:last-child {
     margin-left: auto;
   }
   .arch-zoom button {
@@ -442,4 +442,254 @@ dialog.architecture-dialog {
 }
 .arch-references details {
   padding: 8px;
+}
+.source-desk,
+.source-pane {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  align-content: start;
+}
+.source-desk select,
+.source-desk input {
+  max-width: 100%;
+  min-width: 0;
+}
+.source-panes {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr));
+}
+.source-lines {
+  overflow: auto;
+  position: relative;
+  max-height: 42vh;
+  padding-block: 8px;
+  background: var(--bg);
+  border-radius: 12px;
+}
+.source-line {
+  display: flex;
+  align-items: center;
+  min-width: 100%;
+  width: max-content;
+}
+.source-line:has([aria-pressed='true']) {
+  background: var(--accent-surface);
+}
+.source-line button {
+  border: 0;
+  position: sticky;
+  left: 0;
+  border-radius: 0;
+  background: var(--bg);
+  min-width: 4rem;
+  padding: 4px 12px;
+  color: var(--muted);
+  text-align: right;
+  font: 12px monospace;
+}
+.source-line button[aria-pressed='true'] {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+.source-line code {
+  white-space: pre;
+  tab-size: 2;
+  padding-inline: 12px;
+  font-size: 13px;
+}
+.source-line .literal {
+  color: var(--success);
+}
+.source-line .keyword {
+  color: var(--accent);
+  font-weight: 600;
+}
+.source-line .comment {
+  color: var(--muted);
+}
+.arch-current[hidden] {
+  display: none;
+}
+.source-desk .arch-actions {
+  gap: 12px;
+}
+.source-desk .arch-actions :is(input, select) {
+  width: auto;
+  max-width: min(100%, 21rem);
+  min-height: 38px;
+  font-size: 0.88rem;
+}
+.source-desk .arch-actions button {
+  min-height: 38px;
+}
+.source-desk .arch-actions .primary {
+  margin-left: auto;
+}
+.source-desk .arch-actions span {
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+.source-desk .source-request {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.source-line button {
+  min-height: 28px;
+}
+.source-line button:focus-visible {
+  outline-offset: -3px;
+}
+@media (max-width: 640px) {
+  .source-desk .arch-actions :is(input, select) {
+    flex: 1 1 10rem;
+    max-width: 100%;
+  }
+  .source-desk .arch-actions .primary {
+    flex: 1 1 auto;
+  }
+}
+.canvas-places {
+  padding: 10px 14px;
+}
+.canvas-places summary {
+  cursor: pointer;
+}
+.canvas-places form,
+.canvas-places .arch-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.canvas-places input {
+  flex: 1;
+  min-width: 9rem;
+}
+.canvas-places button {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.arch-grid .notebook :is(fieldset, form, section) {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.arch-grid .notebook section {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  gap: 8px;
+}
+.arch-grid .notebook :is(p, strong, label, button, textarea, input, select) {
+  font-size: 0.85rem;
+  line-height: 1.45;
+  min-width: 0;
+}
+.arch-grid .notebook p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.arch-grid .notebook :is(input:not([role='switch']), select, textarea) {
+  width: 100%;
+  min-height: 38px;
+}
+.arch-grid .notebook .note-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0;
+}
+.arch-grid .notebook button {
+  padding: 7px 10px;
+}
+.arch-grid .notebook label.toggle-switch {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.arch-grid .notebook [aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--accent-surface);
+  border-color: var(--accent);
+}
+.arch-grid aside:has(.knowledge[open]) .arch-selection {
+  position: static;
+}
+.arch-grid .notebook label,
+.arch-grid .notebook label :is(input, textarea, select) {
+  margin: 0;
+}
+.arch-grid .notebook form.note-search {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+.arch-grid .notebook .note-search :is(button, input) {
+  min-height: 42px;
+  height: 42px;
+}
+.arch-grid .notebook .note-search button {
+  text-align: center;
+}
+.arch-grid .notebook button.note-add {
+  justify-self: start;
+  color: var(--accent);
+  background: transparent;
+  border: 0;
+  padding-inline: 0;
+}
+.arch-grid aside details.impact-preview > div {
+  gap: 12px;
+  font-size: 0.85rem;
+}
+.impact-preview section {
+  display: grid;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.impact-preview p {
+  margin: 0;
+  line-height: 1.5;
+}
+.impact-preview section button {
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+  color: var(--accent);
+  font-size: 0.85rem;
+}
+.notebook .activity section button {
+  display: grid;
+  text-align: left;
+  gap: 5px;
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+.notebook .activity section button small {
+  color: var(--muted);
+}
+.map-lens {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.map-lens select {
+  min-width: 0;
+  width: auto;
+  max-width: 100%;
+  flex: 1 1 10rem;
+}
+.map-lens small {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
 }

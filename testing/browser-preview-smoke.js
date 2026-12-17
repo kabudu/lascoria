@@ -90,9 +90,23 @@ subprocess.spawn = (file, args, options) =>
   spawnBrowser(file, args, { ...options, stdio: options.stdio.map((entry, index) =>
     index === 2 ? 'inherit' : entry) });
 syncBuiltinESMExports();`;
+// The first browser never answers discovery. No site request or click
+// may reach it, and a replacement must still complete exactly one click.
+const stallDiscovery = `import subprocess from 'node:child_process';
+import {syncBuiltinESMExports} from 'node:module';
+const spawnBrowser = subprocess.spawn;
+let first=true;
+subprocess.spawn=(file,args,options)=>{
+  if(!first)return spawnBrowser(file,args,options);
+  first=false;
+  return spawnBrowser(process.execPath,['-e','setInterval(()=>{}, 1000)'],options);
+};
+syncBuiltinESMExports();`;
 const diagnostics = process.env.CI
   ? ['--import', `data:text/javascript,${encodeURIComponent(traceLaunch)}`]
   : [];
+if (process.argv.includes('--stall-discovery'))
+  diagnostics.push('--import', 'data:text/javascript,' + encodeURIComponent(stallDiscovery));
 const worker = spawn(
   process.execPath,
   [...diagnostics, fileURLToPath(new URL('../src/browser-preview-worker.js', import.meta.url))],

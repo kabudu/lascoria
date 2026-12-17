@@ -153,6 +153,12 @@ export function MissionRun({
           </button>
         )}
       </div>
+      {data.outcome && (
+        <p className="muted" role="status">
+          Shared outcome · {data.outcome.title}.{' '}
+          {data.outcome.waiting || (!run?.limits ? 'Set run limits to start linked tasks.' : '')}
+        </p>
+      )}
       {section !== 'limits' && run?.limits && data.runStatus.reason && (
         <p className="muted" role="status">
           {data.runStatus.reason}

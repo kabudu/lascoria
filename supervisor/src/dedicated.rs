@@ -149,7 +149,8 @@ impl Dedicated {
             stderr,
             ready: Value::Null,
         };
-        match timeout(Duration::from_secs(12), ready_rx).await {
+        let startup = if cfg!(windows) { 22 } else { 12 };
+        match timeout(Duration::from_secs(startup), ready_rx).await {
             Ok(Ok(ready)) if ready["kind"] == "ready" => {
                 worker.ready = ready;
                 Ok(worker)
@@ -168,7 +169,12 @@ impl Dedicated {
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(id.clone(), tx);
         let line = format!("{request}\n");
-        let result = timeout(Duration::from_secs(15), async {
+        let deadline = if cfg!(windows) && request["operation"] == "start" {
+            36
+        } else {
+            15
+        };
+        let result = timeout(Duration::from_secs(deadline), async {
             self.stdin
                 .as_mut()
                 .context("Worker stdin closed")?
