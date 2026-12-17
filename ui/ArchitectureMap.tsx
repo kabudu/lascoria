@@ -3,6 +3,7 @@ import { useState } from 'react';
 export type Source = {
   service?: string | null;
   lines?: number;
+  digest?: string | null;
   package?: string | null;
   path: string;
   changed: boolean;

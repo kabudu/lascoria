@@ -443,3 +443,110 @@ dialog.architecture-dialog {
 .arch-references details {
   padding: 8px;
 }
+.source-desk,
+.source-pane {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  align-content: start;
+}
+.source-desk select,
+.source-desk input {
+  max-width: 100%;
+  min-width: 0;
+}
+.source-panes {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr));
+}
+.source-lines {
+  overflow: auto;
+  position: relative;
+  max-height: 42vh;
+  padding-block: 8px;
+  background: var(--bg);
+  border-radius: 12px;
+}
+.source-line {
+  display: flex;
+  align-items: center;
+  min-width: 100%;
+  width: max-content;
+}
+.source-line:has([aria-pressed='true']) {
+  background: var(--accent-surface);
+}
+.source-line button {
+  border: 0;
+  position: sticky;
+  left: 0;
+  border-radius: 0;
+  background: var(--bg);
+  min-width: 4rem;
+  padding: 4px 12px;
+  color: var(--muted);
+  text-align: right;
+  font: 12px monospace;
+}
+.source-line button[aria-pressed='true'] {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+.source-line code {
+  white-space: pre;
+  tab-size: 2;
+  padding-inline: 12px;
+  font-size: 13px;
+}
+.source-line .literal {
+  color: var(--success);
+}
+.source-line .keyword {
+  color: var(--accent);
+  font-weight: 600;
+}
+.source-line .comment {
+  color: var(--muted);
+}
+.arch-current[hidden] {
+  display: none;
+}
+.source-desk .arch-actions {
+  gap: 12px;
+}
+.source-desk .arch-actions :is(input, select) {
+  width: auto;
+  max-width: min(100%, 21rem);
+  min-height: 38px;
+  font-size: 0.88rem;
+}
+.source-desk .arch-actions button {
+  min-height: 38px;
+}
+.source-desk .arch-actions .primary {
+  margin-left: auto;
+}
+.source-desk .arch-actions span {
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+.source-desk .arch-actions:last-child {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.source-line button {
+  min-height: 28px;
+}
+.source-line button:focus-visible {
+  outline-offset: -3px;
+}
+@media (max-width: 640px) {
+  .source-desk .arch-actions :is(input, select) {
+    flex: 1 1 10rem;
+    max-width: 100%;
+  }
+  .source-desk .arch-actions .primary {
+    flex: 1 1 auto;
+  }
+}

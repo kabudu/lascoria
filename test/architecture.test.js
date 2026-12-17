@@ -173,6 +173,14 @@ test(
     assert.equal(first.nodes[0].links[0].path, 'shared.ts');
     assert.equal(first.nodes[1].changed, true);
     assert.equal((await read(2)).nodes[1].changed, false);
+    const source = { ...scope(0), path: 'shared.ts', digest: first.nodes[1].digest };
+    const local = (patch = {}) =>
+      request(directory, 'architecture/source', { ...source, ...patch });
+    assert.equal((await local()).text, 'export const key=2;\n');
+    await assert.rejects(local({ digest: 'stale' }));
+    await assert.rejects(local({ path: '../shared.ts' }));
+    await assert.rejects(local({ projectRevision: 0 }));
+    await assert.rejects(local(scope(2)));
     const before = model.requests.length;
     await request(directory, 'architecture/save', {
       ...scope(0),

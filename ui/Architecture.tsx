@@ -1,3 +1,4 @@
+import { SourceDesk } from './SourceDesk';
 import { useState, useEffect, useRef } from 'react';
 import { request } from './api';
 import { nearbyChanges, workspaceActivity } from './architectureActivity';
@@ -78,6 +79,7 @@ function MapView({
   delivery,
   refreshOverlap,
 }: Props & { folder?: string }) {
+  const [source, inspect] = useState('');
   const [history, browse] = useState(false);
   const [pivot, focus] = useState('');
   const [map, showMap] = useState(true);
@@ -231,7 +233,22 @@ function MapView({
           }}
         />
       ) : null}
-      <div className="arch-current" hidden={history}>
+      {source && (
+        <SourceDesk
+          key={JSON.stringify([source, snapshot.revisionKey])}
+          path={source}
+          sessionId={session.id}
+          folderId={folder}
+          projectRevision={session.projectContext?.revision}
+          folderName={folderName}
+          draft={draft}
+          append={append}
+          blocked={busy || error || needsScan}
+          nodes={nodes}
+          close={() => inspect('')}
+        />
+      )}
+      <div className="arch-current" hidden={history || !!source}>
         <div className="arch-actions">
           <button aria-pressed={map} onClick={() => showMap(true)}>
             Map
@@ -406,7 +423,20 @@ function MapView({
             )}
             {selected.map((path) => (
               <div key={path} className="arch-selected-file">
-                <button onClick={() => open(path, folder)}>Open {path} ↗</button>{' '}
+                {nodes.find((n) => n.path === path)?.digest ? (
+                  <button onClick={() => inspect(path)}>Read {path}</button>
+                ) : (
+                  <button onClick={() => open(path, folder)}>Open {path} ↗</button>
+                )}
+                {nodes.find((n) => n.path === path)?.digest && (
+                  <button
+                    aria-label={'Open ' + path + ' ↗'}
+                    title="Open in editor"
+                    onClick={() => open(path, folder)}
+                  >
+                    ↗
+                  </button>
+                )}{' '}
                 <button
                   aria-label={'Remove ' + path}
                   onClick={() => select(selected.filter((p) => p !== path))}

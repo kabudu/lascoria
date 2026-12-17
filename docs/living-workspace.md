@@ -1,0 +1,78 @@
+# v0.13.0 Living Workspace
+
+A developer returns to a workspace, finds the most important decision across independent projects, understands the code and its history, then coordinates and verifies a change without granting one project access to another.
+
+## Delivery plan
+
+Build in vertical slices. First exercise source inspection and draft creation on the existing Architecture surface. Then add project knowledge and context selection, workspace navigation and awareness, and finally cross-project mission admission and resource limits. Reuse the existing inspector, inbox, command palette, delivery flow and scoped Muse sessions. Keep idle work quiet. No new permanent panel, background inference, automatic instruction edits or new provider.
+
+The supervisor owns persistence, authority, revision checks and dispatch. Use bounded SQLite records and conditional writes. Resolve session, project and folder on the supervisor for each operation. Read only supported tracked source through contained file handles. Keep raw source transient. Treat repository content as untrusted data. The UI projects relationships, selections and recommendations. The SDK worker remains the only path for Muse requests. Context must be previewable and editable, with cross-project data excluded by default.
+
+Test with two independent projects plus a third unrelated project. Include a shared dependency, a stale decision, a repeated instruction, a failed validation followed by a pass, an interrupted task and a second session changing the same record. Exercise permission changes and restart between planning and launch. Compare against v0.12.0 using identical fixtures and runtime. Check an item only after exercising its behaviour. Record partial evidence separately.
+
+## Acceptance checklist
+
+### Knowledge
+- [ ] 01 Project memory persists conventions, constraints and implementation context across sessions.
+- [ ] 02 Repeated developer instructions yield opt-in project or global preferences with dismissal.
+- [ ] 03 Decision history retains rationale, revisions and rejected alternatives.
+- [ ] 04 Recognise repeated failures and link to a verified recovery or an unsuccessful attempt.
+- [ ] 05 Edit, pin, expire, forget and export memories, flag stale and conflicting entries.
+
+### Coordination
+- [ ] 06 Show live project groups and open the correct constellation.
+- [ ] 07 Tie independent project missions to one outcome and coordinate gated starts.
+- [ ] 08 Save directed dependencies, reject cycles and recover after project removal.
+- [ ] 09 Prioritise and navigate cross-project approvals, questions, failures and blockers.
+- [ ] 10 Enforce shared concurrent execution, model usage and run budgets across projects.
+
+### Spatial navigation
+- [ ] 11 Navigate by zoom through workspace, project, work and source detail.
+- [ ] 12 Compact active constellations with current activity and attention.
+- [ ] 13 Switch dependency, knowledge, ownership, change and risk overlays.
+- [ ] 14 Save and restore view, selection, scale and panels.
+- [ ] 15 Back and forward preserve locations and handle stale targets.
+
+### Context
+- [ ] 16 Rank relevant files, decisions, earlier tasks and fixes with reasons.
+- [ ] 17 Preview and remove individual recommendations before drafting.
+- [ ] 18 Bound additional context and surface estimated tokens separately from provider usage.
+- [ ] 19 Deduplicate and exclude superseded context before composing.
+- [ ] 20 Open a fresh session with an editable summary linked to prior evidence.
+
+### Awareness
+- [ ] 21 Show material changes since last visit, suppress empty summaries.
+- [ ] 22 Trace impact to dependent projects with supporting evidence.
+- [ ] 23 Surface implementation drift against saved constraints and distinguish uncertainty.
+- [ ] 24 Recommend the next intervention with rationale and dismissal.
+- [ ] 25 Navigate a bounded timeline of changes, decisions, failures and recoveries.
+
+### Source
+- [x] 26 Read syntax-highlighted tracked source on the canvas with safe size limits.
+- [x] 27 Jump to definitions and references with explicit coverage limits.
+- [x] 28 Open connected files side by side and explain the link.
+- [x] 29 Select lines to explain, investigate, refactor or test in a reviewed Muse draft.
+- [ ] 30 Preview the impact of proposed changes across components before acceptance.
+
+### Trust
+- [ ] 31 Show source, time and applicable revision for each memory.
+- [ ] 32 Verify isolation between projects including revoked grants and stale requests.
+- [ ] 33 Export selected knowledge as reviewable Markdown for repository guidance.
+- [ ] 34 Disable individual intelligence features globally and within a project.
+- [ ] 35 Inspect storage, index activity, stale knowledge and reclaim disposable data.
+
+## Review and validation
+
+- [ ] Isolated end-to-end workflow including restart, denied access, stale revisions and live Muse.
+- [ ] Light and dark, compact and wide, keyboard, zoom, reduced motion, loading, error and empty states. Review actual screenshots.
+- [ ] Native macOS, Windows and Linux acceptance.
+- [ ] Security review of authority, content handling, retention, concurrency and replay.
+- [ ] Performance comparison with matched workloads, including latency, idle CPU, memory, disk and context costs.
+- [ ] Antigravity Neon review, findings resolved and retested.
+- [ ] Repository checks, local CI and hosted CI at reviewed head. Draft PR only.
+
+## Evidence and dependency refresh
+
+- 26 to 29. The supervisor and controlled three-session Muse test verified tracked source against the map digest, stale project and file rejection and worktree isolation. Five Architecture browser tests passed, including four layouts, both themes, connected source, symbol matches, accessibility and selection to draft. Text matching covers open files and is labelled as approximate. Source is limited to 64 KiB per file. Native review remains open.
+- [ ] Upgrade stable Muse CLI and SDK together. Verify fingerprint, staging, relay, controlled and live sessions.
+- [ ] Refresh Rust, Node, Cargo and npm dependencies, audit provenance and validate all platforms.

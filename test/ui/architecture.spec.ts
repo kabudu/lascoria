@@ -80,6 +80,14 @@ for (const width of [1440, 640, 1024, 480]) {
             };
             return memory;
           }
+          if (a?.operation === 'architecture/source')
+            return {
+              path: a.params.path,
+              text:
+                a.params.path === 'auth/login.ts'
+                  ? 'export function login(user: User) {\n  return authorize(user);\n}'
+                  : "import {login} from '../auth/login';\nlogin(user);",
+            };
           if (a?.operation === 'architecture/read')
             return {
               partial: false,
@@ -92,6 +100,7 @@ for (const width of [1440, 640, 1024, 480]) {
               nodes: [
                 {
                   path: 'auth/login.ts',
+                  digest: 'login',
                   changed: true,
                   links: dense ? [{ path: 'core/session.ts', line: 2 }] : [],
                 },
@@ -107,6 +116,7 @@ for (const width of [1440, 640, 1024, 480]) {
                   : []),
                 {
                   path: 'ui/session.tsx',
+                  digest: 'session',
                   lines: 9,
                   changed: false,
                   links: [{ path: 'auth/login.ts', line: 4 }],
@@ -125,6 +135,35 @@ for (const width of [1440, 640, 1024, 480]) {
     await page.getByRole('button', { name: 'Select auth/login.ts' }).click();
     const arch = page.locator('.architecture');
     await expect(arch.getByText('Files changed since check')).toBeVisible();
+    await arch.getByRole('button', { name: 'Read auth/login.ts' }).click();
+    await arch.getByLabel('Compare connected file').selectOption('ui/session.tsx');
+    await expect(arch.locator('.source-lines')).toHaveCount(2);
+    await arch.getByLabel('Find a symbol').fill('login');
+    await expect(arch.getByLabel('Symbol matches').locator('option').nth(1)).toContainText(
+      'Possible definition',
+    );
+    await arch.getByLabel('Symbol matches').selectOption('2');
+    await expect(
+      arch.getByRole('button', { name: 'Select line 2 in ui/session.tsx' }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    await page.screenshot({ path: info.outputPath('source.png') });
+    expect(
+      await page.locator('.architecture-dialog').evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+    const sourceAudit = await new AxeBuilder({ page })
+      .include('.source-desk')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
+      .analyze();
+    expect(sourceAudit.violations.map((v) => [v.id, v.nodes.map((n) => n.target)])).toEqual([]);
+    if (width === 480) {
+      await arch.getByLabel('Request for Muse').selectOption('Refactor');
+      await arch.getByText('Add selection to draft').click();
+      await expect(page.locator('#message')).toHaveValue(
+        /Original draft[\s\S]*Refactor[\s\S]*"source":"login\(user\);"/,
+      );
+      await button.click();
+      await page.getByRole('button', { name: 'Select auth/login.ts' }).click();
+    } else await arch.getByRole('button', { name: /Back to architecture/ }).click();
     if (width === 1440) {
       await arch.getByRole('button', { name: 'Open auth/login.ts ↗' }).click();
       expect(await page.evaluate(() => (window as any).architectureProbe.opened)).toEqual({

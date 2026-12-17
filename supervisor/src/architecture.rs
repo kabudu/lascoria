@@ -14,6 +14,8 @@ use std::{
 use tokio::sync::Semaphore;
 
 mod history;
+mod source;
+pub(crate) use source::source;
 // One active scan and one waiting request for a folder or revision switch.
 static ADMISSION: Semaphore = Semaphore::const_new(2);
 static SCAN: Semaphore = Semaphore::const_new(1);
@@ -315,6 +317,7 @@ fn index(
         let file = root.join(path);
 
         let mut lines = 0;
+        let mut digest = None;
         {
             let read = if let Some(files) = historical {
                 files.get(*path).is_some_and(|data| {
@@ -332,6 +335,13 @@ fn index(
                 partial = true;
             } else {
                 partial |= bytes.len() as u64 == cap;
+                if historical.is_none()
+                    && (bytes.len() as u64) < cap
+                    && !bytes.contains(&0)
+                    && std::str::from_utf8(&bytes).is_ok()
+                {
+                    digest = Some(source::fingerprint(&bytes));
+                }
                 lines = bytes.iter().filter(|b| **b == b'\n').count()
                     + usize::from(!bytes.is_empty() && !bytes.ends_with(b"\n"));
                 let key: [u8; 32] = seed
@@ -357,7 +367,7 @@ fn index(
             .rmatch_indices('/')
             .find_map(|(i, _)| services.get(&path[..i]))
             .or_else(|| services.get(""));
-        let node = json!({"path":path,"lines":lines,"service":service,"package":package,"changed":dirty.contains(path.as_bytes()),"links":links});
+        let node = json!({"digest":digest,"path":path,"lines":lines,"service":service,"package":package,"changed":dirty.contains(path.as_bytes()),"links":links});
         let Some(remaining) = output_budget.checked_sub(serde_json::to_vec(&node)?.len() + 1)
         else {
             partial = true;

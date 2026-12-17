@@ -1718,6 +1718,10 @@ async fn connection(
         if let Some(operation @ ("architecture/memory" | "architecture/save")) = request["operation"].as_str() {
             return architecture::memory(&db.lock().unwrap(), &request["params"], operation == "architecture/save");
         }
+        if request["operation"] == "architecture/source" {
+            return timeout(Duration::from_secs(12), architecture::source(&db, &request["params"])).await
+                .context("Source read timed out")?;
+        }
         if request["operation"] == "architecture/read" {
             return timeout(Duration::from_secs(12), architecture::read(&db, &request["params"])).await
                 .context("Architecture scan timed out")?;
