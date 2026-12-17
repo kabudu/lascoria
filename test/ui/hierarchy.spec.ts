@@ -235,7 +235,7 @@ test('Snapped Windows workspace keeps session rows usable below the expanded too
   const attention = page.getByRole('region', { name: 'Attention panel' });
   await expect(sessions).toBeVisible();
   await expect(page.getByText('Hide tools')).toBeVisible();
-  await expect(page.locator('.connection-legend')).toHaveCount(0);
+  await expect(page.locator('.surface-foot')).toHaveCount(0);
   await expect(sessions.locator('.session-card').first()).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: info.outputPath('snapped.png') });
   await expect.poll(async () => (await sessions.boundingBox())?.height).toBeGreaterThan(145);

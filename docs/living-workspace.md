@@ -64,11 +64,11 @@ Test with two independent projects plus a third unrelated project. Include a sha
 ## Review and validation
 
 - [x] Isolated end-to-end workflow including restart, denied access, stale revisions and live Muse.
-- [ ] Light and dark, compact and wide, keyboard, zoom, reduced motion, loading, error and empty states. Review actual screenshots.
+- [x] Light and dark, compact and wide, keyboard, zoom, reduced motion, loading, error and empty states. Review actual screenshots.
 - [ ] Native macOS, Windows and Linux acceptance.
 - [x] Security review of authority, content handling, retention, concurrency and replay.
 - [x] Performance comparison with matched workloads, including latency, idle CPU, memory, disk and context costs.
-- [ ] Antigravity Neon review, findings resolved and retested.
+- [x] Antigravity Neon review, findings resolved and retested.
 - [ ] Repository checks, local CI and hosted CI at reviewed head. Draft PR only.
 
 ## Evidence and dependency refresh
@@ -111,7 +111,7 @@ Test with two independent projects plus a third unrelated project. Include a sha
 - [x] Linux ARM64 native WebKit, wide and compact. Confirmed project zoom, task navigation, source map, Knowledge overlay, comparison marker, Find alignment, source-backed recall, preview, and clipboard contents in an isolated display.
 - [x] macOS native WebKit. Followed the prerequisite to the Accounts API project, expanded session tasks, opened source, searched with Return, reviewed the note with token estimate, and added it to the draft. Selecting the unrelated reporting session kept the prior draft out of that composer. The matched note required scrolling after keyboard search.
 - [x] Windows native package after the startup fix. Verified transfer checksum, architecture suite, three-project launch, expanded overview and dependency, and mapped changed file. A snapped window left too little space for sessions. Repeat after the layout fix.
-- [ ] Neon follow-up. Verify stale map recovery, save retry and conflict handling, revision isolation, settings independence, UTC expiry semantics and visit admission. Repeat affected platform checks.
+- [x] Neon follow-up. Verify stale map recovery, save retry and conflict handling, revision isolation, settings independence, UTC expiry semantics and visit admission. Repeat affected platform checks.
 
 ### Follow-up validation
 
@@ -144,3 +144,5 @@ The staged runtime occupied about 155 versus 186 MiB. Node accounted for about 2
 - [x] Windows cold start and mapped source passed on the physical laptop. At 816 by 675 the expanded tools squeezed Sessions into a header. Reserve space for both panels, remove the redundant new-session row, and hide connection help when there is no pair to connect. The regression test includes a model label, requires the first card to fit in full and checks for panel overlap. The large-map and compact tests passed.
 - [x] Follow-up Neon static review checked drafts, scope, dates, activity markers and stale files. Added shared availability checks, guarded date conversion and form submission, deduplicated dismissal and settings values, and limited rejection details to decisions. Cached file digests for note comparisons. Eight Rust memory tests and five architecture UI tests passed. Project changes already remount the map using the session, folder and revision key.
 - [ ] Record platform retests and clean local and hosted CI results for the final revision in the draft PR.
+- [x] Neon reviewed the rendered source map, risk overlay, narrow notebook and snapped workspace. Confirmed the empty task count sat behind Attention. Suppress that readout when there are no tasks. Rechecked the screenshot and both hierarchy tests. The other cropped items were in scrollable views captured mid-scroll. The first selected card is fully visible at 816 by 675, including its model, and later sessions remain scrollable.
+- [x] macOS and Linux retest of keyboard search with the updated notebook. The match and Include action are visible together. The reviewed API note was added to its macOS composer and absent after switching to reporting. Linux also passed all four integration cases including restart. The final empty-footer adjustment is covered separately by the snapped-window regression.

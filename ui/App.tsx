@@ -3530,21 +3530,23 @@ export function App() {
                     </div>
                   </div>
                 )}
-                <div className="surface-foot">
-                  <span>
-                    {visible.length} {visible.length === 1 ? 'task' : 'tasks'} ·{' '}
-                    {nodes.length - visible.length} hidden
-                  </span>
-                  {visible.length > 1 && (
-                    <details className="connection-legend">
-                      <summary>Connections · dotted lines show session order</summary>
-                      <p>
-                        Dotted: successive tasks in this session, not dependencies. Solid: started
-                        by Muse. Dashed: links you added.
-                      </p>
-                    </details>
-                  )}
-                </div>
+                {nodes.length > 0 && (
+                  <div className="surface-foot">
+                    <span>
+                      {visible.length} {visible.length === 1 ? 'task' : 'tasks'} ·{' '}
+                      {nodes.length - visible.length} hidden
+                    </span>
+                    {visible.length > 1 && (
+                      <details className="connection-legend">
+                        <summary>Connections · dotted lines show session order</summary>
+                        <p>
+                          Dotted: successive tasks in this session, not dependencies. Solid: started
+                          by Muse. Dashed: links you added.
+                        </p>
+                      </details>
+                    )}
+                  </div>
+                )}
               </section>
               <FloatingPanel
                 title="Task inspector"
