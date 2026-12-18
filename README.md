@@ -27,6 +27,7 @@ These workflows are implemented. Their platform-by-platform release acceptance i
 
 | Work                         | What Lascoria provides                                                                                                                                                                                              |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Create and compare media** | Generate an image or continue a clip, approve a revision and bring it into your coding task. [Explore Creative Workspace](docs/creative-workspace.md). |
 | **Work across projects** | Follow dependencies, search project memory and review the source behind a decision. [Explore Living Workspace](docs/living-workspace.md). |
 | **Run a Project Mission** | Ask Muse for a plan, set limits for automatic starts and use the inbox to handle questions and checkpoints. [See how missions work](docs/autonomous-missions.md). |
 | **Coordinate sessions** | Open Workspace insights from Attention or the command palette to compare checks, find overlapping edits and follow up on completed dependencies. |

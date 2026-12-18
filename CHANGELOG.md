@@ -4,6 +4,12 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+## 0.14.0 - 2026-12-18
+
+- Create images and short videos with a Muse subscription, animate a still or continue a clip.
+- Compare alternatives side by side and approve the exact file you reviewed.
+- Bring the approved asset into an editable Muse draft, then check the result in the browser.
+
 ## 0.13.0 - 2026-12-17
 
 - See active projects together, follow work that needs attention and save canvas views.

@@ -1,8 +1,8 @@
 # Roadmap
 
-Updated 17 December 2026. The source and binary releases are public. The [release-readiness backlog](docs/release-readiness.md) tracks implementation and acceptance.
+Updated 18 December 2026. The source and binary releases are public. The [release-readiness backlog](docs/release-readiness.md) tracks implementation and acceptance.
 
-## Creative Workspace (v0.14.0, in development)
+## Creative Workspace (v0.14.0)
 
 Compare visual alternatives and bring a reviewed asset into implementation and verification. See the [acceptance checklist](docs/creative-workspace.md).
 
