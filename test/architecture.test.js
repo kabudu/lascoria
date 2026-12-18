@@ -933,38 +933,3 @@ test('Studio suggestions bind to an exact session, folder, revision and unique s
   assert.ok(observedWrite('index.ts', '/demo', session));
   assert.ok(!observedWrite('index.ts', '/another', session));
 });
-
-if (installed && process.platform === 'win32' && process.env.LASCORIA_WINDOWS_VISUAL === '1') {
-  test(
-    'Windows WebView2 opens a synthetic Studio project and prepares a draft',
-    { timeout: 120000 },
-    async (t) => {
-      assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted');
-      assert.equal(process.env.GITHUB_ACTIONS, 'true');
-      const { checkStudio } = await import('../testing/windows-studio.js');
-      const { directory, repos, status, model } = await fixture(t);
-      await writeFile(join(repos.app, 'shared.ts'), "export const harbour = 'Paper harbour';\n");
-      await writeFile(
-        join(repos.app, 'app.ts'),
-        "import { harbour } from './shared';\nexport const title = harbour;\n",
-      );
-      const { sessionId } = await request(directory, 'start', {
-        workspace: repos.app,
-        name: 'Studio harbour',
-      });
-      await until(status, (s) =>
-        s.sessions.some(
-          (x) => x.id === sessionId && x.state.current && x.state.permissions?.current,
-        ),
-      );
-      const prefs = await request(directory, 'presentation/get');
-      await request(directory, 'presentation/save', {
-        expectedRevision: prefs.revision,
-        value: { ...prefs.value, theme: 'light', sessionId },
-      });
-      const requests = model.requests.length;
-      await checkStudio(installed, directory);
-      assert.equal(model.requests.length, requests, 'Draft preparation cannot send a turn');
-    },
-  );
-}

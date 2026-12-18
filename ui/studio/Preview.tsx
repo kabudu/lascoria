@@ -340,7 +340,7 @@ export default function Preview({
             </label>
           )}
           {rect && (
-            <details>
+            <details className="studio-asset-picker">
               <summary>Try project assets</summary>
               <Assets scope={scope} place={place} writable={writable} sources={sources} />
             </details>

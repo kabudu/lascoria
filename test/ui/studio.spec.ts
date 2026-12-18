@@ -1,3 +1,4 @@
+import { checkEnd } from './panel-spacing';
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 for (const width of [1440, 820, 390, 1920, 720, 2560]) {
@@ -148,7 +149,14 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
               };
             return {
               paths: [asset.path, 'images/two.png'],
-              history: [{ asset, action: 'approve', note: 'Approved violet' }],
+              history: [
+                {
+                  asset,
+                  action: 'approve',
+                  note: 'Approved violet',
+                  at: innerWidth === 820 ? undefined : Date.UTC(2026, 10, 20, 12),
+                },
+              ],
               revision: 1,
             };
           }
@@ -299,6 +307,7 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
     ).toBeLessThanOrEqual(1);
     await expect(button('Stop')).toBeInViewport({ ratio: 0.99 });
     await expect(button('Preview localhost:3300')).toBeInViewport({ ratio: 0.99 });
+    await checkEnd(view.locator('.studio-run'), 'run-end');
     await capture('run');
     await button('Preview localhost:3300').click();
     await button('Open preview').click();
@@ -316,7 +325,8 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
     await button('Inspect element at pointer or centre').click();
     await expect(button('Open src/Welcome.tsx:2')).toBeVisible();
     await capture('preview');
-    if (width === 1440) {
+    await checkEnd(view.locator('.studio-preview'), 'preview-end');
+    if ([1440, 820, 390, 720].includes(width)) {
       await view.getByText('Try project assets').click();
       const select = view.getByLabel('Preview asset');
       await select.selectOption('images/two.png');
@@ -324,9 +334,15 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
       await expect(button('Insert copy')).toHaveCount(0);
       await select.selectOption('images/one.png');
       await expect(button('Insert copy')).toBeEnabled();
-      await view.getByText(/Approval ·/).click();
-      await expect(view.getByText(/Paint the harbour/)).toBeVisible();
-      await view.screenshot({ path: info.outputPath('assets.png') });
+      const approval = view.locator('summary').filter({ hasText: 'Approval details' });
+      if (width === 820) await expect(approval.locator('time')).toHaveCount(0);
+      else await expect(approval.locator('time')).toContainText('2026');
+      await approval.click();
+      await expect(view).not.toContainText('Invalid Date');
+      await expect(view.getByText(/Paint the harbour/)).toBeInViewport({ ratio: 0.99 });
+      await expect(button('Insert copy')).toBeInViewport({ ratio: 0.99 });
+      if (width === 720) await expect(select).toBeInViewport({ ratio: 0.99 });
+      await capture('assets');
     }
     await button('Recheck').click();
     await expect(view.getByText(/No matching error on reload/)).toBeVisible();
@@ -359,7 +375,11 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
     await expect(button('Add to draft')).toBeInViewport({ ratio: 0.99 });
     await expect(view.getByLabel('Task instruction')).toBeInViewport({ ratio: 0.99 });
     await capture('search');
+    await checkEnd(view.locator('.studio-memory'), 'search-end');
     if (width === 720) {
+      await view.getByText('Preview draft').click();
+      await expect(view.locator('.studio-memory pre')).toBeInViewport({ ratio: 0.99 });
+      await view.getByText('Preview draft').click();
       await button('Context & preview').click();
       await expect(view.getByLabel('Context size')).toBeFocused();
       await expect(view.locator('.studio-memory pre')).toBeInViewport();
@@ -392,6 +412,7 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
       expect(Math.abs(field!.y + field!.height - action!.y - action!.height)).toBeLessThan(2);
     }
     await capture('ask');
+    await checkEnd(view.locator('.studio-ask'), 'ask-end');
     await button('Add to draft').click();
     await expect(view).not.toBeVisible();
     await expect(page.locator('#message')).toHaveValue(/Check the fallback colour/);

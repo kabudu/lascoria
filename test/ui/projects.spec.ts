@@ -1,3 +1,4 @@
+import { checkEnd } from './panel-spacing';
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
@@ -293,6 +294,11 @@ test('Projects: reorder, save, concurrent edits, native start and narrow layout'
     await page.setViewportSize({ width: 800, height: 700 });
     await page.getByRole('button', { name: 'New session', exact: true }).click();
     await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Session', exact: true }).click();
+    await checkEnd(dialog.locator('.start-session-fields'), 'session-fields-end');
+    await expect(dialog.getByRole('button', { name: 'Start session', exact: true })).toBeInViewport(
+      { ratio: 0.99 },
+    );
     await dialog.getByRole('button', { name: 'Close dialog', exact: true }).click();
     await page.getByRole('button', { name: 'Collapse canvas controls', exact: true }).click();
     // The collapsed choice is saved before reloading, so the reload cannot race the save.

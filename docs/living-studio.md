@@ -117,10 +117,13 @@ The numbers follow the proposal. Each item requires behaviour and evidence. A ch
 
 - macOS arm64 debug supervisor, isolated controlled provider, concurrent with local CI. Two batches of 22 searches on a synthetic 132-file project had warm median latency of 156 and 155 ms. Concurrent status reads had a median of 1 ms. Supervisor RSS settled at 23,360 KiB across the second batch. The full trial including a smaller baseline made 66 searches without a model call. These figures exclude the UI and child processes.
 
+- Reviewed the approval disclosure in light and dark layouts. Missing approval dates use a neutral label. At 390, 720, 820 and 1440 CSS pixels, opening the disclosure brings the generation note and insertion action into view together in the sample project.
+
 ### Review gates
 
 - [x] Independent Neon integration and polish reviews. Hardened search against stale files and notebook changes, isolated split editor checks, improved overwrite confirmation, and continued recovery with capped backoff.
 - [x] Rechecked the packaged Windows terminal at d4c6e5b after handling the initial cursor query. The fixture now reads a unique value from the project rather than matching terminal echo.
 - [x] Full local CI and hosted macOS, Windows and Linux checks passed at 8ca60e0. The draft PR records validation for subsequent commits.
 - [x] Native Linux visual inspection. On an isolated Linux arm64 desktop, opened Studio from the command palette, edited and saved a source file, followed an import via Impact, and checked the split view and terminal controls.
-- [ ] Native Windows visual inspection. Review the synthetic editor, project draft and compact layout captured by the Windows WebView2 test. Record the reviewed run in the draft PR.
+- [x] Native Windows inspection on an isolated synthetic project with a controlled Muse provider. Opened Studio through the palette, selected a file, ran a shell command to read it and stopped the shell. Rechecked the rebuilt app in a compact window, followed a project reference to the reviewable draft, returned to the composer and checked the primary action’s focus outline. No model send.
+- [x] Panel spacing checks cover the scroll limit in Sessions, the inspector, new session setup, settings, overview and Studio. The compact approval check verifies that the prompt and Insert copy action are visible together. Hosted Windows validation covers the packaged runtime separately. The attempted hosted visual fixture was removed after the runner could not expose a WebView2 test endpoint.

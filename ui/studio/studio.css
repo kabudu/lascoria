@@ -459,10 +459,78 @@ dialog.studio[open] {
 }
 .studio-assets {
   display: grid;
-  gap: 10px;
-  padding-block: 12px;
+  gap: 14px;
+  padding-block: 6px 20px;
   grid-template-columns: minmax(0, 1fr);
 }
+.studio-asset-picker[open] {
+  border-bottom: 1px solid var(--line);
+}
+.studio-assets details {
+  scroll-margin-block: 16px;
+  border-block: 1px solid var(--line);
+}
+.studio-assets summary {
+  padding-block: 13px;
+  color: var(--ink);
+  font-weight: 550;
+}
+.studio-assets time {
+  margin-inline-start: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.studio-assets dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 18px;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  margin: 0 0 16px;
+}
+.studio-assets dt {
+  color: var(--muted);
+}
+.studio-assets dd {
+  margin: 0;
+}
+.studio-assets small {
+  line-height: 1.5;
+}
+.studio-assets .asset-picker + small {
+  margin-top: -6px;
+}
+@media (max-height: 600px) {
+  .studio-assets dl {
+    gap: 4px 16px;
+    margin-bottom: 10px;
+  }
+  .studio-assets summary {
+    padding-block: 10px;
+  }
+}
+.asset-approval {
+  display: grid;
+  gap: 14px;
+  scroll-margin-block-start: 12px;
+}
+.asset-destination {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.studio .asset-destination label {
+  color: var(--ink);
+  font-weight: 550;
+  margin: 0;
+}
+.studio-assets .asset-destination div {
+  gap: 12px;
+}
+.studio-assets .asset-destination :is(button, input) {
+  min-height: 40px;
+}
+
 .studio-assets video {
   width: 100%;
   max-height: 240px;
@@ -514,6 +582,14 @@ dialog.studio[open] {
 }
 .studio-memory textarea {
   min-height: 84px;
+  scroll-margin-block: 10px;
+}
+.studio-memory .studio-memory-scroll > .studio-budget {
+  gap: 8px 14px;
+}
+.studio-memory details[open] small {
+  display: block;
+  margin-bottom: 8px;
 }
 .studio-memory .studio-submit {
   flex: none;
@@ -836,4 +912,30 @@ dialog.studio[open] {
 .studio-opening {
   padding: 14px 20px;
   color: var(--muted);
+}
+
+/* Keep the last focus ring and status line clear of the rounded window edge. */
+.studio
+  :is(
+    .studio-preview,
+    .studio-memory-scroll,
+    .studio-analysis,
+    .studio-results,
+    .studio-run:not([hidden])
+  ) {
+  scroll-padding-block-end: 20px;
+  padding-block-end: 20px;
+}
+.studio > footer {
+  flex: none;
+  padding-block-end: 16px;
+}
+.studio .studio-ask {
+  padding-block-end: 16px;
+}
+.studio-memory {
+  padding-block-end: max(16px, min(2vw, 24px));
+}
+.studio-memory > .studio-memory-scroll {
+  margin-block-end: 0;
 }

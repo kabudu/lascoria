@@ -187,13 +187,14 @@ export default function RecallPanel({
                 <label htmlFor={noteId}>Task instruction</label>
                 <textarea
                   id={noteId}
+                  onFocus={(event) => event.currentTarget.scrollIntoView({ block: 'nearest' })}
                   disabled={pending}
                   placeholder="What should Muse do?"
                   value={note}
                   maxLength={2000}
                   onChange={(e) => write(e.target.value)}
                 />
-                <div>
+                <div className="studio-budget">
                   <label htmlFor={budgetId}>Context size</label>
                   <select
                     id={budgetId}
@@ -212,7 +213,14 @@ export default function RecallPanel({
                     {result.repeated > 0 && ' · ' + result.repeated + ' already included'}
                   </small>
                 </div>
-                <details ref={review}>
+                <details
+                  ref={review}
+                  onToggle={(event) => {
+                    const details = event.currentTarget;
+                    if (details.open && details.querySelector('summary') === document.activeElement)
+                      details.scrollIntoView({ block: 'nearest' });
+                  }}
+                >
                   <summary>Preview draft</summary>
                   <small>
                     References use {result.added.toLocaleString()} of {budget.toLocaleString()}{' '}

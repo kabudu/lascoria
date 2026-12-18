@@ -1,13 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { Scope } from './document';
 import { request } from '../api';
 
 type Asset = { path: string; digest: string; mime: string; data: string; revision: number };
-type Decision = { asset: Asset; action: string; note: string; at: number };
+type Decision = { asset: Asset; action: string; note: string; at?: number };
 type Inventory = { paths: string[]; history: Decision[]; revision: number; partial: boolean };
 type Job = { state?: string; id?: string; path?: string; brief?: string };
 type Props = { scope: Scope; place: (url: string) => void; writable: boolean; sources: string[] };
 export default function Assets({ scope, place, writable, sources }: Props) {
+  const destinationId = useId();
   const [list, show] = useState<Inventory>();
   const [job, receipt] = useState<Job>();
   const [asset, select] = useState<Asset>();
@@ -17,6 +18,7 @@ export default function Assets({ scope, place, writable, sources }: Props) {
   const [busy, wait] = useState(false);
   const latest = list?.history[0];
   const choice = latest?.action === 'approve' ? latest : undefined;
+  const approvedAt = typeof choice?.at === 'number' && choice.at > 0 ? new Date(choice.at) : null;
   const approved =
     !!asset &&
     choice?.asset.digest === asset.digest &&
@@ -81,9 +83,10 @@ export default function Assets({ scope, place, writable, sources }: Props) {
   const options = Array.from(
     new Set([...(choice ? [choice.asset.path] : []), ...(list?.paths ?? [])]),
   );
+  const missing = asset && !sources.some((s) => s.includes(asset.path.split('/').pop()!));
   return (
     <section className="studio-assets" aria-label="Project assets">
-      <div>
+      <div className="asset-picker">
         <select
           aria-label="Preview asset"
           disabled={busy}
@@ -98,7 +101,7 @@ export default function Assets({ scope, place, writable, sources }: Props) {
             </option>
           ))}
         </select>
-        <button disabled={busy} onClick={() => void load()}>
+        <button className="quiet" disabled={busy} onClick={() => void load()}>
           Reset
         </button>
       </div>
@@ -116,7 +119,7 @@ export default function Assets({ scope, place, writable, sources }: Props) {
             </small>
           )}
           {asset.mime.startsWith('image/') ? (
-            <small>Local overlay only. Select a different asset to compare.</small>
+            <small>Preview only. Choose another image to compare.</small>
           ) : (
             <video
               controls
@@ -124,36 +127,72 @@ export default function Assets({ scope, place, writable, sources }: Props) {
               src={'data:' + asset.mime + ';base64,' + asset.data}
             />
           )}
-          {!sources.some((s) => s.includes(asset.path.split('/').pop()!)) && (
-            <small>
-              No filename reference in the open editors. Other files and dynamic imports have not
-              been checked.
-            </small>
-          )}
+          {!approved && missing && <small>No reference to this filename in the open files.</small>}
           {approved && choice && (
-            <>
-              <details>
-                <summary>Approval · {new Date(choice.at).toLocaleDateString()}</summary>
-                <p>{choice.note || 'Approved without a note.'}</p>
-                {job?.path === asset.path && job.state === 'complete' && (
-                  <p>
-                    Generation recorded for this path · {job.id?.slice(0, 8)}
-                    <br />
-                    {job.brief}
-                  </p>
-                )}
+            <section className="asset-approval">
+              <details
+                onToggle={(event) => {
+                  const panel = event.currentTarget;
+                  if (!panel.open) return;
+                  const assets = panel.closest('.asset-approval');
+                  const preview = panel.closest('.studio-preview');
+                  const target =
+                    assets && preview && assets.clientHeight + 32 <= preview.clientHeight
+                      ? assets
+                      : panel;
+                  target.scrollIntoView({ block: 'nearest' });
+                }}
+              >
+                <summary>
+                  Approval details
+                  {approvedAt && Number.isFinite(approvedAt.getTime()) && (
+                    <time dateTime={approvedAt.toISOString()}>
+                      {approvedAt.toLocaleDateString(undefined, {
+                        day: 'numeric',
+                        month: 'short',
+                        year: 'numeric',
+                      })}
+                    </time>
+                  )}
+                </summary>
+                <dl>
+                  <dt>Note</dt>
+                  <dd>{choice.note || 'Approved without a note.'}</dd>
+                  {job?.path === asset.path && job.state === 'complete' && (
+                    <>
+                      <dt>Prompt</dt>
+                      <dd>{job.brief || 'No prompt recorded.'}</dd>
+                      {job.id && (
+                        <>
+                          <dt>Receipt</dt>
+                          <dd>
+                            <code>{job.id.slice(0, 8)}</code>
+                          </dd>
+                        </>
+                      )}
+                    </>
+                  )}
+                </dl>
               </details>
-              <div>
-                <input
-                  aria-label="New asset path"
-                  value={destination}
-                  onChange={(e) => to(e.target.value)}
-                />
-                <button disabled={!writable || !destination || busy} onClick={() => void insert()}>
-                  Insert copy
-                </button>
-              </div>
-            </>
+              <section className="asset-destination">
+                <label htmlFor={destinationId}>Save a copy to</label>
+                <div>
+                  <input
+                    id={destinationId}
+                    value={destination}
+                    onChange={(e) => to(e.target.value)}
+                  />
+                  <button
+                    className="primary"
+                    disabled={!writable || !destination || busy}
+                    onClick={() => void insert()}
+                  >
+                    Insert copy
+                  </button>
+                </div>
+                {missing && <small>No reference to this filename in the open files.</small>}
+              </section>
+            </section>
           )}
         </>
       )}
