@@ -213,7 +213,9 @@ test('real Muse implementation, tests and review through React and the native Ru
     await expect(page.getByText(/couldn’t restore the workspace/)).toBeVisible({ timeout: 12000 });
     await expect(page.getByRole('button', { name: 'Recover session', exact: true })).toHaveCount(0);
     await expect(page.locator('.notification-stack .banner.error')).toHaveCount(1);
+    const duringOutage = reconnects;
     failStatus = false;
+    await expect.poll(() => reconnects, { timeout: 7000 }).toBeGreaterThan(duringOutage);
     await expect(page.getByText(/couldn’t restore the workspace/)).toHaveCount(0, {
       timeout: 7000,
     });
@@ -483,9 +485,7 @@ test('real Muse implementation, tests and review through React and the native Ru
       })
       .first()
       .click();
-    await expect(
-      page.getByRole('heading', { name: 'Native workflow child', exact: true }),
-    ).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Workflow step', exact: true })).toBeVisible();
     await expect(page.locator('.command-area textarea')).toBeDisabled();
     await page.getByRole('button', { name: 'Mark completion inspected', exact: true }).click();
     await expect(
@@ -591,7 +591,7 @@ test('real Muse implementation, tests and review through React and the native Ru
     await expect(page.locator('.inspector-body img')).toHaveCount(0);
     expect(artifact.fingerprint).toMatch(/^sha256:/);
     await page.getByRole('tab', { name: 'evidence', exact: true }).click();
-    await page.getByLabel('Native source item').selectOption(testItem.itemId);
+    await page.getByLabel('Transcript item').selectOption(testItem.itemId);
     await page.getByLabel('Attesting user').fill('Lifecycle verifier');
     await page.getByLabel('Command or review scope').fill('node --input-type=module -e import sum');
     await page.getByLabel('Observed exit code').fill('0');
@@ -603,7 +603,7 @@ test('real Muse implementation, tests and review through React and the native Ru
     await expect(page.getByText('test: passed', { exact: true })).toBeVisible();
     await page.getByLabel('Evidence type').selectOption('review');
     await page
-      .getByLabel('Native source item')
+      .getByLabel('Transcript item')
       .selectOption(
         s.sessions[2].state.items.find(
           (i: any) => i.kind === 'workflow' && i.status === 'completed',

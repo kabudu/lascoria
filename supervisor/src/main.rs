@@ -289,7 +289,7 @@ impl Actor {
         let worker = self
             .workers
             .get_mut(session)
-            .context("SDK worker unavailable")?;
+            .context("Muse is unavailable for this session")?;
         let response = worker
             .call(json!({"id":wire_id,"commandId":wire_id,"operation":operation,"params":wire.unwrap_or(params)}))
             .await;
@@ -1543,7 +1543,7 @@ impl Actor {
             let worker = self
                 .workers
                 .get_mut(session)
-                .context("SDK worker unavailable")?;
+                .context("Muse is unavailable for this session")?;
             let id = Uuid::now_v7().to_string();
             let response = worker
                 .call(json!({"id":id,"commandId":id,"operation":"mediaUpload","params":{"sessionId":session,"path":video["path"],"sha256":video["sha256"],"bytes":bytes,"mediaType":video["mediaType"],"uploadId":video["uploadId"],"chunkIndex":index,"chunkCount":count,"chunkBytes":attachments::VIDEO_CHUNK_BYTES}}))
@@ -1877,7 +1877,7 @@ async fn connection(
                 delivered: delivered_rx,
                 enqueued: Instant::now(),
             })
-            .context("Supervisor request queue full")?;
+            .context("Lascoria is busy. Try again in a moment")?;
         timeout(Duration::from_secs(60), rx).await??
     }
     .await;
@@ -1900,6 +1900,9 @@ async fn connection(
 }
 
 fn main() -> Result<()> {
+    // A terminal helper must never write to the desktop startup report.
+    #[cfg(windows)]
+    lascoria_runtime::process::workspace_helper()?;
     let args: Vec<_> = std::env::args().collect();
     if args.get(1).is_some_and(|arg| arg == "--relay-mcp") {
         ensure!(
@@ -1934,8 +1937,6 @@ fn main() -> Result<()> {
 
 #[tokio::main]
 async fn supervisor_main() -> Result<()> {
-    #[cfg(windows)]
-    lascoria_runtime::process::workspace_helper()?;
     let directory = lascoria_runtime::state_dir();
     lascoria_runtime::platform::private_dir(&directory)?;
     let lock = lascoria_runtime::platform::private_file(&directory.join("owner.lock"), false)?;
@@ -2178,11 +2179,11 @@ async fn supervisor_main() -> Result<()> {
                     continue;
                 }
                 let Ok(permit) = work_permits.clone().try_acquire_owned() else {
-                    let _ = call.response.send(Err(anyhow::anyhow!("Supervisor work limit reached")));
+                    let _ = call.response.send(Err(anyhow::anyhow!("Lascoria is busy. Try again in a moment")));
                     continue;
                 };
                 if tasks.len() >= 16 {
-                    let _ = call.response.send(Err(anyhow::anyhow!("Supervisor work limit reached")));
+                    let _ = call.response.send(Err(anyhow::anyhow!("Lascoria is busy. Try again in a moment")));
                     continue;
                 }
                 if let Some(id) = &id { in_flight.insert(id.clone()); }

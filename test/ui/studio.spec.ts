@@ -1,14 +1,15 @@
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-for (const width of [1440, 820, 390, 1920]) {
+for (const width of [1440, 820, 390, 1920, 720, 2560]) {
   test('Studio edit, split and return ' + width, async ({ page }, info) => {
-    await page.setViewportSize({ width, height: width < 900 ? 760 : 950 });
+    await page.setViewportSize({ width, height: width === 720 ? 450 : width < 900 ? 760 : 950 });
+    // 720x450 CSS pixels models the layout of a 1440x900 window at 200% zoom.
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.addInitScript(() => {
       const status = {
         pid: 1,
         version: 'e1:1',
-        features: ['livingStudio', 'accounts', 'taskWorkspaces'],
+        features: ['livingStudio', 'accounts', 'taskWorkspaces', 'attachments'],
         commands: [],
         sessions: [
           {
@@ -90,6 +91,18 @@ for (const width of [1440, 820, 390, 1920]) {
               issues: a.reload ? [] : [{ label: 'Console error', line: 2 }],
             };
           }
+          if (a?.operation === 'attachment/list')
+            return {
+              attachments: [],
+              limits: { imageBytes: 5242880, perTurn: 4, perSession: 8, chunkBase64: 45056 },
+            };
+          if (a?.operation === 'attachment/finish')
+            return {
+              id: a.params.attachmentId,
+              name: 'studio-preview.jpg',
+              bytes: 8192,
+              kind: 'image',
+            };
           if (a?.operation === 'studio/runtime') {
             if (a.params.action === 'scripts')
               return { revision: 'one', scripts: [{ name: 'dev', command: 'vite' }] };
@@ -162,6 +175,11 @@ for (const width of [1440, 820, 390, 1920]) {
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto('/');
     await expect(page.locator('#message')).toBeAttached();
+    expect(
+      await page.evaluate(() =>
+        performance.getEntriesByType('resource').some((r) => r.name.includes('/studio/Studio.tsx')),
+      ),
+    ).toBe(false);
     await page.keyboard.press('Control+k');
     await page.getByRole('button', { name: 'Living Studio' }).click();
     const view = page.getByRole('dialog', { name: 'Living Studio' });
@@ -212,6 +230,25 @@ for (const width of [1440, 820, 390, 1920]) {
       await expect(code).toContainText('Math.abs');
       await button('Save').click();
       await expect(button('Save')).toBeDisabled();
+      await code.click();
+      await page.keyboard.press('ControlOrMeta+End');
+      await page.keyboard.type('// local change');
+      await expect(button('Save')).toBeEnabled();
+      await page.evaluate(() => {
+        (window as any).files['src/Welcome.tsx'] += '// external change';
+        window.dispatchEvent(new Event('focus'));
+      });
+      await view.getByText('File changed on disk · Review').click();
+      await expect(button('Save')).toBeDisabled();
+      await button('Replace disk version on next save').click();
+      expect(await page.evaluate(() => (window as any).files['src/Welcome.tsx'])).toContain(
+        '// external change',
+      );
+      await button('Save and replace').click();
+      await expect(button('Save')).toBeDisabled();
+      expect(await page.evaluate(() => (window as any).files['src/Welcome.tsx'])).toContain(
+        '// local change',
+      );
     }
     await button('Impact').click();
     await expect(button('Test · welcome.test.ts:5')).toBeVisible();
@@ -244,7 +281,7 @@ for (const width of [1440, 820, 390, 1920]) {
     await button('Open preview').click();
     await expect(view.getByAltText('Current local preview')).toBeVisible();
     await view.getByRole('combobox', { name: 'Viewport' }).selectOption('Phone');
-    await button('Keep before').click();
+    await button('Compare changes').click();
     await view.getByRole('slider').press('ArrowRight');
     await expect(view.getByRole('slider')).toHaveValue('51');
     await button('End comparison').click();
@@ -269,6 +306,17 @@ for (const width of [1440, 820, 390, 1920]) {
     await view.getByLabel('Expected page text').fill('Paper harbour');
     await button('Reload and check').click();
     await expect(view.getByText('Expected text found on reload.')).toBeVisible();
+    if (width === 820) {
+      await view.getByText('Ask Muse about this view').click();
+      await view.getByLabel('Investigation request').fill('Check this view');
+      await button('Include screenshot').click();
+      await button('Add to draft').click();
+      await expect(page.locator('#message')).toHaveValue(/Check this view/);
+      await expect(page.getByText('studio-preview.jpg', { exact: true }).first()).toBeVisible();
+      await page.keyboard.press('Control+k');
+      await page.getByRole('button', { name: 'Living Studio' }).click();
+      await expect(view.getByLabel('Local preview address')).toHaveValue('http://localhost:3300');
+    }
     await button('Close preview').click();
     await button('Terminal').click();
     await button('Restart').click();
@@ -276,6 +324,7 @@ for (const width of [1440, 820, 390, 1920]) {
     await button('Stop').click();
     await button('Terminal').click();
     await button('Search project').click();
+    await expect(view.locator('.studio-memory')).not.toContainText(/mnemara|sqlite|supervisor/i);
     await view.getByRole('button', { name: /^Include / }).click();
     await view.getByLabel('Task instruction').fill('Follow that decision');
     await expect(view.locator('.studio-memory pre')).toContainText('accessible shade');
@@ -285,9 +334,13 @@ for (const width of [1440, 820, 390, 1920]) {
       const outgoing = await view.locator('.studio-memory pre').innerText();
       await button('Add to draft').click();
       await expect(page.locator('#message')).toHaveValue(outgoing);
+      await page.evaluate(() => {
+        (window as any).files['src/harbour.css'] += '/* changed */';
+      });
       await page.keyboard.press('Control+k');
       await page.getByRole('button', { name: 'Living Studio' }).click();
       await expect(view.locator('.cm-content')).toHaveCount(2);
+      await expect(view.getByText(/Changed since your last visit/)).toContainText('harbour.css');
       await button('Search project').click();
     }
     await view.getByLabel('Search project and session').fill('another query');

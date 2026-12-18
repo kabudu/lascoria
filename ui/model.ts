@@ -133,7 +133,13 @@ export function attention(status: Status, prefs: Prefs) {
           target: target(),
           kind: 'interruption',
           historical: true,
-          label: i.transportOnly ? 'Review interrupted work' : 'Runtime interruption: ' + i.kind,
+          label: i.transportOnly
+            ? 'Review interrupted work'
+            : i.kind === 'crash'
+              ? 'Session stopped unexpectedly'
+              : i.kind === 'supervisorRestart'
+                ? 'Work paused during a restart'
+                : 'Session interrupted',
         })),
       ...(!restoring(session) && (!session.state.current || session.lifecycle === 'interrupted')
         ? [
@@ -728,7 +734,7 @@ export function skillRequest(
         ? `Muse is loading it${from}`
         : `Muse reported that loading it ended as ${String(read.status)}`
     : !context.reported
-      ? 'This Muse host does not report skill loading'
+      ? 'Muse hasn’t reported which skills were used'
       : !context.settled
         ? 'Not reported as loaded yet'
         : 'Muse did not report loading it; that does not show whether it ran';
@@ -751,7 +757,7 @@ export function taskFailure(
     return {
       title: 'Command access was denied',
       action:
-        'Check Session permissions and the native error details. Approving a command does not grant missing sandbox capabilities. Do not switch runtimes or runners to hide the denial.',
+        'Review the permission error and check which folders or tools this task needs. Approving a command cannot override sandbox restrictions.',
     };
   const transport =
     /transport error|error sending request|connection (refused|reset)|timed out|dns/i.test(
@@ -931,7 +937,7 @@ const attentionRank: Record<string, number> = {
 
 /**
  * Attention in the order to handle it: decisions and questions that block Muse first, then
- * failures, interruptions and completed work to inspect. Runtime history is not included.
+ * failures, interruptions and completed work to inspect. Past interruptions is not included.
  */
 export function attentionOrder<T extends AttentionItem>(queue: T[]) {
   return (

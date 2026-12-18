@@ -50,7 +50,7 @@ impl Broker {
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
-            .context("Start shared SDK broker")?;
+            .context("Could not start Muse")?;
         let stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
         let mut stderr = child.stderr.take().unwrap();
@@ -180,7 +180,7 @@ impl Broker {
         operation: &str,
         request: Value,
     ) -> Result<Value> {
-        ensure!(self.alive(), "SDK broker unavailable");
+        ensure!(self.alive(), "Muse is unavailable");
         let id = request["id"]
             .as_str()
             .context("Missing broker request ID")?
@@ -192,7 +192,7 @@ impl Broker {
         );
         if line.len() > 65536 {
             return Ok(
-                json!({"kind":"response","id":id,"error":{"rejected":true,"message":"SDK request exceeds broker frame budget"}}),
+                json!({"kind":"response","id":id,"error":{"rejected":true,"message":"This request is too large. Shorten the message or remove some attachments"}}),
             );
         }
         self.pending
@@ -219,7 +219,7 @@ impl Broker {
         self.pending.lock().unwrap().remove(&id);
         match result {
             Ok(result) => result,
-            Err(_) => bail!("SDK context timed out; outcome unknown"),
+            Err(_) => bail!("Muse timed out. Check the session before repeating this action"),
         }
     }
     pub async fn stop(&self) {
@@ -326,9 +326,9 @@ impl Worker {
                 worker.ready = frame["result"].clone();
                 Ok(worker)
             }
-            other => {
+            _ => {
                 worker.stop().await;
-                bail!("SDK context handshake failed: {other:?}")
+                bail!("Lascoria couldn’t connect to Muse. Check your Muse Code installation")
             }
         }
     }

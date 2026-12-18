@@ -556,8 +556,8 @@ export function Workspace({
             <div className="decision">
               <h4>Archive this session?</h4>
               <p>
-                Stops its Muse host and frees an active session slot. Keeps history, evidence,
-                worktree and commits. Archived sessions are read-only.
+                Stops this session and frees a slot for another. Keeps history, evidence, worktree
+                and commits. Archived sessions are read-only.
               </p>
               <button
                 disabled={!canArchive}

@@ -503,8 +503,33 @@ dialog.studio[open] {
 .studio-memory textarea {
   min-height: 84px;
 }
-.studio-memory > .primary {
-  align-self: flex-end;
+.studio-memory .studio-submit {
+  position: sticky;
+  bottom: 0;
+  background: var(--panel);
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  justify-content: flex-end;
+}
+.studio-memory {
+  scroll-padding-bottom: 72px;
+}
+.studio-hits section + section {
+  padding-top: 14px;
+}
+.studio-memory .studio-hits section {
+  min-height: 56px;
+}
+@media (max-width: 620px) {
+  .studio-memory .studio-submit button {
+    width: 100%;
+  }
+  .studio:has(.studio-memory) .studio-actions {
+    display: none;
+  }
+  .studio:has(.studio-memory) footer {
+    display: none;
+  }
 }
 .studio-frame .studio-overlay {
   position: absolute;

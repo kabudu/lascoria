@@ -205,6 +205,24 @@ fn command(folder: &Path, script: Option<&str>) -> Result<CommandBuilder> {
     cmd.env("HISTFILE", if cfg!(windows) { "NUL" } else { "/dev/null" });
     Ok(cmd)
 }
+// portable-pty requests cursor inheritance on Windows. A new terminal starts
+// at row 1, column 1 even when no renderer is attached (e.g. a project script).
+// Consume only the initial query so an attached terminal cannot reply twice.
+#[cfg(any(windows, test))]
+fn startup_prefix(reader: &mut impl Read) -> Vec<u8> {
+    let mut prefix = Vec::with_capacity(4);
+    for expected in b"\x1b[6n" {
+        let mut byte = [0];
+        if reader.read_exact(&mut byte).is_err() {
+            break;
+        }
+        prefix.push(byte[0]);
+        if byte[0] != *expected {
+            break;
+        }
+    }
+    prefix
+}
 fn start(p: &Value, folder: &Path, owner: Value, script: Option<String>) -> Result<Value> {
     let reference = crate::storage_cleanup::workspace_reference()?;
     let held = pool()?;
@@ -239,9 +257,22 @@ fn start(p: &Value, folder: &Path, owner: Value, script: Option<String>) -> Resu
         script,
         _reference: reference,
     };
+    #[cfg(windows)]
+    let (ready, startup) = mpsc::sync_channel(1);
     std::thread::Builder::new()
         .name("studio-output".into())
         .spawn(move || {
+            #[cfg(windows)]
+            {
+                let prefix = startup_prefix(&mut read);
+                let query = prefix == b"\x1b[6n";
+                if (!query || ready.send(true).is_err())
+                    && let Ok(mut data) = sink.lock()
+                {
+                    data.append(&prefix);
+                }
+                drop(ready);
+            }
             let mut buf = [0; 8192];
             while let Ok(n) = read.read(&mut buf) {
                 if n == 0 {
@@ -254,6 +285,15 @@ fn start(p: &Value, folder: &Path, owner: Value, script: Option<String>) -> Resu
     std::thread::Builder::new()
         .name("studio-input".into())
         .spawn(move || {
+            #[cfg(windows)]
+            if startup.recv_timeout(Duration::from_secs(2)) == Ok(true)
+                && input
+                    .write_all(b"\x1b[1;1R")
+                    .and_then(|_| input.flush())
+                    .is_err()
+            {
+                return;
+            }
             while let Ok(bytes) = rx.recv() {
                 if input.write_all(&bytes).and_then(|_| input.flush()).is_err() {
                     break;
@@ -392,6 +432,18 @@ pub async fn handle(db: &SharedDb, p: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cursor_handshake_only_consumes_the_opening_query() {
+        let mut stream = &b"\x1b[6nhello\x1b[6n"[..];
+        assert_eq!(startup_prefix(&mut stream), b"\x1b[6n");
+        assert_eq!(stream, b"hello\x1b[6n");
+        for bytes in [b"\x1b[2Jhello".as_slice(), b"\x1b[", b"plain"] {
+            let mut rest = bytes;
+            let mut preserved = startup_prefix(&mut rest);
+            preserved.extend_from_slice(rest);
+            assert_eq!(preserved, bytes);
+        }
+    }
     #[test]
     fn tail_wrap_and_script_names() {
         let mut tail = Tail::default();

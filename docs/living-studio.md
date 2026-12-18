@@ -9,7 +9,7 @@ The numbers follow the proposal. Each item requires behaviour and evidence. A ch
 ### A. Edit in place
 
 - [x] 1. Lazy, syntax-highlighted editor with deliberate save.
-- [ ] 2. Open from task, diff, source citation and architecture in the correct folder.
+- [x] 2. Open from task, diff, source citation and architecture in the correct folder.
 - [x] 3. Split two files and keep independent selections and buffers.
 - [x] 4. On-demand language server diagnostics, completions and definition navigation.
 - [x] 5. Detect external edits and refuse stale saves without losing either version.
@@ -18,7 +18,7 @@ The numbers follow the proposal. Each item requires behaviour and evidence. A ch
 
 - [x] 6. Task-scoped live preview isolated from desktop IPC.
 - [x] 7. Pick a rendered element and open a verified source location, with explicit fallback.
-- [ ] 8. Prepare a reviewable instruction with element context and optional visual evidence.
+- [x] 8. Prepare a reviewable instruction with element context and optional visual evidence.
 - [x] 9. Desktop, tablet and phone viewport presets.
 - [x] 10. Compare before and after at matched sizes with a keyboard-operable slider.
 
@@ -59,20 +59,20 @@ The numbers follow the proposal. Each item requires behaviour and evidence. A ch
 - [x] 31. Unified search over files, symbols, tasks, decisions and transcripts.
 - [x] 32. Suggest relevant context for the selection without sending it automatically.
 - [x] 33. Surface affected components and tests as edits change.
-- [ ] 34. Brief returning users on what changed since their last visit.
+- [x] 34. Brief returning users on what changed since their last visit.
 - [x] 35. Restore per-task position, preview choices and live terminal context without replaying commands.
 
 ### H. Polish
 
 - [x] 36. Focus on a task and return to the same canvas position.
 - [x] 37. Keyboard movement between canvas, editor, preview and terminal.
-- [ ] 38. Release inactive services and verify the dormant canvas remains lazy.
-- [ ] 39. Validate compact through ultrawide layouts, including zoom.
-- [ ] 40. Verify keyboard access, focus, reduced motion, contrast and action feedback in both themes.
+- [x] 38. Release inactive services and verify the dormant canvas remains lazy.
+- [x] 39. Validate compact through ultrawide layouts, including zoom.
+- [x] 40. Verify keyboard access, focus, reduced motion, contrast and action feedback in both themes.
 
 ### I. Transparent recovery and focused context
 
-- [ ] 41. Restore supervisor connectivity automatically. Preserve drafts, never restart after intentional shutdown, never replay a mutation.
+- [x] 41. Restore supervisor connectivity automatically. Preserve drafts, never restart after intentional shutdown, never replay a mutation.
 - [x] 42. Recover durable Muse hosts quietly across independent outages. Bound repeated failures, keep actionable interruptions and approvals visible, and retain diagnostic history.
 - [x] 43. Expand local Mnemara recall to current project decisions, source references and prior work. Respect intelligence settings, trust and project boundaries.
 - [x] 44. Deduplicate and budget optional context, disclose omissions, preview exact outgoing text and measure payload reduction without making extra model calls.
@@ -99,3 +99,23 @@ The numbers follow the proposal. Each item requires behaviour and evidence. A ch
 - The impact view uses saved imports, marks likely tests and follows reverse dependencies from the current file and edited buffers. From a terminal frame, open the file and choose Impact. Dynamic imports may be absent. Studio restores layout and addresses in the running app. It never restarts commands or navigates on return without user action.
 - The preview can reload and check a specific phrase. An isolated world returns just the comparison. A missing or incomplete document remains inconclusive. The isolated Chrome test passed both the expected text and a quote-containing literal. A matching text check establishes only that condition.
 - The supervised lifecycle test passed recovery after a host kill and supervisor restart with a controlled Muse provider. It checks a cleared failure budget, a single command record and no replay of the previously approved tool. Supply-chain checks found no npm vulnerabilities and checked 878 Rust crates with the existing reviewed warnings.
+
+## Integrated acceptance
+
+- In the isolated macOS arm64 debug app using the built UI and a controlled Muse provider, opened Studio from the inspector, searched for a project term, selected a decision and a symbol, previewed 198 bytes of context and handed them to the composer without sending. Returned to the file, followed an import into a split editor, started a shell, inspected its resources, stopped it and closed the isolated fixture. The installed workspace was left running.
+- Verified the Architecture citation opens line 4 in Studio, before returning to the map. Reviewed folder forwarding on workspace and diff entry points. The preview test stages a JPEG in the composer. The return test changes a file between visits and checks the notice. Editor code stays unloaded before first use. The terminal log retains 128 KiB, sessions expire after 90 seconds without a client and renderer inactivity is bounded to 20 seconds.
+- Checked 390 through 2560 CSS pixels including the 720 by 450 layout equivalent of a 1440 by 900 window at 200% zoom. The compact split uncovered an inaccessible editor scroll region. Explicit keyboard focus on the editor fixed it and the axe test passed. The compact draft action stays in view. Light and dark, keyboard and reduced-motion checks use controlled fixtures.
+- The bridge workflow checks recovery after two missed reads and one actionable notice after sustained failure. Shutdown remains intentional. A failed status read after a command acknowledgement does not change the command outcome.
+
+### Final review
+
+- Project search explains scope and omissions. Implementation names belong in developer documentation and diagnostic reports. The draft preview retains exact reference text and size, including the instruction to treat excerpts as data.
+- Review covered bounded recovery after long interruptions, intentional exit, changed files, folder switches, keyboard focus, shared control and partial search results. The session journal remains authoritative for approvals and command receipts. No retry path resends a user command.
+
+### Remaining review gates
+
+- [x] Independent Neon integration and polish reviews. Hardened search against stale files and notebook changes, isolated split editor checks, improved overwrite confirmation, and continued recovery with capped backoff.
+- [ ] Recheck the Windows terminal in the packaged application after handling the initial cursor query. The fixture now reads a unique value from the project rather than matching terminal echo.
+- [ ] Full local CI at the reviewed revision and hosted macOS, Windows and Linux checks.
+- [x] Native Linux visual inspection. On an isolated Linux arm64 desktop, opened Studio from the command palette, edited and saved a source file, followed an import via Impact, and checked the split view and terminal controls.
+- [ ] Native Windows visual inspection. Hosted builds and packaged fixtures do not exercise every desktop interaction.

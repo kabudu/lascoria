@@ -23,6 +23,7 @@ type Props = {
   url: string;
   remember: (url: string) => void;
   open: (path: string, line: number) => void;
+  busy: boolean;
   draft: (text: string, file?: File) => void;
   sources: string[];
   writable: boolean;
@@ -43,6 +44,7 @@ export default function Preview({
   url,
   remember,
   open,
+  busy: editorBusy,
   draft,
   dirty,
   close,
@@ -249,7 +251,7 @@ export default function Preview({
                 divide(50);
               }}
             >
-              {before ? 'End comparison' : 'Keep before'}
+              {before ? 'End comparison' : 'Compare changes'}
             </button>
             <button disabled={waiting} onClick={() => void read(undefined, true)}>
               Recheck
@@ -409,7 +411,7 @@ export default function Preview({
                 {include ? 'Screenshot included' : 'Include screenshot'}
               </button>
               <button
-                disabled={!note.trim() || dirty || waiting || (!!overlay && include)}
+                disabled={editorBusy || !note.trim() || dirty || waiting || (!!overlay && include)}
                 className="primary"
                 onClick={() =>
                   draft(

@@ -394,9 +394,7 @@ test('browser verification captures before launch, then routes a native browser 
   endedLinks = 0;
   await sharedPreview.getByText('Check a shared preview', { exact: true }).click();
   await page.getByText('Verify in browser', { exact: true }).click();
-  await expect(
-    page.getByText(/This Muse host does not offer Computer Use for this session/),
-  ).toBeVisible();
+  await expect(page.getByText(/Computer Use is unavailable in this session/)).toBeVisible();
   await expect(
     page.getByRole('button', { name: 'Capture revision and open preview' }),
   ).toBeVisible();

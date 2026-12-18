@@ -18,7 +18,7 @@ for (const width of [1440, 640, 1024, 480]) {
         pid: 1,
         appVersion: '0.9.1',
         version: 'e1:1',
-        features: ['architecture', 'taskWorkspaces', 'livingWorkspace'],
+        features: ['architecture', 'taskWorkspaces', 'livingWorkspace', 'livingStudio'],
         commands: [],
         sessions: [
           {
@@ -65,6 +65,11 @@ for (const width of [1440, 640, 1024, 480]) {
           if (c === 'open_in_editor') {
             probe.opened = a;
             return;
+          }
+          if (a?.operation === 'studio/edit') {
+            if (a.params.path !== 'ui/session.tsx' || a.params.sessionId !== 's1')
+              throw Error('Wrong Studio scope');
+            return { revision: 'abc', text: 'one\ntwo\nthree\nfour' };
           }
           if (a?.operation === 'architecture/read') probe.reads++;
           if (c === 'connect_supervisor' || a?.operation === 'status') return probe.status;
@@ -447,6 +452,10 @@ for (const width of [1440, 640, 1024, 480]) {
       return;
     }
     await page.getByText('Muse references · 1').click();
+    await page.getByRole('button', { name: 'Open line 4 in Studio' }).click();
+    const studio = page.getByRole('dialog', { name: 'Living Studio' });
+    await expect(studio.getByText('Line 4', { exact: true })).toBeVisible();
+    await studio.getByRole('button', { name: /Back/ }).click();
     await page.getByRole('button', { name: 'Trace ui/session.tsx:4' }).click();
     await expect(page.getByRole('button', { name: /Trace .*999|Trace .*escape/ })).toHaveCount(0);
     await page.getByText('Muse references · 1').click();

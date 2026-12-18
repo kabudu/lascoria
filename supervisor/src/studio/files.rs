@@ -62,6 +62,11 @@ pub async fn visible(root: &Path, path: &str) -> Result<()> {
     Ok(())
 }
 pub fn read(folder: &Path, path: &str) -> Result<Snapshot> {
+    read_bounded(folder, path, LIMIT)
+}
+
+pub(crate) fn read_bounded(folder: &Path, path: &str, remaining: usize) -> Result<Snapshot> {
+    let limit = remaining.min(LIMIT);
     validate(path)?;
     let root = fs::canonicalize(folder)?;
     let target = root.join(path);
@@ -81,10 +86,14 @@ pub fn read(folder: &Path, path: &str) -> Result<Snapshot> {
         lascoria_runtime::platform::single_link(&f)?,
         "Linked files cannot be edited"
     );
-    let mut data = Vec::new();
-    f.take(LIMIT as u64 + 1).read_to_end(&mut data)?;
     ensure!(
-        data.len() <= LIMIT && !data.contains(&0),
+        meta.len() <= limit as u64,
+        "Choose a text file up to 512 KiB"
+    );
+    let mut data = Vec::new();
+    f.take(limit as u64 + 1).read_to_end(&mut data)?;
+    ensure!(
+        data.len() <= limit && !data.contains(&0),
         "Choose a text file up to 512 KiB"
     );
     let mut hash = Sha256::new();

@@ -65,7 +65,7 @@ test('a task that could not reach the model says to check the connection', async
     };
   });
   await page.goto('/');
-  const failure = page.getByRole('region', { name: 'Native task failure' });
+  const failure = page.getByRole('region', { name: 'Task failure' });
   await expect(failure.getByText('Muse could not reach the model')).toBeVisible();
   await expect(failure).toContainText('Check your internet connection');
   await expect(failure.getByText(/transport error/)).toBeHidden();

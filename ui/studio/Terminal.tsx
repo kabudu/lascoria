@@ -204,7 +204,7 @@ export default function Terminal({ scope, task, folder, visible, open, preview }
                           (r.cpuMillis / 1000).toFixed(2) +
                           ' CPU seconds · ' +
                           r.processes +
-                          ' processes',
+                          (r.processes === 1 ? ' process' : ' processes'),
                       ),
                     )
                     .catch(report)

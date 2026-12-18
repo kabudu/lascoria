@@ -383,9 +383,8 @@ export function Permissions({
               Review approval change
             </button>
             <p className="setting-help">
-              Changing a profile or review policy does not revoke existing saved allowances.
-              Persistent rules must be reviewed in Muse; this protocol does not expose a
-              rule-removal command.
+              Changing these settings keeps your saved permissions. Review or remove those
+              permissions in Muse.
             </p>
           </details>
           <section className="setting-card">
@@ -422,7 +421,7 @@ export function Permissions({
           <p className="setting-help">
             {session.state.permissionProbe.currentBoundary
               ? 'Observed under the current permission snapshot.'
-              : 'Historical result. Permissions or the host have changed since this check.'}{' '}
+              : 'Permissions changed or Muse restarted after this check. Run it again for a current result.'}{' '}
             These observations concern this command and its disposable loopback port, not every
             process or development port.
           </p>
@@ -456,9 +455,8 @@ export function Permissions({
             </dl>
           ) : (
             <p role="status">
-              No matching completed native probe output is available. A model summary, changed
-              command, escalated tool or truncated output does not establish the result. Inspect the
-              capability-check task in Transcript.
+              Lascoria couldn’t verify the exact command and its full output. Review the capability
+              check in Transcript.
             </p>
           )}
         </section>

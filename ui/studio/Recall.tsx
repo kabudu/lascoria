@@ -11,6 +11,7 @@ type Props = {
   open: (path: string, line?: number) => void;
   close: () => void;
   dirty: boolean;
+  busy: boolean;
   draft: (text: string) => void;
 };
 export default function RecallPanel({
@@ -21,6 +22,7 @@ export default function RecallPanel({
   open,
   close,
   dirty,
+  busy: editorBusy,
   draft,
 }: Props) {
   const [query, search] = useState(initial);
@@ -31,6 +33,7 @@ export default function RecallPanel({
   const [note, write] = useState('');
   const [budget, limit] = useState(2400);
   const noteId = useId();
+  const budgetId = useId();
   const sequence = useRef(0);
   const result = pack(note, selected, budget, existing);
   async function prepare() {
@@ -90,7 +93,7 @@ export default function RecallPanel({
     }
   }
   useEffect(() => {
-    if (initial) void find();
+    if (/[\p{L}\p{N}]{2,}/u.test(initial)) void find();
     return () => {
       sequence.current++;
     };
@@ -127,8 +130,8 @@ export default function RecallPanel({
       {reply && (
         <>
           <small aria-live="polite">
-            {reply.partial ? 'Partial results · ' : ''}Ranked locally by Mnemara · Current folder
-            and recent session messages. Source search samples up to 128 tracked files.
+            {reply.partial ? 'Partial results · ' : ''}Search covers project decisions, up to 128
+            tracked files in this folder and recent messages in this session.
           </small>
           {reply.impact.length > 0 && (
             <details>
@@ -187,33 +190,40 @@ export default function RecallPanel({
                 onChange={(e) => write(e.target.value)}
               />
               <div>
+                <label htmlFor={budgetId}>Context size</label>
                 <select
+                  id={budgetId}
                   disabled={pending}
-                  aria-label="Context size"
                   value={budget}
                   onChange={(e) => limit(Number(e.target.value))}
                 >
-                  <option value="1200">Brief · 1.2 kB</option>
-                  <option value="2400">Focused · 2.4 kB</option>
-                  <option value="6000">Detailed · 6 kB</option>
+                  <option value="1200">Brief</option>
+                  <option value="2400">Focused</option>
+                  <option value="6000">Detailed</option>
                 </select>
                 <small aria-live="polite">
-                  {result.added} bytes of context · {result.omitted} over budget · {result.repeated}{' '}
-                  duplicates
+                  {selected.length - result.omitted - result.repeated} of {selected.length} included
+                  {result.omitted > 0 && ' · ' + result.omitted + ' didn’t fit'}
+                  {result.repeated > 0 && ' · ' + result.repeated + ' already included'}
                 </small>
               </div>
               <details>
                 <summary>Preview draft</summary>
+                <small>
+                  References use {result.added.toLocaleString()} of {budget.toLocaleString()} bytes
+                </small>
                 <pre>{result.text}</pre>
               </details>
-              {dirty && <small>Save or discard edits before returning to the draft.</small>}
-              <button
-                className="primary"
-                disabled={pending || dirty || !note.trim() || !result.added}
-                onClick={() => void prepare()}
-              >
-                Add to draft
-              </button>
+              <div className="studio-submit">
+                {dirty && <small>Save or discard edits before returning to the draft.</small>}
+                <button
+                  className="primary"
+                  disabled={editorBusy || pending || dirty || !note.trim() || !result.added}
+                  onClick={() => void prepare()}
+                >
+                  Add to draft
+                </button>
+              </div>
             </>
           )}
         </>

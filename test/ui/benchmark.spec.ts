@@ -204,9 +204,7 @@ test('Stage C synthetic projection benchmark: 10 sessions, 50 nodes, paged 10000
     await page.getByLabel('Workspace menu', { exact: true }).click();
     await page.getByRole('button', { name: 'New session', exact: true }).click();
     await expect(page.getByLabel('Model', { exact: true })).toBeDisabled();
-    await expect(
-      page.getByText('This supervisor predates model selection.', { exact: false }),
-    ).toBeVisible();
+    await expect(page.getByText('Model selection is unavailable.', { exact: false })).toBeVisible();
     await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
     status.sessions[0].state.current = false;
     status.sessions[0].lifecycle = 'interrupted';
@@ -217,11 +215,11 @@ test('Stage C synthetic projection benchmark: 10 sessions, 50 nodes, paged 10000
       attentionPanel.getByRole('button', { name: /Execution state unavailable/ }),
     ).toBeVisible();
     await expect(
-      attentionPanel.getByRole('button', { name: /Runtime interruption: crash/ }),
+      attentionPanel.getByRole('button', { name: /Session stopped unexpectedly/ }),
     ).toHaveCount(0);
-    await attentionPanel.locator('summary').filter({ hasText: 'Runtime history' }).click();
+    await attentionPanel.locator('summary').filter({ hasText: 'Past interruptions' }).click();
     await expect(
-      attentionPanel.getByRole('button', { name: /Runtime interruption: crash/ }),
+      attentionPanel.getByRole('button', { name: /Session stopped unexpectedly/ }),
     ).toBeVisible();
   } finally {
     clearInterval(timer);

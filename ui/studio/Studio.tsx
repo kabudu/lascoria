@@ -75,6 +75,10 @@ export default function Studio({ session, target, close, append, draft }: Props)
   const doc = docs[active];
   const [memory, recall] = useState(false);
   function handoff(text: string, file?: File) {
+    if (gate.current) {
+      setNotice('Wait for the file operation to finish, then add to your draft.');
+      return;
+    }
     if (draft.length + text.length + 2 > 16000) {
       setError('Your draft is nearly full. Shorten the selection or the existing draft.');
       return;
@@ -82,7 +86,7 @@ export default function Studio({ session, target, close, append, draft }: Props)
     void finish(() => {
       append(text, file);
       close();
-    });
+    }, true);
   }
   const [connections, connect] = useState(false);
   const sameFolder = prior?.folderId === folderId;
@@ -128,7 +132,15 @@ export default function Studio({ session, target, close, append, draft }: Props)
   const epoch = useRef(0);
   const keep = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (leaving) keep.current?.focus();
+    if (!leaving || !dialog.current) return;
+    const others = Array.from(
+      dialog.current.querySelectorAll<HTMLElement>(':scope > :not([role=alertdialog])'),
+    );
+    for (const child of others) child.inert = true;
+    keep.current?.focus();
+    return () => {
+      for (const child of others) child.inert = false;
+    };
   }, [leaving]);
   const search = useRef<HTMLInputElement>(null);
   const writable =
@@ -163,11 +175,11 @@ export default function Studio({ session, target, close, append, draft }: Props)
     await edit(scope, 'release', { lease: d.lease });
     patch(d.path, { lease: undefined });
   }
-  async function finish(next: () => void) {
+  async function finish(next: () => void, handBack = false) {
     await run(async () => {
       for (const d of docs) {
-        if (next === close) await release(d).catch(() => {});
-        else await release(d);
+        if (handBack) await release(d);
+        else await release(d).catch(() => {});
       }
       next();
     });
@@ -186,12 +198,12 @@ export default function Studio({ session, target, close, append, draft }: Props)
       setActive(index);
       pick(false);
       const editor = views.current.get(path);
-      if (editor && line > 1)
+      if (editor && line >= 1)
         editor.dispatch({
           selection: { anchor: editor.state.doc.line(Math.min(line, editor.state.doc.lines)).from },
           scrollIntoView: true,
         });
-      editor?.focus();
+      requestAnimationFrame(() => views.current.get(path)?.focus());
       return;
     }
     if (!split && doc && doc.base !== doc.text) {
@@ -215,16 +227,24 @@ export default function Studio({ session, target, close, append, draft }: Props)
   useEffect(() => {
     mounted.current = true;
     if (!dialog.current?.open) dialog.current?.showModal();
-    const initial = target.path ? [{ path: target.path, line: target.line }] : (prior?.files ?? []);
+    const initial = target.path
+      ? [{ path: target.path, line: target.line }]
+      : sameFolder
+        ? (prior?.files ?? [])
+        : [];
     if (initial.length)
       void run(async () => {
-        const restored = await Promise.all(
+        const results = await Promise.allSettled(
           initial.map(async (loc) => {
             const snap = await edit<Snapshot>(scope, 'open', { path: loc.path });
             return { ...snap, path: loc.path, base: snap.text, line: loc.line ?? 1 };
           }),
         );
         if (mounted.current) {
+          const restored = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+          const failed = results.find((r) => r.status === 'rejected');
+          if (failed) setError(message(failed.reason));
+          if (!restored.length) return;
           const updated = restored.filter(
             (d) =>
               prior?.folderId === scope.folderId &&
@@ -280,33 +300,40 @@ export default function Studio({ session, target, close, append, draft }: Props)
     };
   }, [scope, query, picking]);
   useEffect(() => {
-    let checking = false;
+    let checking = false,
+      cancelled = false;
     async function check() {
       if (checking || gate.current || document.hidden) return;
       checking = true;
       const version = epoch.current;
+      const current = () => !cancelled && version === epoch.current;
       try {
         for (const d of latest.current.docs) {
-          if (version !== epoch.current) return;
-          if (d.lease)
-            await edit(scope, 'renew', { path: d.path, lease: d.lease }).catch(
-              () => version === epoch.current && patch(d.path, { lease: undefined }),
-            );
-          const { revision } = await edit<Snapshot>(scope, 'check', { path: d.path });
-          if (revision !== d.revision && revision !== d.external?.revision) {
-            const external = await edit<Snapshot>(scope, 'open', { path: d.path });
-            if (version !== epoch.current) return;
-            setDocs((old) =>
-              old.map((current) =>
-                current.path === d.path && current.revision === d.revision
-                  ? { ...current, external }
-                  : current,
-              ),
-            );
+          try {
+            if (!current()) return;
+            if (d.lease)
+              await edit(scope, 'renew', { path: d.path, lease: d.lease }).catch((e) => {
+                if (current() && /expired|take control/i.test(message(e)))
+                  patch(d.path, { lease: undefined });
+              });
+            if (!current()) return;
+            const { revision } = await edit<Snapshot>(scope, 'check', { path: d.path });
+            if (!current()) return;
+            if (revision !== d.revision && revision !== d.external?.revision) {
+              const external = await edit<Snapshot>(scope, 'open', { path: d.path });
+              if (!current()) return;
+              setDocs((old) =>
+                old.map((current) =>
+                  current.path === d.path && current.revision === d.revision
+                    ? { ...current, external }
+                    : current,
+                ),
+              );
+            }
+          } catch (e) {
+            if (current()) setError(message(e));
           }
         }
-      } catch (e) {
-        setError(message(e));
       } finally {
         checking = false;
       }
@@ -315,6 +342,7 @@ export default function Studio({ session, target, close, append, draft }: Props)
     window.addEventListener('focus', check);
     document.addEventListener('visibilitychange', check);
     return () => {
+      cancelled = true;
       clearInterval(timer);
       window.removeEventListener('focus', check);
       document.removeEventListener('visibilitychange', check);
@@ -341,7 +369,13 @@ export default function Studio({ session, target, close, append, draft }: Props)
       if (/expired|take control/i.test(message(e))) patch(doc.path, { lease: undefined });
       throw e;
     });
-    patch(doc.path, { base: doc.text, revision: saved.revision, saved: true, external: undefined });
+    patch(doc.path, {
+      base: doc.text,
+      revision: saved.revision,
+      saved: true,
+      replaceOnSave: false,
+      external: undefined,
+    });
     setNotice('Saved in ' + doc.path);
   }
   const canSave = doc?.lease && writable && !doc.external && doc.base !== doc.text;
@@ -374,7 +408,7 @@ export default function Studio({ session, target, close, append, draft }: Props)
       aria-label="Living Studio"
       onKeyDownCapture={(e) => {
         if (
-          (e.target as HTMLElement).closest('.studio-xterm') ||
+          (e.target as HTMLElement).closest('.studio-xterm,select') ||
           e.key !== 'Escape' ||
           dialog.current?.querySelector('.cm-tooltip-autocomplete,.cm-panel')
         )
@@ -385,8 +419,12 @@ export default function Studio({ session, target, close, append, draft }: Props)
       }}
       onCancel={(e) => {
         e.preventDefault();
-        if (leaving) leave(false);
-        else if (memory) recall(false);
+        if (dialog.current?.querySelector('.studio-xterm :focus')) return;
+        if (leaving) {
+          leave(false);
+          requestAnimationFrame(() => views.current.get(doc?.path)?.focus());
+        } else if (memory) recall(false);
+        else if (inspect) analyze(false);
         else if (connections) connect(false);
         else if (preview) viewPage(false);
         else if (terminal) toggle(false);
@@ -396,6 +434,7 @@ export default function Studio({ session, target, close, append, draft }: Props)
         else exit();
       }}
       onKeyDown={(e) => {
+        if (leaving) return;
         if ((e.ctrlKey || e.metaKey) && e.key === '`') {
           e.preventDefault();
           consoleView();
@@ -457,6 +496,12 @@ export default function Studio({ session, target, close, append, draft }: Props)
                 for (const d of docs) await release(d);
                 setDocs([]);
                 setActive(0);
+                selections.current.clear();
+                setInstruction('');
+                requestEdit(false);
+                reject([]);
+                recall(false);
+                analyze(false);
                 setFolder(id);
                 setPaths([]);
                 setQuery('');
@@ -472,9 +517,11 @@ export default function Studio({ session, target, close, append, draft }: Props)
             ))}
           </select>
         )}
-        <button className="quiet" aria-pressed={focus} onClick={() => setFocus(!focus)}>
-          {focus ? 'Show tools' : 'Focus'}
-        </button>
+        {!memory && !preview && (
+          <button className="quiet" aria-pressed={focus} onClick={() => setFocus(!focus)}>
+            {focus ? 'Show tools' : 'Hide tools'}
+          </button>
+        )}
       </header>
       {error && (
         <div className="studio-alert" role="alert">
@@ -525,7 +572,7 @@ export default function Studio({ session, target, close, append, draft }: Props)
           >
             Preview
           </button>
-          {doc && (
+          {doc && !memory && (
             <>
               {/\.[cm]?[jt]sx?$/i.test(doc.path) && (
                 <button aria-expanded={inspect} onClick={() => analyze(!inspect)}>
@@ -569,7 +616,7 @@ export default function Studio({ session, target, close, append, draft }: Props)
                     disabled={busy || !canSave}
                     onClick={() => void run(write)}
                   >
-                    Save
+                    {doc.replaceOnSave ? 'Save and replace' : 'Save'}
                   </button>
                 </>
               ) : (
@@ -597,11 +644,17 @@ export default function Studio({ session, target, close, append, draft }: Props)
           focus={doc?.path}
           existing={draft}
           open={(path, line) => {
+            if (gate.current) return;
+            if (doc && doc.text !== doc.base && !docs.some((d) => d.path === path)) {
+              setError('Save this file before opening another.');
+              return;
+            }
             recall(false);
             open(path, line);
           }}
           close={() => recall(false)}
           dirty={dirty}
+          busy={busy}
           draft={handoff}
         />
       )}
@@ -687,10 +740,13 @@ export default function Studio({ session, target, close, append, draft }: Props)
                             base: d.external!.text,
                             external: undefined,
                             saved: false,
+                            replaceOnSave: false,
                           });
                         }}
                       >
-                        Use disk version
+                        {d.text !== d.base
+                          ? 'Discard my edits and use disk version'
+                          : 'Use disk version'}
                       </button>
                       {d.text !== d.base && (
                         <button
@@ -698,11 +754,12 @@ export default function Studio({ session, target, close, append, draft }: Props)
                             patch(d.path, {
                               revision: d.external!.revision,
                               base: d.external!.text,
+                              replaceOnSave: true,
                               external: undefined,
                             })
                           }
                         >
-                          Keep my edits for review
+                          Replace disk version on next save
                         </button>
                       )}
                     </details>
@@ -742,6 +799,7 @@ export default function Studio({ session, target, close, append, draft }: Props)
               open(path, line);
               if (matchMedia('(max-width:950px)').matches) viewPage(false);
             }}
+            busy={busy}
             draft={handoff}
           />
         )}

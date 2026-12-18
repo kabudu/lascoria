@@ -440,7 +440,12 @@ export function App() {
   // Images staged for each session's next task, and a remount key after they are sent.
   const [images, setImages] = useState<Record<string, { ready: string[]; preparing: boolean }>>({});
   const [imageEpoch, setImageEpoch] = useState<Record<string, number>>({});
-  const [imageDrop, setImageDrop] = useState<{ files: File[]; at: number; sessionId: string }>();
+  const [imageDrop, setImageDrop] = useState<{
+    files: File[];
+    at: number;
+    sessionId: string;
+    studio?: boolean;
+  }>();
   useEffect(() => {
     // Files dropped outside the composer must not navigate the app window to the file.
     const block = (event: DragEvent) => {
@@ -994,6 +999,7 @@ export function App() {
   const [transportLost, setTransportLost] = useState(false);
   const [outage, setOutage] = useState(false);
   const paused = useRef(false);
+  const [stopped, setStopped] = useState(false);
   const available =
     serviceReady &&
     !transportLost &&
@@ -1031,11 +1037,11 @@ export function App() {
       const order = ++snapshotRequest.current;
       acceptStatus(await connect(), order);
       serviceStoppedForUpdate.current = false;
-      setConnected(true);
       const saved = await request('presentation/get');
       if (dirty.current) {
         throw new Error('Unsaved layout retained. Save it before reconnecting.');
       }
+      setConnected(true);
       revision.current = saved.revision;
       latestPrefs.current = {
         theme: 'light',
@@ -1046,6 +1052,7 @@ export function App() {
       setPrefs(latestPrefs.current);
       loaded.current = true;
       paused.current = false;
+      setStopped(false);
       setTransportLost(false);
       setOutage(false);
       setServiceReady(true);
@@ -1066,7 +1073,10 @@ export function App() {
       cancelled || paused.current || handoverPending.current || serviceStoppedForUpdate.current;
     async function poll() {
       try {
-        if (suspended()) return;
+        if (suspended()) {
+          failures = 0;
+          return;
+        }
         if (!loaded.current) {
           if (!(await boot(true))) throw new Error('Startup unavailable');
           failures = 0;
@@ -1075,7 +1085,7 @@ export function App() {
         const order = ++snapshotRequest.current;
         // Read-only reconciliation. Never resubmit a turn or an approval.
         const value =
-          failures === 2 || failures === 3
+          failures >= 2
             ? await connect()
             : await request<StatusReply>(
                 'status',
@@ -1098,7 +1108,13 @@ export function App() {
         if (!cancelled)
           timer = setTimeout(
             poll,
-            failures === 1 ? 250 : failures === 2 ? 550 : failures >= 4 ? 3000 : 1000,
+            failures === 1
+              ? 250
+              : failures === 2
+                ? 550
+                : failures >= 4
+                  ? Math.min(30000, 3000 * 2 ** Math.min(4, failures - 4))
+                  : 1000,
           );
       }
     }
@@ -1116,11 +1132,14 @@ export function App() {
     try {
       const order = ++snapshotRequest.current;
       acceptStatus(await connect(), order);
+      serviceStoppedForUpdate.current = false;
       paused.current = false;
+      setStopped(false);
       setConnected(true);
       setTransportLost(false);
       setOutage(false);
     } catch {
+      setConnected(false);
       setOutage(true);
     }
   }
@@ -1303,8 +1322,12 @@ export function App() {
     paused.current = true;
     try {
       await request('stop', { sessions: fresh.sessions.map((s) => s.id) });
+      setConnected(false);
+      setStopped(true);
+      setOutage(false);
     } catch (e) {
       paused.current = false;
+      setStopped(false);
       throw e;
     }
   }
@@ -2386,7 +2409,13 @@ export function App() {
             close={() => setStudio(undefined)}
             append={(text, file) => {
               appendToComposer(text);
-              if (file) setImageDrop({ files: [file], at: Date.now(), sessionId: session.id });
+              if (file)
+                setImageDrop({
+                  files: [file],
+                  at: Date.now(),
+                  sessionId: session.id,
+                  studio: true,
+                });
             }}
           />
         </Suspense>
@@ -2497,7 +2526,11 @@ export function App() {
               {menuUsage ? `Weekly ${menuUsage.weeklyRemaining}% left` : 'Weekly usage unknown'}
             </button>
           )}
-          {paused.current && !connected && <span className="connection">Paused</span>}
+          {stopped && !connected && (
+            <button className="quiet" onClick={() => void reconnect()}>
+              Resume sessions
+            </button>
+          )}
           <button
             className="account-status"
             onClick={() => {
@@ -2644,7 +2677,7 @@ export function App() {
                 title={
                   status.features?.includes('diagnostics')
                     ? 'Local performance report'
-                    : 'Restart the supervisor to enable diagnostics'
+                    : 'Restart Lascoria to enable diagnostics'
                 }
                 onClick={async () => {
                   setDiagnosticReport('Loading diagnostics...');
@@ -2816,7 +2849,7 @@ export function App() {
                     {queue.some(isHistoricalInterruption) && (
                       <details className="attention-history">
                         <summary>
-                          Runtime history{' '}
+                          Past interruptions{' '}
                           <span>{queue.filter(isHistoricalInterruption).length}</span>
                         </summary>
                         {queue.filter(isHistoricalInterruption).map(renderAttention)}
@@ -2881,7 +2914,7 @@ export function App() {
                         <strong>{session.projectContext.name}</strong>
                         <p>
                           {session.projectContextReceipt?.status !== 'applied'
-                            ? 'Requested folders; native start not confirmed'
+                            ? 'Requested folders · Waiting for Muse to confirm'
                             : session.projectContextReceipt.appliedWith === 'turn'
                               ? 'Applied with a later task'
                               : 'Applied at session start'}{' '}
@@ -3124,7 +3157,7 @@ export function App() {
                       updatePrefs({ showRuntimeReminders: event.target.checked })
                     }
                   />
-                  <span>Runtime reminders</span>
+                  <span>Muse reminders</span>
                 </label>
                 <button
                   onClick={() =>
@@ -3150,7 +3183,11 @@ export function App() {
           {error && (
             <div className="banner error" role="alert">
               {error}
-              <button onClick={() => void boot()}>Reconnect</button>
+              {!connected && !outage ? (
+                <button onClick={() => void reconnect()}>Try again</button>
+              ) : (
+                <button onClick={() => setError('')}>Dismiss</button>
+              )}
             </div>
           )}
           {editorError && (
@@ -3799,14 +3836,14 @@ export function App() {
                           <details className="inspection-note">
                             <summary>About inspection</summary>
                             <p className="muted">
-                              Inspection acknowledgement is presentation state. Verification and
-                              acceptance use evidence.
+                              Marking a task as inspected clears its reminder. Verify and accept the
+                              work separately.
                             </p>
                           </details>
                         </div>
                       )}
                     {task?.error && (
-                      <section className="revision-badge stale" aria-label="Native task failure">
+                      <section className="revision-badge stale" aria-label="Task failure">
                         <strong>{taskFailure(task.error).title}</strong>
                         <span>{taskFailure(task.error).action}</span>
                         <details>
@@ -4128,13 +4165,12 @@ export function App() {
                       <>
                         {task?.nativeChild && (
                           <section className="decision">
-                            <h3>Native workflow child</h3>
-                            <pre>{text(task.nativeChild)}</pre>
-                            <p className="muted">
-                              The runtime supplies this child's identity, attempt, outcome and
-                              result reference. It does not supply a child-session transcript ID on
-                              this workflow envelope.
-                            </p>
+                            <h3>Workflow step</h3>
+                            <details>
+                              <summary>Step details</summary>
+                              <pre>{text(task.nativeChild)}</pre>
+                            </details>
+                            <p className="muted">This step has no separate transcript.</p>
                           </section>
                         )}
                         <DecisionPanels
@@ -4210,10 +4246,7 @@ export function App() {
                           >
                             <header>
                               <strong>
-                                {item.tool ??
-                                  itemLabels[item.kind] ??
-                                  item.kind ??
-                                  'Native activity'}
+                                {item.tool ?? itemLabels[item.kind] ?? item.kind ?? 'Activity'}
                               </strong>
                               <small>
                                 {item.status === 'completed'
@@ -4275,16 +4308,13 @@ export function App() {
                               <pre>
                                 {text(
                                   session.state.itemProvenance?.[item.itemId] ??
-                                    'Source cursor and event range unavailable',
+                                    'No additional message details available',
                                 )}
                               </pre>
                             </details>
                             {item.kind === 'workflow' && item.finalSummary && (
-                              <section
-                                className="revision-badge"
-                                aria-label="Native workflow outcome"
-                              >
-                                <strong>Native workflow outcome</strong>
+                              <section className="revision-badge" aria-label="Workflow result">
+                                <strong>Workflow result</strong>
                                 <pre>{workflowSummary(item.finalSummary)}</pre>
                                 <small>
                                   This is a returned summary, not independently verified evidence.
@@ -4415,7 +4445,7 @@ export function App() {
                             <p className="muted">
                               {task?.browserCheck
                                 ? 'Use this check’s observed result. Verify separately that the preview serves the saved revision.'
-                                : 'Records below are user attestations tied to a native source item.'}
+                                : 'Each record links your assessment to an item in the transcript.'}
                             </p>
                             {status.features?.includes('browserEvidence') &&
                               task?.browserCheck?.artifactId === artifact.id &&
@@ -4674,7 +4704,7 @@ export function App() {
                   )}
                   <div className="command-area">
                     <details>
-                      <summary>Runtime and interruption history</summary>
+                      <summary>Session history and interruptions</summary>
                       <pre>
                         {text({
                           generation: session.generation,
@@ -5483,9 +5513,9 @@ export function App() {
         {modal === 'diagnostics' && (
           <>
             <p className="muted">
-              Bounded process-local timings. Navigation measures React commit, not display paint.
-              IPC includes transport and queue time. SDK RSS excludes Muse; sessions sharing a
-              process ID share that memory.
+              Navigation timings stop when the interface updates, before it appears on screen.
+              Request times include queueing. Memory figures exclude Muse itself. Count each process
+              only once across sessions.
             </p>
             <label>
               Diagnostic report
@@ -5624,7 +5654,7 @@ export function App() {
                 <p className="muted">
                   {status.features?.includes('taskWorkspaces')
                     ? 'The isolated task starts from committed files. Existing uncommitted changes stay in the original checkout.'
-                    : 'This supervisor does not support isolated tasks. Restart it to enable them; this session will use the existing checkout directly.'}
+                    : 'Isolated tasks are unavailable. This session will use your current working folder.'}
                 </p>
                 <label htmlFor="session-model">Model</label>
                 <select
@@ -5637,8 +5667,7 @@ export function App() {
                 </select>
                 {!status.features?.includes('modelSelection') && (
                   <p className="muted">
-                    This supervisor predates model selection. Restart it to enable explicit model
-                    choices; existing sessions keep their routes.
+                    Model selection is unavailable. This session will use the default model.
                   </p>
                 )}
                 {status.features?.includes('sessionPermissions') && (
@@ -5667,10 +5696,8 @@ export function App() {
                   />
                 </label>
                 <p className="muted">
-                  The default follows Muse's catalog. Explicit models require provider access;
-                  failures remain visible. Model selection applies to this new session. Muse
-                  controls tool permissions. Closing this window leaves the supervisor and sessions
-                  running.
+                  This choice applies to the new session only. Choose a model included in your plan
+                  or leave it to Muse.
                 </p>
               </div>
               <div className="start-session-actions">
@@ -5991,7 +6018,7 @@ function StoredOutput({
   }
   return (
     <details>
-      <summary>Stored {item.patchRef ? 'native patch' : 'full output'}</summary>
+      <summary>Stored {item.patchRef ? 'original patch' : 'full output'}</summary>
       <p className="muted">
         {ref.mediaType} · {ref.byteLen} bytes
       </p>
@@ -6362,7 +6389,7 @@ function EvidenceForm({
         </select>
       </label>
       <label>
-        Native source item
+        Transcript item
         <select name="source" required>
           {sources.map((i) => (
             <option key={i.itemId} value={i.itemId}>

@@ -16,6 +16,7 @@ export type DocumentState = Snapshot & {
   line: number;
   cursor?: number;
   saved?: boolean;
+  replaceOnSave?: boolean;
   reload?: number;
 };
 export function scopeFor(session: SessionRow, folderId?: string): Scope {

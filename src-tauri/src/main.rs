@@ -274,7 +274,7 @@ async fn supervisor_request(operation: String, params: Value, id: String) -> Res
         return Err("Approve the click using the linked Browser card".into());
     }
     if operation.starts_with("computer/") {
-        return Err("Use the native Computer Use controls".into());
+        return Err("Open Computer Use in Lascoria".into());
     }
     if matches!(
         operation.as_str(),
@@ -340,7 +340,7 @@ async fn connect_supervisor(app: tauri::AppHandle) -> Result<Value, String> {
         .join("runtime");
     let binary = resources.join(lascoria_runtime::executable("constellation-supervisor"));
     if !binary.is_file() {
-        return Err("Installed Lascoria runtime is missing. Reinstall Lascoria or rebuild the runtime bundle.".into());
+        return Err("Some app files are missing. Reinstall Lascoria.".into());
     }
     let mut cmd = std::process::Command::new(binary);
     // Binds supervisor control to this executable (security finding F1).
@@ -390,7 +390,7 @@ async fn connect_supervisor(app: tauri::AppHandle) -> Result<Value, String> {
         .unwrap_or(0);
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("Could not start the installed supervisor: {e}"))?;
+        .map_err(|e| format!("Lascoria couldn’t start your workspace: {e}"))?;
     std::thread::spawn(move || {
         let _ = child.wait();
     });

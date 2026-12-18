@@ -174,8 +174,8 @@ export function SessionRelay({
                 </p>
                 <p>
                   Trust lets Muse load this folder’s hooks, skills and MCP servers, which can run
-                  code or open connections. This restarts only this idle session’s Muse host. Peer
-                  messaging still requires a separate permission.
+                  code or open connections. Only this idle session restarts. Peer messaging still
+                  requires a separate permission.
                 </p>
                 {!session.state.relayWorkspaceTrusted && !hasCheckpoint && (
                   <p>Finish one task in this session before restarting Muse.</p>
@@ -238,9 +238,7 @@ export function SessionRelay({
           Refresh messages
         </button>
       </div>
-      {peer && connection && !draftsEnabled && (
-        <p>Reconnect with the current Lascoria runtime to compose saved messages.</p>
-      )}
+      {peer && connection && !draftsEnabled && <p>Restart Lascoria to compose saved messages.</p>}
       {peer && connection && draftsEnabled && (
         <form
           onSubmit={(e) => {

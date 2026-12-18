@@ -273,8 +273,8 @@ export function ProjectStart({
         )}
         <p className="muted">
           Your first folder is the default working folder. Add folders with Browse, by typing a
-          path, or by dropping them here from your file manager. Muse receives every folder through
-          its native workspace context. Adding folders does not approve tool permissions.
+          path, or by dropping them here from your file manager. Muse can use all the folders you
+          add. Adding folders does not approve tool permissions.
         </p>
         <ol className="project-folders">
           {project.folders.map((folder, index) => (

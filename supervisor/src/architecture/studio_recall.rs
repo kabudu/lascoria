@@ -9,7 +9,7 @@ use std::{collections::HashSet, path::Path};
 fn terms(query: &str) -> Vec<String> {
     query
         .split(|c: char| !c.is_alphanumeric())
-        .filter(|s| s.len() > 1)
+        .filter(|s| s.chars().nth(1).is_some())
         .take(8)
         .map(str::to_lowercase)
         .collect()
@@ -59,29 +59,24 @@ fn references(root: &Path, map: &Value, query: &str, focus: &str) -> Result<Scan
             partial = true;
             continue;
         }
-        let title = path.replace(['/', '.', '-', '_'], " ");
-        let matched = relevant(&title, &words);
-        if matched {
-            candidates.push(json!({"kind":"File","path":path,"topic":title,"line":1,"note":path}));
-        }
         if inspected >= 128 || budget == 0 {
             partial = true;
             continue;
         }
         inspected += 1;
-        let Ok(file) = files::read(root, path) else {
+        let Ok(file) = files::read_bounded(root, path, budget) else {
             partial = true;
             continue;
         };
-        if file.text.len() > budget {
-            partial = true;
-            budget = 0;
-            continue;
-        }
-        budget -= file.text.len();
+        budget = budget.saturating_sub(file.text.len());
         if node["digest"] != source::fingerprint(file.text.as_bytes()) {
             partial = true;
             continue;
+        }
+        let title = path.replace(['/', '.', '-', '_'], " ");
+        let matched = relevant(&title, &words);
+        if matched {
+            candidates.push(json!({"kind":"File","path":path,"topic":title,"line":1,"note":path}));
         }
         for (n, line) in file
             .text
@@ -164,12 +159,36 @@ pub async fn recall(db: &SharedDb, p: &Value) -> Result<Value> {
         ensure!(check_scope(&guard, &input)? == row, "Project changed");
         let book = knowledge(&guard, &input)?;
         let local = super::memory(&guard, &input, false)?;
-        let history:String=guard.0.query_row("SELECT coalesce(json_extract(value,'$.state.items'),'[]') FROM sessions WHERE id=?1 AND json_extract(value,'$.generation')=?2",
-        rusqlite::params![p["sessionId"].as_str(),p["generation"].as_i64()],|r|r.get(0)).context("Session history unavailable")?;
+        // Return only message fields from the most recent projection window.
+        // In particular, do not materialise tool arguments, attachments or outputs.
+        let history: String = guard
+            .0
+            .query_row(
+                "WITH projection AS MATERIALIZED (
+             SELECT value, json_array_length(value,'$.state.items') AS total FROM sessions
+             WHERE id=?1 AND json_extract(value,'$.generation')=?2
+           ), recent AS MATERIALIZED (
+              SELECT i.value AS item
+              FROM projection s, json_each(s.value,'$.state.items') i
+              WHERE i.key>=s.total-151
+              ORDER BY i.key
+           )
+           SELECT json_group_array(json_object(
+             'kind',json_extract(item,'$.kind'),
+             'sourceSessionId',json_extract(item,'$.sourceSessionId'),
+             'turnId',json_extract(item,'$.turnId'),
+             'text',CASE WHEN json_extract(item,'$.kind') IN ('userMessage','agentMessage')
+                AND coalesce(json_extract(item,'$.sourceSessionId'),?1)=?1
+                THEN substr(json_extract(item,'$.text'),1,4096) END
+           )) FROM recent",
+                rusqlite::params![session, p["generation"].as_i64()],
+                |r| r.get(0),
+            )
+            .context("Session history unavailable")?;
         (book, history, local, super::memory_key(&row, &input)?)
     };
     let revision = local["revision"].clone();
-    let result = tokio::task::spawn_blocking(move || {
+    let (book, result) = tokio::task::spawn_blocking(move || {
         let Scan {
             mut candidates,
             impact,
@@ -253,7 +272,10 @@ pub async fn recall(db: &SharedDb, p: &Value) -> Result<Value> {
                 );
             }
         }
-        Ok::<_, anyhow::Error>(json!({"results":results,"impact":impact,"partial":partial}))
+        Ok::<_, anyhow::Error>((
+            book,
+            json!({"results":results,"impact":impact,"partial":partial}),
+        ))
     })
     .await??;
     let guard = db
@@ -264,12 +286,32 @@ pub async fn recall(db: &SharedDb, p: &Value) -> Result<Value> {
             && super::memory(&guard, &input, false)?["revision"] == revision,
         "Project changed"
     );
+    // Re-evaluate expiry and conflicts as well as explicit edits made during ranking.
+    let latest = knowledge(&guard, &input)?;
+    ensure!(
+        [
+            "revision",
+            "entries",
+            "settingsRevision",
+            "otherSettingsRevision"
+        ]
+        .iter()
+        .all(|field| latest[*field] == book[*field]),
+        "Project memory changed. Search again."
+    );
     Ok(result)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unverified_paths_do_not_become_search_results() -> Result<()> {
+        let map = json!({"nodes":[{"path":"missing-harbour.ts","digest":"stale"}]});
+        let scan = references(&std::env::temp_dir(), &map, "harbour", "")?;
+        assert!(scan.partial && scan.candidates.is_empty());
+        Ok(())
+    }
     #[test]
     fn excludes_other_sessions_and_tools() {
         for (kind, source, allow) in [

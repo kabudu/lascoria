@@ -795,6 +795,8 @@ test(
     await assert.rejects(op('start'));
     await assert.rejects(op('start', { script: 'dev:app', confirmed: true, revision: 'stale' }));
     await assert.rejects(op('start', { script: 'bad;run', confirmed: true, revision }));
+    const marker = randomUUID().slice(0, 12);
+    await writeFile(join(repos.app, 'studio-check.txt'), marker + '\n');
     const { handle } = await op('start', { confirmed: true });
     try {
       await assert.rejects(op('read', { task: 'different', handle }));
@@ -802,21 +804,25 @@ test(
       assert.ok((await op('resources', { handle })).processes >= 1);
       await op('input', {
         handle,
-        input:
-          process.platform === 'win32'
-            ? 'echo %CD%\\studio-marker\r'
-            : 'printf "%s%s\\n" studio- ready; pwd\r',
+        input: process.platform === 'win32' ? 'type studio-check.txt\r' : 'cat studio-check.txt\r',
       });
-      await until(
-        () => op('read', { handle }),
-        (r) => {
-          const output = Buffer.from(r.data, 'base64').toString();
-          return (
-            output.includes(repos.app) &&
-            output.includes(process.platform === 'win32' ? 'studio-marker' : 'studio-ready')
-          );
-        },
-      );
+      // Only the correct working directory can supply the unpredictable marker.
+      // Terminal echo alone cannot satisfy this check.
+      let last;
+      try {
+        await until(
+          () => op('read', { handle }),
+          (r) => {
+            last = r;
+            return Buffer.from(r.data, 'base64').toString().includes(marker);
+          },
+        );
+      } catch (error) {
+        throw new Error(
+          `Terminal did not read project marker (exit ${last?.exit ?? 'pending'}, ${last?.retained ?? 0} bytes)`,
+          { cause: error },
+        );
+      }
     } finally {
       await op('stop', { handle });
     }

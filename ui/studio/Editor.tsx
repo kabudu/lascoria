@@ -47,7 +47,11 @@ export default function Editor(props: Props) {
         lang.of([]),
         mode.current.of(modeOf(live.current.readonly)),
         EditorState.lineSeparator.of(eol),
-        EditorView.contentAttributes.of({ 'aria-label': file.path, spellcheck: 'false' }),
+        EditorView.contentAttributes.of({
+          'aria-label': file.path,
+          spellcheck: 'false',
+          tabindex: '0',
+        }),
         ...(document.documentElement.dataset.theme === 'dark' ? [oneDark] : []),
         EditorView.lineWrapping,
         EditorView.updateListener.of((u) => {

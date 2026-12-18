@@ -25,8 +25,8 @@ export function ArchiveSession({
         Archive <strong>{name}</strong>?
       </p>
       <p>
-        Stops this session’s Muse host and frees an active session slot. Your history, evidence,
-        files and commits stay available as read-only. No files are deleted.
+        Stops this session and frees a slot for another. Your history, evidence, files and commits
+        stay available as read-only. No files are deleted.
       </p>
       {active && (
         <p role="status">Wait for the current task to finish, or cancel it before archiving.</p>
