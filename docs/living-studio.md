@@ -118,7 +118,7 @@ The numbers follow the proposal. Each item requires behaviour and evidence. A ch
 ### Remaining review gates
 
 - [x] Independent Neon integration and polish reviews. Hardened search against stale files and notebook changes, isolated split editor checks, improved overwrite confirmation, and continued recovery with capped backoff.
-- [ ] Recheck the Windows terminal in the packaged application after handling the initial cursor query. The fixture now reads a unique value from the project rather than matching terminal echo.
-- [ ] Full local CI at the reviewed revision and hosted macOS, Windows and Linux checks.
+- [x] Rechecked the packaged Windows terminal at d4c6e5b after handling the initial cursor query. The fixture now reads a unique value from the project rather than matching terminal echo.
+- [x] Full local CI and hosted macOS, Windows and Linux checks passed at 8ca60e0. The draft PR records validation for subsequent commits.
 - [x] Native Linux visual inspection. On an isolated Linux arm64 desktop, opened Studio from the command palette, edited and saved a source file, followed an import via Impact, and checked the split view and terminal controls.
 - [ ] Native Windows visual inspection. Hosted builds and packaged fixtures do not exercise every desktop interaction.
