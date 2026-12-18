@@ -47,6 +47,7 @@ type Position = {
   last: string;
   at: number;
 };
+const compact = () => matchMedia('(max-width:950px), (max-height:600px)').matches;
 const positions = new Map<string, Position>();
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export default function Studio({ session, target, close, append, draft }: Props) {
@@ -66,7 +67,7 @@ export default function Studio({ session, target, close, append, draft }: Props)
     [busy, setBusy] = useState(false),
     [notice, setNotice] = useState('');
   const [query, setQuery] = useState(''),
-    [paths, setPaths] = useState<string[]>([]),
+    [paths, setPaths] = useState<string[]>(),
     [picking, pick] = useState(true);
   const [ask, setAsk] = useState(false),
     [instruction, setInstruction] = useState('');
@@ -117,6 +118,12 @@ export default function Studio({ session, target, close, append, draft }: Props)
     recall(false);
     setFocus(false);
     load(true);
+    if (!terminal && compact()) {
+      viewPage(false);
+      setAsk(false);
+      analyze(false);
+      connect(false);
+    }
     toggle((v) => !v);
   }
 
@@ -284,6 +291,7 @@ export default function Studio({ session, target, close, append, draft }: Props)
   useEffect(() => {
     if (!picking) return;
     let current = true;
+    setPaths(undefined);
     search.current?.focus();
     const timer = setTimeout(() => {
       void request<{ paths: string[] }>('workspace/files', { ...scope, query })
@@ -291,7 +299,10 @@ export default function Studio({ session, target, close, append, draft }: Props)
           if (current) setPaths(v.paths);
         })
         .catch((e) => {
-          if (current) setError(message(e));
+          if (current) {
+            setPaths([]);
+            setError(message(e));
+          }
         });
     }, 130);
     return () => {
@@ -465,13 +476,17 @@ export default function Studio({ session, target, close, append, draft }: Props)
           e.preventDefault();
           setFocus(false);
           recall(false);
+          if (!preview && compact()) toggle(false);
           viewPage(!preview);
         }
         if (e.key === '1') {
           e.preventDefault();
           recall(false);
           if (doc) pick(false);
-          if (matchMedia('(max-width:950px)').matches) viewPage(false);
+          if (compact()) {
+            viewPage(false);
+            toggle(false);
+          }
           requestAnimationFrame(() => views.current.get(doc?.path)?.focus());
         }
         if (e.key === 'k' || e.key === 'j') e.stopPropagation();
@@ -533,12 +548,12 @@ export default function Studio({ session, target, close, append, draft }: Props)
       )}
       {leaving && (
         <div role="alertdialog" aria-label="Discard unsaved edits?" className="studio-alert">
-          Discard unsaved edits?
+          <strong>Discard unsaved edits?</strong>
           <button
             ref={keep}
             onClick={() => {
               leave(false);
-              views.current.get(doc.path)?.focus();
+              requestAnimationFrame(() => views.current.get(doc.path)?.focus());
             }}
           >
             Keep editing
@@ -551,6 +566,10 @@ export default function Studio({ session, target, close, append, draft }: Props)
           <button
             onClick={() => {
               recall(false);
+              if (compact()) {
+                viewPage(false);
+                toggle(false);
+              }
               pick(!picking || !doc);
             }}
             aria-expanded={picking}
@@ -567,13 +586,14 @@ export default function Studio({ session, target, close, append, draft }: Props)
             aria-expanded={preview}
             onClick={() => {
               recall(false);
+              if (!preview && compact()) toggle(false);
               viewPage(!preview);
             }}
           >
             Preview
           </button>
           {doc && !memory && (
-            <>
+            <div className="studio-document-tools">
               {/\.[cm]?[jt]sx?$/i.test(doc.path) && (
                 <button aria-expanded={inspect} onClick={() => analyze(!inspect)}>
                   Inspect code
@@ -590,47 +610,49 @@ export default function Studio({ session, target, close, append, draft }: Props)
               >
                 Impact
               </button>
-              <span className="studio-status">
-                {doc.external
-                  ? 'Changed on disk'
-                  : doc.lease
-                    ? 'You have control'
-                    : session.state.activeTurnId
-                      ? 'Muse is working'
-                      : doc.saved
-                        ? 'Saved by you'
-                        : wrote
-                          ? 'Muse reported an edit'
-                          : 'Reading'}
-              </span>
-              {doc.lease ? (
-                <>
+              <div className="studio-file-actions">
+                <span className="studio-status">
+                  {doc.external
+                    ? 'Changed on disk'
+                    : doc.lease
+                      ? 'You have control'
+                      : session.state.activeTurnId
+                        ? 'Muse is working'
+                        : doc.saved
+                          ? 'Saved by you'
+                          : wrote
+                            ? 'Muse reported an edit'
+                            : 'Viewing'}
+                </span>
+                {doc.lease ? (
+                  <>
+                    <button
+                      disabled={busy || doc.text !== doc.base}
+                      onClick={() => void run(() => release(doc))}
+                    >
+                      Release
+                    </button>
+                    <button
+                      className="primary"
+                      disabled={busy || !canSave}
+                      onClick={() => void run(write)}
+                    >
+                      {doc.replaceOnSave ? 'Save and replace' : 'Save'}
+                    </button>
+                  </>
+                ) : (
                   <button
-                    disabled={busy || doc.text !== doc.base}
-                    onClick={() => void run(() => release(doc))}
+                    disabled={busy || !writable || !!doc.external}
+                    onClick={() => void run(take)}
                   >
-                    Release
+                    Edit file
                   </button>
-                  <button
-                    className="primary"
-                    disabled={busy || !canSave}
-                    onClick={() => void run(write)}
-                  >
-                    {doc.replaceOnSave ? 'Save and replace' : 'Save'}
-                  </button>
-                </>
-              ) : (
-                <button
-                  disabled={busy || !writable || !!doc.external}
-                  onClick={() => void run(take)}
-                >
-                  Edit file
+                )}
+                <button onClick={() => setAsk(!ask)} aria-expanded={ask}>
+                  Ask Muse
                 </button>
-              )}
-              <button onClick={() => setAsk(!ask)} aria-expanded={ask}>
-                Ask Muse
-              </button>
-            </>
+              </div>
+            </div>
           )}
         </nav>
       )}
@@ -667,14 +689,23 @@ export default function Studio({ session, target, close, append, draft }: Props)
                 aria-label="Find a project file"
                 placeholder="Search project files…"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  setPaths(undefined);
+                  setQuery(e.target.value);
+                }}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && paths[0]) open(paths[0]);
+                  if (e.key === 'Enter' && paths?.[0]) open(paths[0]);
                 }}
               />
               <div className="studio-results">
-                {paths.length === 0 ? (
-                  <p>No matching files.</p>
+                {!paths ? (
+                  <p role="status">Finding files…</p>
+                ) : paths.length === 0 ? (
+                  <p role="status">
+                    {query
+                      ? 'No matching files. Try a shorter name.'
+                      : 'No files available in this folder.'}
+                  </p>
                 ) : (
                   paths.map((path) => (
                     <div key={path}>
@@ -797,7 +828,10 @@ export default function Studio({ session, target, close, append, draft }: Props)
             close={() => viewPage(false)}
             open={(path, line) => {
               open(path, line);
-              if (matchMedia('(max-width:950px)').matches) viewPage(false);
+              if (compact()) {
+                viewPage(false);
+                toggle(false);
+              }
             }}
             busy={busy}
             draft={handoff}
@@ -889,6 +923,7 @@ export default function Studio({ session, target, close, append, draft }: Props)
             </button>
           )}
           <button
+            className="primary"
             disabled={busy || !instruction.trim() || dirty || !!doc.external}
             onClick={() =>
               handoff(codeDraft(doc, selection || '', instruction + proposalText, folder?.name))
@@ -899,14 +934,23 @@ export default function Studio({ session, target, close, append, draft }: Props)
         </section>
       )}
       {used && (
-        <Suspense fallback={<p role="status">Opening terminal…</p>}>
+        <Suspense
+          fallback={
+            <p className="studio-opening" role="status">
+              Opening terminal…
+            </p>
+          }
+        >
           <Terminal
             key={JSON.stringify([scope, target.task])}
             scope={scope}
             task={target.task || session.id}
             visible={terminal && !focus && !memory}
             folder={root}
-            open={(p, line) => open(p, line)}
+            open={(p, line) => {
+              if (compact()) toggle(false);
+              open(p, line);
+            }}
             preview={(url) => {
               chooseServer((s) => s + 1);
               address(url);
@@ -916,15 +960,17 @@ export default function Studio({ session, target, close, append, draft }: Props)
           />
         </Suspense>
       )}
-      <footer role="status">
+      <footer role="status" data-hint={!busy && !notice && !dirty && !doc?.lease}>
         {busy
           ? 'Working…'
-          : notice ||
-            (dirty
-              ? 'Unsaved edits'
-              : doc?.lease
+          : dirty
+            ? 'Unsaved edits'
+            : notice ||
+              (doc?.lease
                 ? 'Release control to let Muse work here.'
-                : 'Choose Edit file to pause new Muse work in this folder.')}
+                : !doc || picking
+                  ? 'Choose a file to open it in Studio.'
+                  : 'Choose Edit file to pause new Muse work in this folder.')}
       </footer>
     </dialog>
   );

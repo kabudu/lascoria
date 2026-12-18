@@ -183,11 +183,7 @@ export default function Terminal({ scope, task, folder, visible, open, preview }
           <>
             <strong>{current.script ? 'npm run ' + current.script : 'Local shell'}</strong>
             <small>
-              {log?.exit != null
-                ? 'Exited · ' + log.exit
-                : log
-                  ? 'PID ' + log.pid + ' · ' + Math.ceil(log.retained / 1024) + ' KiB log'
-                  : 'Connecting…'}
+              {log?.exit != null ? 'Exited · ' + log.exit : log ? 'Running' : 'Starting…'}
             </small>
             {log?.exit == null && (
               <button
@@ -199,7 +195,14 @@ export default function Terminal({ scope, task, folder, visible, open, preview }
                   )
                     .then((r) =>
                       sample(
-                        (r.residentBytes / 1048576).toFixed(1) +
+                        (log
+                          ? 'PID ' +
+                            log.pid +
+                            ' · ' +
+                            Math.ceil(log.retained / 1024) +
+                            ' KiB log · '
+                          : '') +
+                          (r.residentBytes / 1048576).toFixed(1) +
                           ' MiB resident · ' +
                           (r.cpuMillis / 1000).toFixed(2) +
                           ' CPU seconds · ' +

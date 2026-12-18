@@ -184,6 +184,19 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
     await page.getByRole('button', { name: 'Living Studio' }).click();
     const view = page.getByRole('dialog', { name: 'Living Studio' });
     const button = (name: string) => view.getByRole('button', { name, exact: true });
+    const capture = async (name: string) => {
+      await expect(view.locator('.studio-bar')).toBeInViewport({ ratio: 0.99 });
+      expect(await view.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      await view.screenshot({ path: info.outputPath(name + '.png') });
+    };
+    const find = view.getByLabel('Find a project file');
+    await expect(button('src/Welcome.tsx')).toBeVisible();
+    await capture('files');
+    await find.fill('file-that-cannot-exist');
+    await page.keyboard.press('Enter');
+    await expect(view.getByText(/No matching files/)).toBeVisible();
+    await capture('empty');
+    await find.fill('');
     await button('src/Welcome.tsx').click();
     await expect(view.locator('.cm-content')).toContainText('Welcome aboard');
     await button('Edit file').click();
@@ -204,6 +217,10 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
     await page.keyboard.type('// Sample');
     await expect(button('Save')).toBeEnabled();
     await page.keyboard.press('Escape');
+    await expect(button('Keep editing')).toBeFocused();
+    await capture('discard');
+    await page.keyboard.press('Tab');
+    await expect(button('Discard and close')).toBeFocused();
     await button('Keep editing').click();
     await button('Save').click();
     await expect(view.getByRole('status')).toContainText('Saved');
@@ -240,6 +257,7 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
       });
       await view.getByText('File changed on disk · Review').click();
       await expect(button('Save')).toBeDisabled();
+      await capture('changed');
       await button('Replace disk version on next save').click();
       expect(await page.evaluate(() => (window as any).files['src/Welcome.tsx'])).toContain(
         '// external change',
@@ -259,13 +277,16 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
     await expect
       .poll(() => view.evaluate((el) => el.scrollWidth - el.clientWidth))
       .toBeLessThanOrEqual(1);
-    await view.screenshot({ path: info.outputPath('studio.png') });
+    await expect(button('Ask Muse')).toBeInViewport({ ratio: 0.99 });
+    await capture('studio');
     const axe = await new AxeBuilder({ page })
       .include('.studio')
       .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
       .analyze();
     expect(axe.violations.map((v) => [v.id, v.nodes.map((n) => n.target)])).toEqual([]);
     await button('Terminal').click();
+    await expect(button('Start shell')).toBeVisible();
+    await capture('launcher');
     await view.getByRole('combobox', { name: 'Run in folder' }).selectOption('dev');
     await button('Run script').click();
     await expect(button('Preview localhost:3300')).toBeVisible();
@@ -276,18 +297,25 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
           el.querySelector('.studio-run')!.getBoundingClientRect().top,
       ),
     ).toBeLessThanOrEqual(1);
-    await view.screenshot({ path: info.outputPath('run.png') });
+    await expect(button('Stop')).toBeInViewport({ ratio: 0.99 });
+    await expect(button('Preview localhost:3300')).toBeInViewport({ ratio: 0.99 });
+    await capture('run');
     await button('Preview localhost:3300').click();
     await button('Open preview').click();
     await expect(view.getByAltText('Current local preview')).toBeVisible();
     await view.getByRole('combobox', { name: 'Viewport' }).selectOption('Phone');
+    const frame = view.locator('.studio-frame');
+    const fit = (await frame.boundingBox())!.width;
+    await button('Enlarge preview').click();
+    expect((await frame.boundingBox())!.width).toBeGreaterThan(fit);
+    await button('Fit preview').click();
     await button('Compare changes').click();
     await view.getByRole('slider').press('ArrowRight');
     await expect(view.getByRole('slider')).toHaveValue('51');
     await button('End comparison').click();
     await button('Inspect element at pointer or centre').click();
     await expect(button('Open src/Welcome.tsx:2')).toBeVisible();
-    await view.screenshot({ path: info.outputPath('preview.png') });
+    await capture('preview');
     if (width === 1440) {
       await view.getByText('Try project assets').click();
       const select = view.getByLabel('Preview asset');
@@ -328,7 +356,15 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
     await view.getByRole('button', { name: /^Include / }).click();
     await view.getByLabel('Task instruction').fill('Follow that decision');
     await expect(view.locator('.studio-memory pre')).toContainText('accessible shade');
-    await view.screenshot({ path: info.outputPath('search.png') });
+    await expect(button('Add to draft')).toBeInViewport({ ratio: 0.99 });
+    await expect(view.getByLabel('Task instruction')).toBeInViewport({ ratio: 0.99 });
+    await capture('search');
+    if (width === 720) {
+      await button('Context & preview').click();
+      await expect(view.getByLabel('Context size')).toBeFocused();
+      await expect(view.locator('.studio-memory pre')).toBeInViewport();
+      await capture('review');
+    }
     if (width === 1920) {
       await view.getByText('Preview draft').click();
       const outgoing = await view.locator('.studio-memory pre').innerText();
@@ -350,6 +386,12 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
     await view
       .getByRole('textbox', { name: /Ask about|Hand your/ })
       .fill('Check the fallback colour');
+    if (width >= 720) {
+      const field = await view.locator('.studio-ask textarea').boundingBox();
+      const action = await button('Add to draft').boundingBox();
+      expect(Math.abs(field!.y + field!.height - action!.y - action!.height)).toBeLessThan(2);
+    }
+    await capture('ask');
     await button('Add to draft').click();
     await expect(view).not.toBeVisible();
     await expect(page.locator('#message')).toHaveValue(/Check the fallback colour/);

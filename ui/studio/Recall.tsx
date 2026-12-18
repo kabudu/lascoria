@@ -34,6 +34,7 @@ export default function RecallPanel({
   const [budget, limit] = useState(2400);
   const noteId = useId();
   const budgetId = useId();
+  const review = useRef<HTMLDetailsElement>(null);
   const sequence = useRef(0);
   const result = pack(note, selected, budget, existing);
   async function prepare() {
@@ -100,133 +101,152 @@ export default function RecallPanel({
   }, []);
   return (
     <section aria-busy={pending} className="studio-memory" aria-label="Project search">
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void find();
-        }}
-      >
-        <input
-          type="search"
-          maxLength={160}
-          value={query}
-          aria-label="Search project and session"
-          placeholder="Search files, symbols, decisions and this session…"
-          onChange={(e) => {
-            sequence.current++;
-            busy(false);
-            set(undefined);
-            pick([]);
-            fail('');
-            search(e.target.value);
+      <div className="studio-memory-scroll">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void find();
           }}
-        />
-        <button disabled={pending || !query.trim()}>{pending ? 'Searching…' : 'Search'}</button>
-        <button type="button" className="quiet" onClick={close}>
-          Close search
-        </button>
-      </form>
-      {error && <p role="alert">{error}</p>}
-      {reply && (
-        <>
-          <small aria-live="polite">
-            {reply.partial ? 'Partial results · ' : ''}Search covers project decisions, up to 128
-            tracked files in this folder and recent messages in this session.
-          </small>
-          {reply.impact.length > 0 && (
-            <details>
-              <summary>
-                Files that reference {focus} · {reply.impact.length}
-              </summary>
-              {reply.impact.map((i) => (
-                <button key={i.path} onClick={() => open(i.path)}>
-                  {i.test ? 'Test · ' : ''}
-                  {i.path}
-                </button>
-              ))}
-            </details>
-          )}
-          {!reply.results.length && <p>No matches in the available context.</p>}
-          <div className="studio-hits" role="list">
-            {reply.results.map((h, i) => (
-              <section role="listitem" key={i}>
-                <div>
-                  <small>
-                    {h.kind} · {h.path ?? h.topic}
-                    {h.line ? ' · ' + h.line : ''}
-                  </small>
-                  <p>{h.note}</p>
-                </div>
-                {h.path && (
-                  <button
-                    aria-label={`Open ${h.path} at line ${h.line ?? 1}`}
-                    onClick={() => open(h.path!, h.line)}
-                  >
-                    Open
-                  </button>
-                )}
-                <button
-                  aria-label={`Include ${h.kind} · ${h.path ?? h.topic} · result ${i + 1}`}
-                  disabled={pending}
-                  aria-pressed={selected.includes(h)}
-                  onClick={() =>
-                    pick(selected.includes(h) ? selected.filter((s) => s !== h) : [...selected, h])
-                  }
-                >
-                  {selected.includes(h) ? 'Included' : 'Include'}
-                </button>
-              </section>
-            ))}
-          </div>
-          {selected.length > 0 && (
-            <>
-              <label htmlFor={noteId}>Task instruction</label>
-              <textarea
-                id={noteId}
-                disabled={pending}
-                placeholder="What should Muse do?"
-                value={note}
-                maxLength={2000}
-                onChange={(e) => write(e.target.value)}
-              />
-              <div>
-                <label htmlFor={budgetId}>Context size</label>
-                <select
-                  id={budgetId}
-                  disabled={pending}
-                  value={budget}
-                  onChange={(e) => limit(Number(e.target.value))}
-                >
-                  <option value="1200">Brief</option>
-                  <option value="2400">Focused</option>
-                  <option value="6000">Detailed</option>
-                </select>
-                <small aria-live="polite">
-                  {selected.length - result.omitted - result.repeated} of {selected.length} included
-                  {result.omitted > 0 && ' · ' + result.omitted + ' didn’t fit'}
-                  {result.repeated > 0 && ' · ' + result.repeated + ' already included'}
-                </small>
-              </div>
+        >
+          <input
+            type="search"
+            maxLength={160}
+            value={query}
+            aria-label="Search project and session"
+            placeholder="Search files, symbols, decisions and this session…"
+            onChange={(e) => {
+              sequence.current++;
+              busy(false);
+              set(undefined);
+              pick([]);
+              fail('');
+              search(e.target.value);
+            }}
+          />
+          <button disabled={pending || !query.trim()}>{pending ? 'Searching…' : 'Search'}</button>
+          <button type="button" className="quiet" onClick={close}>
+            Close search
+          </button>
+        </form>
+        {error && <p role="alert">{error}</p>}
+        {reply && (
+          <>
+            <small aria-live="polite">
+              {reply.partial ? 'Partial results · ' : ''}Search covers project decisions, up to 128
+              tracked files in this folder and recent messages in this session.
+            </small>
+            {reply.impact.length > 0 && (
               <details>
-                <summary>Preview draft</summary>
-                <small>
-                  References use {result.added.toLocaleString()} of {budget.toLocaleString()} bytes
-                </small>
-                <pre>{result.text}</pre>
+                <summary>
+                  Files that reference {focus} · {reply.impact.length}
+                </summary>
+                {reply.impact.map((i) => (
+                  <button key={i.path} onClick={() => open(i.path)}>
+                    {i.test ? 'Test · ' : ''}
+                    {i.path}
+                  </button>
+                ))}
               </details>
-              <div className="studio-submit">
-                {dirty && <small>Save or discard edits before returning to the draft.</small>}
-                <button
-                  className="primary"
-                  disabled={editorBusy || pending || dirty || !note.trim() || !result.added}
-                  onClick={() => void prepare()}
-                >
-                  Add to draft
-                </button>
-              </div>
-            </>
-          )}
-        </>
+            )}
+            {!reply.results.length && <p>No matches in the available context.</p>}
+            <div className="studio-hits" role="list">
+              {reply.results.map((h, i) => (
+                <section role="listitem" key={i}>
+                  <div>
+                    <small>
+                      {h.kind} · {h.path ?? h.topic}
+                      {h.line ? ' · ' + h.line : ''}
+                    </small>
+                    <p>{h.note}</p>
+                  </div>
+                  {h.path && (
+                    <button
+                      aria-label={`Open ${h.path} at line ${h.line ?? 1}`}
+                      onClick={() => open(h.path!, h.line)}
+                    >
+                      Open
+                    </button>
+                  )}
+                  <button
+                    aria-label={`Include ${h.kind} · ${h.path ?? h.topic} · result ${i + 1}`}
+                    disabled={pending}
+                    aria-pressed={selected.includes(h)}
+                    onClick={() =>
+                      pick(
+                        selected.includes(h) ? selected.filter((s) => s !== h) : [...selected, h],
+                      )
+                    }
+                  >
+                    {selected.includes(h) ? 'Included' : 'Include'}
+                  </button>
+                </section>
+              ))}
+            </div>
+            {selected.length > 0 && (
+              <>
+                <label htmlFor={noteId}>Task instruction</label>
+                <textarea
+                  id={noteId}
+                  disabled={pending}
+                  placeholder="What should Muse do?"
+                  value={note}
+                  maxLength={2000}
+                  onChange={(e) => write(e.target.value)}
+                />
+                <div>
+                  <label htmlFor={budgetId}>Context size</label>
+                  <select
+                    id={budgetId}
+                    disabled={pending}
+                    value={budget}
+                    onChange={(e) => limit(Number(e.target.value))}
+                  >
+                    <option value="1200">Brief</option>
+                    <option value="2400">Focused</option>
+                    <option value="6000">Detailed</option>
+                  </select>
+                  <small aria-live="polite">
+                    {selected.length - result.omitted - result.repeated} of {selected.length}{' '}
+                    included
+                    {result.omitted > 0 && ' · ' + result.omitted + ' didn’t fit'}
+                    {result.repeated > 0 && ' · ' + result.repeated + ' already included'}
+                  </small>
+                </div>
+                <details ref={review}>
+                  <summary>Preview draft</summary>
+                  <small>
+                    References use {result.added.toLocaleString()} of {budget.toLocaleString()}{' '}
+                    bytes
+                  </small>
+                  <pre>{result.text}</pre>
+                </details>
+              </>
+            )}
+          </>
+        )}
+      </div>
+      {reply && selected.length > 0 && (
+        <div className="studio-submit">
+          <button
+            className="quiet studio-review-context"
+            onClick={() => {
+              if (review.current) review.current.open = true;
+              const size = document.getElementById(budgetId);
+              size?.focus({ preventScroll: true });
+              size?.scrollIntoView({ block: 'start' });
+            }}
+          >
+            Context &amp; preview
+          </button>
+          {dirty && <small>Save or discard edits before returning to the draft.</small>}
+          <button
+            className="primary"
+            disabled={editorBusy || pending || dirty || !note.trim() || !result.added}
+            onClick={() => void prepare()}
+          >
+            Add to draft
+          </button>
+        </div>
       )}
     </section>
   );

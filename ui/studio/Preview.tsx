@@ -50,6 +50,7 @@ export default function Preview({
   close,
 }: Props) {
   const [address, setAddress] = useState(url);
+  const [enlarged, enlarge] = useState(false);
   const [mode, size] = useState<Size>(initialSize);
   const [width, height] = sizes[mode];
   const [image, show] = useState<Frame>();
@@ -269,13 +270,23 @@ export default function Preview({
         </small>
       ) : (
         <>
+          <div className="studio-preview-scale">
+            <small>
+              {address} · {width} × {height} · {paused ? 'Paused' : 'Live'}
+            </small>
+            <button className="quiet" aria-pressed={enlarged} onClick={() => enlarge(!enlarged)}>
+              {enlarged ? 'Fit preview' : 'Enlarge preview'}
+            </button>
+          </div>
           <button
             className="studio-frame"
             aria-label="Inspect element at pointer or centre"
             disabled={waiting || !!before}
             style={{
               aspectRatio: width + '/' + height,
-              width: 'min(100%, ' + (width / height) * 42 + 'vh)',
+              width: enlarged
+                ? 'min(100%, ' + width + 'px)'
+                : 'min(100%, ' + (width / height) * 42 + 'vh)',
             }}
             onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
@@ -328,9 +339,6 @@ export default function Preview({
               />
             </label>
           )}
-          <small>
-            {address} · {width} × {height} · {paused ? 'Paused' : 'Live'}
-          </small>
           {rect && (
             <details>
               <summary>Try project assets</summary>

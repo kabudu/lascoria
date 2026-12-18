@@ -795,7 +795,7 @@ test('real Muse implementation, tests and review through React and the native Ru
     await expect(page.getByRole('dialog')).toContainText('What should happen?');
     await page.getByRole('radio', { name: /Pause work and quit/ }).check();
     await page.getByRole('button', { name: 'Pause and quit', exact: true }).click();
-    await expect(page.getByText('Paused', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Resume sessions', exact: true })).toBeVisible();
     await expect.poll(() => daemon.exitCode, { timeout: 10000 }).toBe(0);
   } finally {
     releaseTranscript?.();

@@ -112,6 +112,9 @@ The numbers follow the proposal. Each item requires behaviour and evidence. A ch
 - Project search explains scope and omissions. Implementation names belong in developer documentation and diagnostic reports. The draft preview retains exact reference text and size, including the instruction to treat excerpts as data.
 - Review covered bounded recovery after long interruptions, intentional exit, changed files, folder switches, keyboard focus, shared control and partial search results. The session journal remains authoritative for approvals and command receipts. No retry path resends a user command.
 
+- Added visual regression checks at six widths for navigation visibility, long filenames, empty results, discard focus, external changes, split panes, terminal startup, running scripts, previews, search and drafting. A 720 by 450 window now keeps editors side by side while drafting. The preview can enlarge, and short windows have a direct route to the context size and draft preview. The search submit area is separate from scrolling results.
+- Rechecked the native macOS build with the isolated project. Reviewed spacing, keyboard focus and the scope description. Fixed inherited label margins and checked action alignment with browser geometry assertions.
+
 ### Remaining review gates
 
 - [x] Independent Neon integration and polish reviews. Hardened search against stale files and notebook changes, isolated split editor checks, improved overwrite confirmation, and continued recovery with capped backoff.
