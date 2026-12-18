@@ -942,7 +942,7 @@ if (installed && process.platform === 'win32' && process.env.LASCORIA_WINDOWS_VI
       assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted');
       assert.equal(process.env.GITHUB_ACTIONS, 'true');
       const { checkStudio } = await import('../testing/windows-studio.js');
-      const { directory, repos, status } = await fixture(t);
+      const { directory, repos, status, model } = await fixture(t);
       await writeFile(join(repos.app, 'shared.ts'), "export const harbour = 'Paper harbour';\n");
       await writeFile(
         join(repos.app, 'app.ts'),
@@ -962,7 +962,9 @@ if (installed && process.platform === 'win32' && process.env.LASCORIA_WINDOWS_VI
         expectedRevision: prefs.revision,
         value: { ...prefs.value, theme: 'light', sessionId },
       });
+      const requests = model.requests.length;
       await checkStudio(installed, directory);
+      assert.equal(model.requests.length, requests, 'Draft preparation cannot send a turn');
     },
   );
 }

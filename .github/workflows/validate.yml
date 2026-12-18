@@ -69,18 +69,12 @@ jobs:
           node .dev/native-qa/testing/subscription-smoke.js .dev/native-qa
       - name: Verify the packaged three-session Architecture workflow
         env:
+          LASCORIA_WINDOWS_VISUAL: ${{ runner.os == 'Windows' && '1' || '0' }}
           LASCORIA_PROJECT_APP: ${{ github.workspace }}/.dev/native-qa
           MUSE_NO_AUTO_UPDATE: '1'
         run: node --test .dev/native-qa/testing/architecture.test.js
-      - name: Exercise Studio in the packaged Windows WebView
-        if: runner.os == 'Windows'
-        env:
-          LASCORIA_PROJECT_APP: ${{ github.workspace }}/.dev/native-qa
-          LASCORIA_WINDOWS_VISUAL: '1'
-          MUSE_NO_AUTO_UPDATE: '1'
-        run: node --test --test-name-pattern="Windows WebView2" .dev/native-qa/testing/architecture.test.js
       - name: Retain synthetic Studio views for visual review
-        if: runner.os == 'Windows' && github.event_name == 'pull_request'
+        if: always() && runner.os == 'Windows' && github.event_name == 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: studio-visual
@@ -91,7 +85,6 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          node scripts/package-native-qa.js
           & .dev/native-qa/runtime/node.exe .dev/native-qa/testing/windows-smoke.js .dev/native-qa --fixture
       - name: Measure ten-session runtime latency and idle resources
         if: github.event_name == 'workflow_dispatch'
