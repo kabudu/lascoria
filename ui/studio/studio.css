@@ -348,7 +348,7 @@ dialog.studio[open] {
 }
 .studio-preview label:has(input[type='range']) {
   display: grid;
-  gap: 8px;
+  gap: 14px;
 }
 .studio-preview input[type='range'] {
   width: 100%;

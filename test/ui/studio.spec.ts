@@ -360,6 +360,18 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
     await button('Compare changes').click();
     await view.getByRole('slider').press('ArrowRight');
     await expect(view.getByRole('slider')).toHaveValue('51');
+    const labelClearance = await view.getByRole('slider').evaluate((input) => {
+      const label = document.createRange();
+      label.selectNodeContents(input.parentElement!.firstChild!);
+      const style = getComputedStyle(input);
+      return (
+        input.getBoundingClientRect().top -
+        label.getBoundingClientRect().bottom -
+        parseFloat(style.outlineWidth) -
+        parseFloat(style.outlineOffset)
+      );
+    });
+    expect(labelClearance).toBeGreaterThanOrEqual(7);
     await capture('comparison');
     await button('End comparison').click();
     await button('Inspect element at pointer or centre').click();
