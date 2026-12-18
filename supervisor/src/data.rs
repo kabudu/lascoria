@@ -823,6 +823,10 @@ pub fn remove_archived(
              AND json_extract(value,'$.sessionId')=?1",
             [id],
         )?;
+        transaction.execute(
+            "DELETE FROM presentation WHERE instr(id, ?1)=1 OR instr(id, ?2)=1",
+            [format!("creative:{id}:"), format!("creative-run:{id}:")],
+        )?;
         for key in [
             format!("draft:{id}"),
             format!("session-name:{id}"),

@@ -1,3 +1,4 @@
+import { CreativeWorkspace, type CreativeJob } from './CreativeWorkspace';
 import { WorkspaceOverview } from './WorkspaceOverview';
 import { CanvasPlaces, capture as captureCanvas, reachable, type Place } from './CanvasPlaces';
 import { Insights, useInsights } from './Insights';
@@ -476,6 +477,13 @@ export function App() {
     };
   }, [previewFeature]);
 
+  const [creativeRun, setCreativeRun] = useState<{
+    sessionId: string;
+    projectRevision?: number;
+    folderId?: string;
+    turnId?: string | null;
+    job: CreativeJob;
+  }>();
   const [modal, setModal] = useState<
       | 'archive'
       | 'rename'
@@ -485,6 +493,7 @@ export function App() {
       | 'palette'
       | 'overview'
       | 'insights'
+      | 'creative'
       | 'architecture'
       | 'storageCleanup'
       | 'diagnostics'
@@ -568,6 +577,32 @@ export function App() {
     artifacts: [],
     evidence: [],
   });
+  useEffect(() => {
+    if (!creativeRun || creativeRun.job.state !== 'running' || modal === 'creative') return;
+    let closed = false;
+    let timer: number;
+    const { sessionId, folderId, projectRevision } = creativeRun;
+    const refresh = async () => {
+      try {
+        const result = await request<CreativeJob>('creative/job', {
+          sessionId,
+          folderId,
+          projectRevision,
+          action: 'status',
+        });
+        if (closed) return;
+        if (result.state === 'running') timer = window.setTimeout(refresh, 3000);
+        else setCreativeRun({ ...creativeRun, job: result });
+      } catch {
+        if (!closed) setCreativeRun(undefined);
+      }
+    };
+    timer = window.setTimeout(refresh, 800);
+    return () => {
+      closed = true;
+      window.clearTimeout(timer);
+    };
+  }, [creativeRun, modal]);
   const [browserPanel, setBrowserPanel] = useState<string>();
   const [browserEvidenceRevision, setBrowserEvidenceRevision] = useState(0);
   const [artifactId, setArtifactId] = useState(''),
@@ -1416,6 +1451,23 @@ export function App() {
   }, [modal]);
 
   const [storageCleaning, setStorageCleaning] = useState(false);
+  function appendToComposer(text: string) {
+    if (!session) return;
+    setDrafts((previous) => ({
+      ...previous,
+      [session.id]: [previous[session.id], text].filter(Boolean).join('\n\n'),
+    }));
+    openInspector();
+    setTab('transcript');
+    requestAnimationFrame(() => {
+      const field = document.getElementById('message') as HTMLTextAreaElement | null;
+      if (field) {
+        field.focus({ preventScroll: true });
+        revealComposer(field);
+      }
+    });
+    dismissDialog();
+  }
   function dismissDialog() {
     if (storageCleaning) return;
     restoreMissionFocus.current = modal === 'mission';
@@ -3502,7 +3554,11 @@ export function App() {
                               <span>
                                 <i className={`status-dot ${activity.kind}`} aria-hidden="true" />
                                 <span className="node-activity-label" title={activity.label}>
-                                  {activity.label}
+                                  {creativeRun?.sessionId === session.id &&
+                                  creativeRun.turnId === node.turnId &&
+                                  creativeRun.job.state === 'running'
+                                    ? 'Generating ' + creativeRun.job.kind
+                                    : activity.label}
                                   {cue && !blocker && ` · ${cue}`}
                                 </span>
                                 {computer.status?.name &&
@@ -3715,6 +3771,17 @@ export function App() {
                       }
                     />
                   )}
+                  {status.features?.includes('creativeWorkspace') && (
+                    <button
+                      type="button"
+                      className="creative-entry"
+                      onClick={() => setModal('creative')}
+                    >
+                      {creativeRun?.sessionId === session.id && creativeRun.job.state === 'running'
+                        ? 'Generating ' + creativeRun.job.kind + '…'
+                        : 'Creative Workspace'}
+                    </button>
+                  )}
                   {task?.browserCheck && (
                     <BrowserTaskCard
                       key={`${task.id}:${session.generation}:${browserEvidenceRevision}`}
@@ -3732,6 +3799,7 @@ export function App() {
                     task.status === 'completed' &&
                     status.features?.includes('browserVerification') && (
                       <details
+                        id="creative-verification"
                         className="layout-controls"
                         key={task.id}
                         onToggle={(event) =>
@@ -4833,64 +4901,68 @@ export function App() {
         }}
         aria-labelledby="dialog-heading"
         className={
-          modal === 'overview'
-            ? 'overview-dialog'
-            : modal === 'architecture'
-              ? 'architecture-dialog'
-              : isSettingsSection(modal)
-                ? 'settings-dialog'
-                : modal === 'update'
-                  ? 'update-dialog'
-                  : modal === 'mission'
-                    ? 'mission-dialog'
-                    : modal === 'start' && startKind === 'session'
-                      ? 'start-session-dialog'
-                      : modal === 'storageCleanup'
-                        ? 'storage-dialog'
-                        : undefined
+          modal === 'creative'
+            ? 'creative-dialog'
+            : modal === 'overview'
+              ? 'overview-dialog'
+              : modal === 'architecture'
+                ? 'architecture-dialog'
+                : isSettingsSection(modal)
+                  ? 'settings-dialog'
+                  : modal === 'update'
+                    ? 'update-dialog'
+                    : modal === 'mission'
+                      ? 'mission-dialog'
+                      : modal === 'start' && startKind === 'session'
+                        ? 'start-session-dialog'
+                        : modal === 'storageCleanup'
+                          ? 'storage-dialog'
+                          : undefined
         }
       >
         <div className="dialog-heading">
           <h2 id="dialog-heading">
-            {modal === 'overview'
-              ? 'Workspace overview'
-              : modal === 'architecture'
-                ? 'Architecture'
-                : isSettingsSection(modal)
-                  ? 'Settings'
-                  : modal === 'mission'
-                    ? 'Project Mission'
-                    : modal === 'update'
-                      ? 'Update Lascoria'
-                      : modal === 'archive'
-                        ? 'Archive session'
-                        : modal === 'rename'
-                          ? 'Rename session'
-                          : modal === 'inbox'
-                            ? 'New local messages'
-                            : modal === 'help'
-                              ? 'Lascoria help'
-                              : modal === 'search'
-                                ? 'Search history'
-                                : modal === 'relay'
-                                  ? 'Local session messages'
-                                  : modal === 'account'
-                                    ? 'Your Muse connection'
-                                    : modal === 'start'
-                                      ? 'Start a Muse session'
-                                      : modal === 'stop'
-                                        ? 'Log out of Lascoria'
-                                        : modal === 'diagnostics'
-                                          ? 'Performance diagnostics'
-                                          : modal === 'permissions'
-                                            ? 'Session permissions'
-                                            : modal === 'settings'
-                                              ? 'Session model and effort'
-                                              : modal === 'storageCleanup'
-                                                ? 'Clean up storage'
-                                                : modal === 'insights'
-                                                  ? 'Workspace insights'
-                                                  : 'Command palette'}
+            {modal === 'creative'
+              ? 'Creative Workspace'
+              : modal === 'overview'
+                ? 'Workspace overview'
+                : modal === 'architecture'
+                  ? 'Architecture'
+                  : isSettingsSection(modal)
+                    ? 'Settings'
+                    : modal === 'mission'
+                      ? 'Project Mission'
+                      : modal === 'update'
+                        ? 'Update Lascoria'
+                        : modal === 'archive'
+                          ? 'Archive session'
+                          : modal === 'rename'
+                            ? 'Rename session'
+                            : modal === 'inbox'
+                              ? 'New local messages'
+                              : modal === 'help'
+                                ? 'Lascoria help'
+                                : modal === 'search'
+                                  ? 'Search history'
+                                  : modal === 'relay'
+                                    ? 'Local session messages'
+                                    : modal === 'account'
+                                      ? 'Your Muse connection'
+                                      : modal === 'start'
+                                        ? 'Start a Muse session'
+                                        : modal === 'stop'
+                                          ? 'Log out of Lascoria'
+                                          : modal === 'diagnostics'
+                                            ? 'Performance diagnostics'
+                                            : modal === 'permissions'
+                                              ? 'Session permissions'
+                                              : modal === 'settings'
+                                                ? 'Session model and effort'
+                                                : modal === 'storageCleanup'
+                                                  ? 'Clean up storage'
+                                                  : modal === 'insights'
+                                                    ? 'Workspace insights'
+                                                    : 'Command palette'}
           </h2>
           <button onClick={dismissDialog} disabled={storageCleaning} aria-label="Close dialog">
             ×
@@ -5524,6 +5596,65 @@ export function App() {
           ) : (
             <p role="status">Reconnect to see workspace insights.</p>
           ))}
+        {modal === 'creative' && session && (
+          <CreativeWorkspace
+            key={JSON.stringify([session.id, session.projectContext?.revision])}
+            subscription={account?.mode === 'subscription' && account.authenticated}
+            session={session}
+            initialFolder={
+              creativeRun?.sessionId === session.id &&
+              creativeRun.projectRevision === session.projectContext?.revision
+                ? creativeRun.folderId
+                : undefined
+            }
+            onRun={(job, folderId) =>
+              setCreativeRun((old) =>
+                old?.job.id === job.id && old?.job.state === job.state
+                  ? old
+                  : {
+                      job,
+                      sessionId: session.id,
+                      folderId,
+                      projectRevision: session.projectContext?.revision,
+                      turnId: old?.job.id === job.id ? old?.turnId : task?.turnId,
+                    },
+              )
+            }
+            append={appendToComposer}
+            source={(folder) => {
+              setMapFolder(folder);
+              setModal('architecture');
+            }}
+            delivery={() => {
+              dismissDialog();
+              jumpWorkspace(
+                { sessionId: session.id, turnId: task?.turnId ?? undefined },
+                'delivery',
+              );
+            }}
+            verify={
+              task?.turnId &&
+              !task.item &&
+              task.status === 'completed' &&
+              status.features?.includes('browserVerification')
+                ? () => {
+                    dismissDialog();
+                    openInspector();
+                    requestAnimationFrame(() => {
+                      const section = document.getElementById(
+                        'creative-verification',
+                      ) as HTMLDetailsElement | null;
+                      if (section) {
+                        section.open = true;
+                        section.querySelector('summary')?.focus();
+                        section.scrollIntoView({ block: 'center' });
+                      }
+                    });
+                  }
+                : undefined
+            }
+          />
+        )}
         {modal === 'architecture' && session && (
           <Architecture
             living={status.features?.includes('livingWorkspace')}
@@ -5565,22 +5696,7 @@ export function App() {
             }}
             draft={drafts[session.id] ?? ''}
             open={(path, folder) => openInEditor(session, path, folder)}
-            append={(text) => {
-              setDrafts((previous) => ({
-                ...previous,
-                [session.id]: [previous[session.id], text].filter(Boolean).join('\n\n'),
-              }));
-              openInspector();
-              setTab('transcript');
-              requestAnimationFrame(() => {
-                const field = document.getElementById('message') as HTMLTextAreaElement | null;
-                if (field) {
-                  field.focus({ preventScroll: true });
-                  revealComposer(field);
-                }
-              });
-              dismissDialog();
-            }}
+            append={appendToComposer}
           />
         )}
         {modal === 'storageCleanup' && (
@@ -5625,6 +5741,9 @@ export function App() {
               history={trail.current}
               travel={travel}
             />
+            {session && status.features?.includes('creativeWorkspace') && (
+              <button onClick={() => setModal('creative')}>Creative Workspace</button>
+            )}
             {session && status.features?.includes('architecture') && (
               <button
                 onClick={() => {

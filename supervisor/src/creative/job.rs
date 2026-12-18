@@ -1,0 +1,333 @@
+//! A separate, explicitly confirmed subscription turn, with no checkout in its workspace.
+use super::{directory, inspect, inventory, resolve};
+use crate::{auth, db, worker::SharedDb, workspace};
+use anyhow::{Context, Result, bail, ensure};
+use lascoria_runtime as runtime;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::Mutex,
+    time::Duration,
+};
+use tokio::sync::oneshot;
+use uuid::Uuid;
+struct Running {
+    id: String,
+    cancel: Option<oneshot::Sender<()>>,
+}
+static ACTIVE: Mutex<Option<Running>> = Mutex::new(None);
+struct Lease;
+impl Drop for Lease {
+    fn drop(&mut self) {
+        ACTIVE.lock().unwrap().take();
+    }
+}
+struct Scratch(PathBuf);
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn authority(store: &db::Db, p: &Value) -> Result<(Value, String)> {
+    let row = resolve(store, p)?;
+    let account = store
+        .get("presentation", auth::POLICY)?
+        .context("Sign in with your Muse subscription")?;
+    ensure!(
+        account["mode"] == "subscription" && account["loginPending"] != true,
+        "A signed-in Muse subscription is required"
+    );
+    let state:Value=serde_json::from_str(&store.0.query_row::<String,_,_>(
+ "SELECT json_object('generation',json_extract(value,'$.generation'),'model',json_extract(value,'$.state.modelRoute.modelId'),'profile',json_extract(value,'$.state.permissions.permissionState.profileId')) FROM sessions WHERE id=?1 AND json_extract(value,'$.state.current')=1 AND json_extract(value,'$.state.permissions.current')=1 AND json_extract(value,'$.projectContextPending') IS NULL AND json_extract(value,'$.state.activeTurnId') IS NULL",
+ [p["sessionId"].as_str().context("Missing session")?],|r|r.get(0)).context("Finish the current turn and refresh permissions first")?)?;
+    ensure!(
+        state["generation"] == p["generation"]
+            && matches!(
+                state["profile"].as_str(),
+                Some(":ask-me" | ":auto-review" | ":unrestricted")
+            ),
+        "Reconnect a writable session before generating"
+    );
+    let model = state["model"]
+        .as_str()
+        .context("Choose a Muse model first")?;
+    ensure!(
+        model.starts_with("muse-") && model.len() < 100,
+        "Choose a Muse model first"
+    );
+    Ok((row, model.to_owned()))
+}
+
+fn prepare(p: &Value, row: &Value) -> Result<Scratch> {
+    workspace::check_trusted_root(row)?;
+    let dir = std::env::temp_dir().join(format!("lascoria-media-{}", Uuid::new_v4()));
+    fs::create_dir(&dir)?;
+    let scratch = Scratch(dir);
+    runtime::platform::private_dir(&scratch.0)?;
+    let mut prompt = String::new();
+    if p["path"].is_string() {
+        let root = fs::canonicalize(row["workspace"].as_str().context("Missing root")?)?;
+        let (asset, bytes) = inspect(&root, p)?;
+        ensure!(
+            asset["digest"] == p["digest"],
+            "Review the changed reference first"
+        );
+        ensure!(
+            p["kind"] == "video" || asset["mime"] != "video/mp4",
+            "Choose an image reference first"
+        );
+        let ext = asset["path"]
+            .as_str()
+            .and_then(|s| s.rsplit_once('.'))
+            .context("Missing extension")?
+            .1;
+        let name = format!("reference.{ext}");
+        runtime::platform::private_file(&scratch.0.join(&name), true)?.write_all(&bytes)?;
+        prompt = format!("Use {name} as the visual reference. ");
+    }
+    let kind = p["kind"].as_str().context("Missing output")?;
+    let spec = if kind == "image" {
+        "muse.image_generation (Muse Image 2), PNG"
+    } else {
+        "muse.video_generation (Muse Video 2), 4 seconds at 720p, MP4"
+    };
+    let frame = p["frame"].as_str().context("Choose a shape")?;
+    ensure!(
+        matches!(frame, "Landscape" | "Portrait" | "Square"),
+        "Unknown shape"
+    );
+    let brief = p["brief"].as_str().context("Describe the result")?.trim();
+    ensure!(
+        !brief.is_empty() && brief.chars().count() <= 1600,
+        "Describe the result in at most 1600 characters"
+    );
+    let text = format!(
+        "Use only {spec}. One generation only, {frame}. {prompt}Do not use other services, run commands or edit files. If unavailable stop. Creative brief:\n{brief}"
+    );
+    runtime::platform::private_file(&scratch.0.join("brief.txt"), true)?
+        .write_all(text.as_bytes())?;
+    Ok(scratch)
+}
+
+fn publish(root: &Path, scratch: &Path, kind: &str, id: &str, call_id: &str) -> Result<String> {
+    let folder = if kind == "image" {
+        "generated_images"
+    } else {
+        "generated_videos"
+    };
+    let staging = fs::canonicalize(scratch)?;
+    let listing = inventory(&staging)?;
+    let mut paths = listing["paths"]
+        .as_array()
+        .context("Missing output")?
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|path| path.starts_with(folder));
+    let path = paths
+        .next()
+        .context("Muse returned no supported file. Check tool availability before retrying.")?;
+    ensure!(
+        Path::new(path).file_stem().and_then(|s| s.to_str()) == Some(call_id),
+        "Output did not match the media receipt"
+    );
+    ensure!(paths.next().is_none(), "Unexpected additional files");
+    let (asset, bytes) = inspect(&staging, &json!({"path":path}))?;
+    let ext = match asset["mime"].as_str() {
+        Some("video/mp4") => "mp4",
+        Some("image/png") => "png",
+        Some("image/jpeg") => "jpg",
+        Some("image/webp") => "webp",
+        _ => bail!("Unsupported media"),
+    };
+    if !root.join(folder).try_exists()? {
+        fs::create_dir(root.join(folder))?;
+    }
+    let parent = directory(root, folder)?;
+    let name = format!("creative-{id}.{ext}");
+    let target = parent.join(&name);
+    let mut file = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&target)?;
+    ensure!(
+        runtime::platform::opened_path(&file)? == target,
+        "Output folder changed"
+    );
+    file.write_all(&bytes)?;
+    file.sync_all()?;
+    Ok(format!("{folder}/{name}"))
+}
+
+async fn generate(
+    shared: &SharedDb,
+    p: &Value,
+    id: &str,
+    mut cancel: oneshot::Receiver<()>,
+) -> Result<String> {
+    let (row, model) = authority(&shared.lock().unwrap(), p)?;
+    let source = row.clone();
+    let params = p.clone();
+    let scratch = tokio::task::spawn_blocking(move || prepare(&params, &source)).await??;
+    let kind = p["kind"].as_str().context("Missing output")?;
+    let mut command = runtime::command(runtime::node());
+    auth::configure(&mut command, shared).await?;
+    ensure!(
+        authority(&shared.lock().unwrap(), p)? == (row.clone(), model.clone()),
+        "Session changed"
+    );
+    ensure!(cancel.try_recv().is_err(), "Generation cancelled");
+    let mut child = command
+        .arg(runtime::worker("creative-worker.js"))
+        .arg(kind)
+        .arg(&model)
+        .arg(runtime::MUSE_BUILD)
+        .current_dir(&scratch.0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()?;
+    let pipe = child.stdin.take();
+    let mut proof = child.stdout.take().context("Missing media receipt")?;
+    let mut tick = tokio::time::interval(Duration::from_secs(3));
+    let deadline = tokio::time::sleep(Duration::from_secs(360));
+    tokio::pin!(deadline);
+    let finished = loop {
+        tokio::select! {
+        result=child.wait()=>break Some(result?),
+        _=&mut cancel=>break None,
+        _=&mut deadline=>break None,
+        _=tick.tick()=>if !authority(&shared.lock().unwrap(),p).is_ok_and(|(r,m)|r==row&&m==model){break None}
+        }
+    };
+    drop(pipe);
+    let Some(status) = finished else {
+        let _ = tokio::time::timeout(Duration::from_secs(3), child.wait()).await;
+        bail!("Generation stopped. Check usage before retrying.")
+    };
+    ensure!(
+        status.code() != Some(3),
+        "Muse did not confirm a single matching media result. Check usage before retrying."
+    );
+    ensure!(
+        status.success(),
+        "Muse could not complete this request. Check your subscription and tool availability."
+    );
+    ensure!(
+        authority(&shared.lock().unwrap(), p)? == (row.clone(), model),
+        "Session changed"
+    );
+    use tokio::io::AsyncReadExt;
+    let mut call_id = String::new();
+    (&mut proof).take(129).read_to_string(&mut call_id).await?;
+    ensure!(
+        call_id.starts_with("call_")
+            && call_id.len() <= 128
+            && call_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'),
+        "Invalid media receipt"
+    );
+    workspace::check_trusted_root(&row)?;
+    let root = fs::canonicalize(row["workspace"].as_str().context("Missing workspace")?)?;
+    let id = id.to_owned();
+    let kind = kind.to_owned();
+    // Close the cancellation window before committing a verified result.
+    {
+        let mut active = ACTIVE.lock().unwrap();
+        let current = active.as_mut().context("Generation stopped")?;
+        ensure!(
+            current.id == id && current.cancel.take().is_some(),
+            "Generation stopped"
+        );
+    }
+    tokio::task::spawn_blocking(move || publish(&root, &scratch.0, &kind, &id, &call_id)).await?
+}
+
+pub async fn handle(shared: &SharedDb, p: &Value) -> Result<Value> {
+    let key = super::scope_key("creative-run", p)?;
+    let store = shared.lock().unwrap();
+    let row = resolve(&store, p)?;
+    let mut last = store.get("presentation", &key)?.unwrap_or(json!({}));
+    let mut active = ACTIVE.lock().unwrap();
+    let running = active.as_ref().is_some_and(|a| last["id"] == a.id);
+    let same = p["folderId"] == last["folderId"] && p["projectRevision"] == last["projectRevision"];
+    match p["action"].as_str() {
+        Some("status") => {
+            if !same {
+                return Ok(json!({}));
+            }
+            if !running && last["state"] == "running" {
+                last["state"] = json!("interrupted");
+            }
+            return Ok(last);
+        }
+        Some("cancel") => {
+            ensure!(
+                same && running && last["id"] == p["id"],
+                "Refresh this job first"
+            );
+            let sender = active
+                .as_mut()
+                .and_then(|a| a.cancel.take())
+                .context("Generation is already finishing")?;
+            let _ = sender.send(());
+            return Ok(last);
+        }
+        Some("generate") => {}
+        _ => bail!("Choose a media action"),
+    }
+    ensure!(
+        p["confirmed"] == true && matches!(p["kind"].as_str(), Some("image" | "video")),
+        "Confirm one generation"
+    );
+    ensure!(active.is_none(), "Another generation is running");
+    ensure!(
+        p["previous"] == last["id"] || (!same && p["previous"].is_null()),
+        "Refresh before generating again"
+    );
+    authority(&store, p)?;
+    let id = Uuid::new_v4().to_string();
+    let run = json!({"id":id,"state":"running","folderId":p["folderId"],"projectRevision":p["projectRevision"],"kind":p["kind"],"startedAt":db::now_ms(),"reference":p["path"],"brief":p["brief"],"frame":p["frame"]});
+    ensure!(run.to_string().len() < 10000, "Shorten the brief");
+    store.put("presentation", &key, &run)?;
+    let (sender, receiver) = oneshot::channel();
+    *active = Some(Running {
+        id: id.clone(),
+        cancel: Some(sender),
+    });
+    let db = shared.clone();
+    let args = p.clone();
+    let mut receipt = run.clone();
+    drop(active);
+    drop(store);
+    drop(row);
+    tokio::spawn(async move {
+        let _lease = Lease;
+        match generate(&db, &args, &id, receiver).await {
+            Ok(path) => {
+                receipt["state"] = json!("complete");
+                receipt["path"] = json!(path);
+            }
+            Err(e) => {
+                receipt["state"] = json!("stopped");
+                receipt["error"] = json!(e.to_string().chars().take(180).collect::<String>());
+            }
+        }
+        receipt["finishedAt"] = json!(db::now_ms());
+        let store = db.lock().unwrap();
+        if store
+            .get("presentation", &key)
+            .ok()
+            .flatten()
+            .is_some_and(|v| v["id"] == id)
+        {
+            let _ = store.put("presentation", &key, &receipt);
+        }
+    });
+    Ok(run)
+}

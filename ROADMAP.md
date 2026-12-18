@@ -2,6 +2,10 @@
 
 Updated 17 December 2026. The source and binary releases are public. The [release-readiness backlog](docs/release-readiness.md) tracks implementation and acceptance.
 
+## Creative Workspace (v0.14.0, in development)
+
+Compare visual alternatives and bring a reviewed asset into implementation and verification. See the [acceptance checklist](docs/creative-workspace.md).
+
 ## Living Workspace (v0.13.0)
 
 Carry reviewed knowledge between sessions, coordinate independent projects and explore connected source on the map. See the [implementation plan and acceptance checklist](docs/living-workspace.md).

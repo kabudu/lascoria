@@ -532,3 +532,91 @@ test('Context budgets include references, skip exact repeats and keep a new sess
   assert.equal(memoryContext([full], 'x'.repeat(11999), false).canAppend, false);
   assert.equal(literal('![x](u)<a>'), String.raw`\!\[x\]\(u\)\<a\>`);
 });
+
+test('Creative choices are bound to a session, folder and exact bytes, including after restart', async (t) => {
+  const { directory, repos, model, restart } = await fixture(t);
+  const folders = Object.entries(repos).map(([name, path]) => ({ id: randomUUID(), name, path }));
+  const projectId = randomUUID();
+  await request(directory, 'project/save', {
+    id: projectId,
+    name: 'Art',
+    folders,
+    expectedRevision: 0,
+  });
+  const { sessionId } = await request(directory, 'start', {
+    projectId,
+    projectRevision: 1,
+    permissionProfile: ':read-only',
+  });
+  assert.ok(sessionId);
+  const scope = { sessionId, folderId: folders[0].id, projectRevision: 1 };
+  const run = (action, params = {}) =>
+    request(directory, 'creative/assets', { ...scope, action, ...params });
+  const dir = join(repos.app, 'generated_images');
+  await mkdir(dir);
+  const path = 'generated_images/boat.png';
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD0cAAAAASUVORK5CYII=',
+    'base64',
+  );
+  await writeFile(join(dir, 'boat.png'), png);
+  const { symlink, link, truncate } = await import('node:fs/promises');
+  await writeFile(join(dir, 'fake.png'), 'not an image');
+  await writeFile(join(dir, 'huge.png'), png);
+  await truncate(join(dir, 'huge.png'), 13 * 1024 * 1024);
+  if (process.platform !== 'win32') {
+    await symlink(join(dir, 'boat.png'), join(dir, 'alias.png'));
+    await link(join(dir, 'fake.png'), join(dir, 'link.png'));
+  }
+  const count = model.requests.length;
+  const listed = await run('list');
+  assert(listed.paths.includes(path));
+  for (const bad of [
+    '../boat.png',
+    'generated_images/../boat.png',
+    'generated_images/a/b.png',
+    'generated_images/alias.png',
+    'generated_images/huge.png',
+    'generated_images/fake.png',
+    'generated_images/CON.png',
+    'generated_images/boat.png:foo.png',
+  ])
+    await assert.rejects(run('preview', { path: bad }));
+  for (const params of [
+    { projectRevision: 2 },
+    { folderId: randomUUID() },
+    { sessionId: randomUUID() },
+    { folderId: folders[1].id },
+  ])
+    await assert.rejects(run('preview', { path, ...params }));
+  const { digest, data } = await run('preview', { path });
+  assert.deepEqual(Buffer.from(data, 'base64'), png);
+  await assert.rejects(run('use', { path, digest, revision: 0 }));
+  const choices = await Promise.allSettled(
+    ['a', 'b'].map((note) => run('approve', { path, digest, revision: 0, note })),
+  );
+  assert.equal(choices.filter((r) => r.status === 'fulfilled').length, 1);
+  assert.equal((await run('use', { path, digest, revision: 1 })).digest, digest);
+  const other = await run('list', { folderId: folders[1].id });
+  assert.deepEqual(other.history, []);
+  assert.equal(other.revision, 0);
+  await writeFile(join(dir, 'mismatch.jpg'), png);
+  await assert.rejects(run('preview', { path: 'generated_images/mismatch.jpg' }));
+  await assert.rejects(
+    request(directory, 'creative/job', {
+      ...scope,
+      action: 'generate',
+      confirmed: true,
+      kind: 'image',
+      brief: 'test',
+      frame: 'Square',
+    }),
+  );
+  assert.equal(model.requests.length, count);
+  await restart();
+  assert.equal((await run('list')).history[0].asset.digest, digest);
+  await writeFile(join(dir, 'boat.png'), Buffer.concat([png, Buffer.from('changed')]));
+  await assert.rejects(run('use', { path, digest, revision: 1 }));
+  await assert.rejects(run('approve', { path, digest, revision: 1 }));
+  assert.equal((await run('revoke', { revision: 1 })).revision, 2);
+});
