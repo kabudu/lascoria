@@ -1548,8 +1548,9 @@ main {
   font-size: 0.72rem;
 }
 .tabs {
-  padding: 0 20px;
-  gap: 18px;
+  flex-wrap: wrap;
+  padding: 0 min(5%, 20px);
+  gap: 0 min(2%, 8px);
 }
 .tabs button {
   font-size: 0.72rem;

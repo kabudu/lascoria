@@ -34,7 +34,7 @@ type Props = {
   session: SessionRow;
   append: (text: string) => void;
   verify?: () => void;
-  delivery: () => void;
+  delivery: (folder?: string) => void;
   source: (folder?: string) => void;
 };
 function Media({ asset, ready }: { asset: Preview; ready: (ok: boolean) => void }) {
@@ -580,7 +580,7 @@ function Studio({
                     Verify in browser
                   </button>
                 )}
-                <button type="button" onClick={delivery}>
+                <button type="button" onClick={() => delivery(folder)}>
                   Review changes
                 </button>
               </div>

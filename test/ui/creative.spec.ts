@@ -7,12 +7,22 @@ for (const width of [1440, 900, 640, 480, 360]) {
       const status = {
         pid: 1,
         version: 'e1:1',
-        features: ['creativeWorkspace', 'accounts'],
+        features: ['creativeWorkspace', 'accounts', 'taskWorkspaces'],
         commands: [],
         sessions: [
           {
             id: 's',
             workspace: '/demo',
+            projectContext:
+              innerWidth === 480
+                ? {
+                    revision: 1,
+                    folders: [
+                      { id: 'app', name: 'App', path: '/demo' },
+                      { id: 'site', name: 'Site', path: '/site' },
+                    ],
+                  }
+                : undefined,
             displayName: 'Paper harbour',
             generation: 1,
             lifecycle: 'connected',
@@ -46,6 +56,7 @@ for (const width of [1440, 900, 640, 480, 360]) {
               value: { sessionId: 's', theme: [900, 480].includes(innerWidth) ? 'dark' : 'light' },
             };
           if (a?.operation === 'review/list') return { artifacts: [], evidence: [] };
+          if (a?.operation === 'workspace/files') return { paths: [] };
           if (a?.operation === 'creative/job') {
             if (a.params.action === 'generate') {
               (window as any).sent = a.params;
@@ -96,6 +107,7 @@ for (const width of [1440, 900, 640, 480, 360]) {
     await page.keyboard.press('Control+k');
     await page.getByRole('dialog').getByRole('button', { name: 'Creative Workspace' }).click();
     const view = page.locator('.creative-dialog');
+    if (width === 480) await view.getByLabel('Project folder').selectOption('site');
     await view.getByPlaceholder(/paper boat/).fill('At sunset');
     await view.getByText('Generate image…', { exact: true }).click();
     await expect(view.getByText('Confirm generation')).toBeVisible();
@@ -132,6 +144,21 @@ for (const width of [1440, 900, 640, 480, 360]) {
       await expect(view.getByLabel('Option A')).toHaveValue('generated_images/boat.png');
       await expect(view.getByLabel('Option B')).toHaveValue('generated_images/variation.png');
       await view.getByRole('button', { name: 'Select A', exact: true }).click();
+    }
+    if (width === 480) {
+      await view.getByText('Review changes').click();
+      await expect(page.locator('.developer-workspace .snapshot-folder select')).toHaveValue(
+        'site',
+      );
+      const tab = page.locator('#tab-workspace');
+      await expect(tab).toHaveAttribute('aria-selected', 'true');
+      expect(
+        await tab.evaluate(
+          (el) =>
+            el.getBoundingClientRect().right <= el.parentElement!.getBoundingClientRect().right,
+        ),
+      ).toBe(true);
+      return;
     }
     await view.getByText('Draft implementation').click();
     await expect(page.locator('#message')).not.toHaveValue(/At sunset/);

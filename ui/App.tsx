@@ -5640,10 +5640,10 @@ export function App() {
               setMapFolder(folder);
               setModal('architecture');
             }}
-            delivery={() => {
+            delivery={(folderId) => {
               dismissDialog();
               jumpWorkspace(
-                { sessionId: session.id, turnId: task?.turnId ?? undefined },
+                { sessionId: session.id, turnId: task?.turnId ?? undefined, folderId },
                 'delivery',
               );
             }}
