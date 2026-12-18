@@ -4,7 +4,7 @@ Updated 8 November 2026, after v0.3.0. This is the consolidated product/release 
 
 ## Creative Workspace
 
-- [ ] Verify the [v0.14.0 acceptance checklist](creative-workspace.md) including media tool availability.
+- [x] Verify the [v0.14.0 acceptance checklist](creative-workspace.md) including media tool availability.
 
 ## Living Workspace
 

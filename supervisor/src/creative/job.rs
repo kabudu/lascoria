@@ -79,6 +79,7 @@ fn prepare(p: &Value, row: &Value) -> Result<Scratch> {
     let scratch = Scratch(dir);
 
     let mut prompt = String::new();
+    let mut continuation = false;
     ensure!(
         p["path"].is_null() && p["digest"].is_null()
             || p["path"].is_string() && p["digest"].is_string(),
@@ -102,9 +103,15 @@ fn prepare(p: &Value, row: &Value) -> Result<Scratch> {
             .1;
         let name = format!("reference.{ext}");
         runtime::platform::private_file(&scratch.0.join(&name), true)?.write_all(&bytes)?;
-        prompt = format!(
-            "Pass {name} directly to the generation tool as the visual reference. Do not inspect it with other tools. "
-        );
+        continuation = asset["mime"] == "video/mp4";
+        prompt = if continuation {
+            format!(
+                "Continue the clip using previous_video_path={name}. Match the source ratio. Do not substitute a fresh generation or a restyle. If continuation fails, stop. "
+            )
+        } else {
+            format!("Pass {name} directly to the generation tool as the visual reference. ")
+        };
+        prompt.push_str("Do not inspect it with other tools. ");
     }
     let kind = p["kind"].as_str().context("Missing output")?;
     let spec = if kind == "image" {
@@ -114,9 +121,15 @@ fn prepare(p: &Value, row: &Value) -> Result<Scratch> {
     };
     let frame = p["frame"].as_str().context("Choose a shape")?;
     ensure!(
-        matches!(frame, "Landscape" | "Portrait" | "Square"),
+        matches!(frame, "Landscape" | "Portrait" | "Square")
+            || (continuation && frame == "Match source"),
         "Unknown shape"
     );
+    let frame = if continuation {
+        "match the source shape"
+    } else {
+        frame
+    };
     let brief = p["brief"].as_str().context("Describe the result")?.trim();
     ensure!(
         !brief.is_empty() && brief.chars().count() <= 1600,
@@ -389,4 +402,31 @@ pub async fn handle(shared: &SharedDb, p: &Value) -> Result<Value> {
         }
     });
     Ok(run)
+}
+
+#[test]
+fn continuation_uses_only_the_reviewed_clip() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("lascoria-clip-{}", Uuid::new_v4()));
+    fs::create_dir(&dir)?;
+    let root = Scratch(dunce::canonicalize(dir)?);
+    let row = json!({"workspace":root.0});
+    let path = "generated_videos/boat.mp4";
+    fs::create_dir(root.0.join("generated_videos"))?;
+    let bytes = b"\0\0\0\x10ftypisom0000";
+    fs::write(root.0.join(path), bytes)?;
+    let mut request = json!({"kind":"video","brief":"Follow the boat","frame":"Match source"});
+    assert!(prepare(&request, &row).is_err());
+    request["path"] = json!(path);
+    request["digest"] = inspect(&fs::canonicalize(&root.0)?, &request)?.0["digest"].clone();
+    let staging = prepare(&request, &row)?;
+    assert_eq!(fs::read(staging.0.join("reference.mp4"))?, bytes);
+    let prompt = fs::read_to_string(staging.0.join("brief.txt"))?;
+    assert!(prompt.contains("previous_video_path=reference.mp4"));
+    assert!(prompt.contains("match the source shape"));
+    request["kind"] = json!("image");
+    assert!(prepare(&request, &row).is_err());
+    request["kind"] = json!("video");
+    fs::write(root.0.join(path), b"\0\0\0\x10ftypisom0001")?;
+    assert!(prepare(&request, &row).is_err());
+    Ok(())
 }

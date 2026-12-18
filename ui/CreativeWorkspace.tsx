@@ -253,7 +253,8 @@ function Studio({
     };
   }, []);
   const prefix = location ? 'Work in the project folder ' + JSON.stringify(location) + '. ' : '';
-  const video = kind === 'Video';
+  const continuation = active?.mime === 'video/mp4';
+  const video = continuation || kind === 'Video';
 
   const model = video ? 'Muse Video 2' : 'Muse Image 2';
   const muse = session.state.modelRoute?.modelId?.startsWith('muse-');
@@ -328,7 +329,7 @@ function Studio({
               action,
               previous: job?.id,
               confirmed: true,
-              frame,
+              frame: continuation ? 'Match source' : frame,
               brief,
               kind: video ? 'video' : 'image',
               path: active?.path,
@@ -416,7 +417,7 @@ function Studio({
               onClick={() => {
                 setBrief(job.brief ?? '');
                 setEditing(true);
-                setFrame(job.frame ?? 'Landscape');
+                setFrame(job.frame === 'Match source' ? 'Landscape' : (job.frame ?? 'Landscape'));
                 setKind(job.kind === 'video' ? 'Video' : 'Image');
                 setConfirming(false);
               }}
@@ -611,10 +612,16 @@ function Studio({
         open={editing}
         onToggle={(e) => setEditing(e.currentTarget.open)}
       >
-        <summary>{active ? 'Create a variation' : 'Create media'}</summary>
+        <summary>
+          {continuation ? 'Continue this clip' : active ? 'Create a variation' : 'Create media'}
+        </summary>
         <div className="creative-brief" onChange={() => setConfirming(false)}>
           <label>
-            {active ? 'Describe the change' : 'What should Muse create?'}
+            {continuation
+              ? 'What happens next?'
+              : active
+                ? 'Describe the change'
+                : 'What should Muse create?'}
             <textarea
               rows={3}
               value={brief}
@@ -623,23 +630,30 @@ function Studio({
               onChange={(e) => setBrief(e.target.value)}
             />
           </label>
-          <div className="creative-fields">
-            <label>
-              Output
-              <select value={kind} onChange={(e) => setKind(e.target.value)}>
-                <option>Image</option>
-                <option>Video</option>
-              </select>
-            </label>
-            <label>
-              Shape
-              <select value={frame} onChange={(e) => setFrame(e.target.value)}>
-                <option>Landscape</option>
-                <option>Portrait</option>
-                <option>Square</option>
-              </select>
-            </label>
-          </div>
+          {continuation ? (
+            <small>
+              Continues the last frame in the same shape. Use a 24 fps clip at least four seconds
+              long.
+            </small>
+          ) : (
+            <div className="creative-fields">
+              <label>
+                Output
+                <select value={kind} onChange={(e) => setKind(e.target.value)}>
+                  <option>Image</option>
+                  <option>Video</option>
+                </select>
+              </label>
+              <label>
+                Shape
+                <select value={frame} onChange={(e) => setFrame(e.target.value)}>
+                  <option>Landscape</option>
+                  <option>Portrait</option>
+                  <option>Square</option>
+                </select>
+              </label>
+            </div>
+          )}
           {active && (
             <div className="creative-row">
               <small>Reference · {active.path}</small>
@@ -656,9 +670,6 @@ function Studio({
                 Clear selection
               </button>
             </div>
-          )}
-          {active?.mime === 'video/mp4' && !video && (
-            <small>Choose Video or clear the clip to generate an image.</small>
           )}
           {!eligible && (
             <small>
@@ -688,7 +699,6 @@ function Studio({
               className={active ? '' : 'primary'}
               disabled={
                 statusError ||
-                (active?.mime === 'video/mp4' && !video) ||
                 !job ||
                 !eligible ||
                 running ||
@@ -702,9 +712,11 @@ function Studio({
               {confirming
                 ? 'Confirm generation'
                 : active
-                  ? video && active.width
-                    ? 'Animate image…'
-                    : 'Create variation…'
+                  ? continuation
+                    ? 'Continue video…'
+                    : video && active.width
+                      ? 'Animate image…'
+                      : 'Create variation…'
                   : 'Generate ' + kind.toLowerCase() + '…'}
             </button>
             {confirming && (

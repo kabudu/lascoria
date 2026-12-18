@@ -390,12 +390,13 @@ test(
     const state = [];
     for (const [index, path] of Object.values(repos).entries()) {
       const projectId = randomUUID();
+      const folderId = randomUUID();
       await call('project/save', {
         id: projectId,
         name: 'Mission ' + index,
         goal: 'Local goal ' + index,
         expectedRevision: 0,
-        folders: [{ id: randomUUID(), name: 'Code', path }],
+        folders: [{ id: folderId, name: 'Code', path }],
       });
       const start = await call('start', { projectId, projectRevision: 1, isolated: true });
       assert.equal(start.status, 'applied', JSON.stringify(start));
@@ -422,6 +423,7 @@ test(
         ],
       });
       state.push({
+        folderId,
         projectId,
         sessionId,
         taskId: id,
@@ -475,17 +477,43 @@ test(
       } = await call('mission/get', { projectId: item.projectId });
       item.revision = revision;
     };
+    const path = 'generated_images/approved.png';
+    const file = join(a.workspace, path);
+    const original = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD0cAAAAASUVORK5CYII=',
+      'base64',
+    );
+    await mkdir(join(a.workspace, 'generated_images'));
+    await writeFile(file, original);
+    const asset = (item, action, params = {}) =>
+      call('creative/assets', {
+        sessionId: item.sessionId,
+        folderId: item.folderId,
+        projectRevision: 1,
+        action,
+        path,
+        ...params,
+      });
+    const { digest } = await asset(a, 'preview');
+    await asset(a, 'approve', { digest, revision: 0, note: 'Private design rationale' });
+    assert.equal((await asset(a, 'use', { digest, revision: 1 })).digest, digest);
+    assert.deepEqual((await asset(b, 'list')).history, []);
+    await assert.rejects(asset(b, 'preview'));
     await run(a);
     await call('mission/advance', { projectId: a.projectId, runId: a.runId });
     a.revision = (await call('mission/get', { projectId: a.projectId })).plan.revision;
     const proof = { ...params(a), note: 'Private account decision' };
     const preview = await call('mission/evidencePreview', proof);
     await call('mission/accept', { ...proof, preview });
-    const file = join(a.workspace, 'shared.ts');
-    const original = await readFile(file, 'utf8');
-    await writeFile(file, 'export const changed=42;\n');
+    await writeFile(file, Buffer.concat([original, Buffer.from('changed')]));
+    await assert.rejects(asset(a, 'use', { digest, revision: 1 }));
     await assert.rejects(call('mission/launch', params(b)), /prerequisite/);
     await writeFile(file, original);
+    const source = join(a.workspace, 'shared.ts');
+    const text = await readFile(source, 'utf8');
+    await writeFile(source, 'export const changed=42;\n');
+    await assert.rejects(call('mission/launch', params(b)), /prerequisite/);
+    await writeFile(source, text);
     const before = model.requests.length;
     await run(b);
     assert.ok(model.requests.length > before);
@@ -493,6 +521,18 @@ test(
       JSON.stringify(model.requests.slice(before)),
       /Private account decision|Only local information 0/,
     );
+    assert.ok(!JSON.stringify(model.requests.slice(before)).includes(digest));
+    assert.doesNotMatch(
+      JSON.stringify(model.requests.slice(before)),
+      /Private design rationale|approved\.png/,
+    );
+    await call('mission/advance', { projectId: b.projectId, runId: b.runId });
+    b.revision = (await call('mission/get', { projectId: b.projectId })).plan.revision;
+    const second = { ...params(b), note: 'Checked dependent work' };
+    await call('mission/accept', {
+      ...second,
+      preview: await call('mission/evidencePreview', second),
+    });
     const view = await call('workspace/outcome', { action: 'read' });
     assert.equal(view.usage.launches, 2);
     assert.equal(view.trace[0].receipts.length, 1);
@@ -505,6 +545,8 @@ test(
     await restart();
     const restored = await call('workspace/outcome', { action: 'read' });
     assert.equal(restored.usage.launches, 2);
+    assert.equal(restored.trace[1].receipts.length, 1);
+    assert.doesNotMatch(JSON.stringify(restored.trace), /Private design rationale|approved\.png/);
     assert.deepEqual(restored.trace[0].dependants, [b.projectId]);
     assert.equal(restored.trace[0].receipts.length, 1);
     assert.doesNotMatch(
