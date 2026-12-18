@@ -66,6 +66,7 @@ pub(crate) struct FrameRequest {
     width: u16,
     height: u16,
     point: Option<[u16; 2]>,
+    expected: Option<String>,
     reload: bool,
     stop: bool,
 }
@@ -86,11 +87,13 @@ pub(crate) async fn studio_frame(
         width,
         height,
         point,
+        expected,
         reload,
         stop,
     } = request;
     if task.is_empty()
         || task.len() > 4096
+        || expected.as_ref().is_some_and(|s| s.len() > 800)
         || !matches!((width, height), (1280, 800) | (768, 1024) | (390, 844))
     {
         return Err("Select a task and preview size".into());
@@ -100,7 +103,7 @@ pub(crate) async fn studio_frame(
     }
     let mut active = RENDER.lock().await;
     let mut cancelled = CANCEL.subscribe();
-    let frame = json!({"width":width,"height":height,"x":point.map(|p|p[0]),"y":point.map(|p|p[1]),"reload":reload});
+    let frame = json!({"width":width,"height":height,"x":point.map(|p|p[0]),"y":point.map(|p|p[1]),"reload":reload,"expected":expected});
     let message = if let Some(id) = handle {
         if !active
             .as_ref()

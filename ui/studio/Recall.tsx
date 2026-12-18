@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { request } from '../api';
 import type { Scope } from './document';
 import { pack, type Recall, type Hint } from './context';
@@ -30,8 +30,45 @@ export default function RecallPanel({
   const [selected, pick] = useState<Hint[]>([]);
   const [note, write] = useState('');
   const [budget, limit] = useState(2400);
+  const noteId = useId();
   const sequence = useRef(0);
   const result = pack(note, selected, budget, existing);
+  async function prepare() {
+    const requestId = ++sequence.current;
+    busy(true);
+    fail('');
+    try {
+      const fresh = await request<Recall>('studio/recall', {
+        ...scope,
+        query: query.trim(),
+        focus,
+      });
+      if (sequence.current !== requestId) return;
+      // Another window may revoke a source or forget a decision while this panel is open.
+      const same = (a: Hint, b: Hint) =>
+        a.path === b.path &&
+        a.line === b.line &&
+        a.note === b.note &&
+        a.kind === b.kind &&
+        a.topic === b.topic &&
+        a.turn === b.turn;
+      if (selected.some((a) => !fresh.results.some((b) => same(a, b)))) {
+        set(fresh);
+        pick([]);
+        fail('Project context changed. Review the latest results before adding them.');
+        return;
+      }
+      draft(result.text);
+    } catch (e) {
+      if (sequence.current === requestId) {
+        set(undefined);
+        pick([]);
+        fail(String(e));
+      }
+    } finally {
+      if (sequence.current === requestId) busy(false);
+    }
+  }
   async function find() {
     if (!query.trim() || pending) return;
     const requestId = ++sequence.current;
@@ -49,14 +86,17 @@ export default function RecallPanel({
     } catch (e) {
       if (requestId === sequence.current) fail(String(e));
     } finally {
-      busy(false);
+      if (sequence.current === requestId) busy(false);
     }
   }
   useEffect(() => {
     if (initial) void find();
+    return () => {
+      sequence.current++;
+    };
   }, []);
   return (
-    <section className="studio-memory" aria-label="Project search">
+    <section aria-busy={pending} className="studio-memory" aria-label="Project search">
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -71,6 +111,7 @@ export default function RecallPanel({
           placeholder="Search files, symbols, decisions and this session…"
           onChange={(e) => {
             sequence.current++;
+            busy(false);
             set(undefined);
             pick([]);
             fail('');
@@ -85,9 +126,9 @@ export default function RecallPanel({
       {error && <p role="alert">{error}</p>}
       {reply && (
         <>
-          <small>
-            Ranked locally by Mnemara · Current folder and recent session messages. Source search
-            samples up to 128 tracked files.
+          <small aria-live="polite">
+            {reply.partial ? 'Partial results · ' : ''}Ranked locally by Mnemara · Current folder
+            and recent session messages. Source search samples up to 128 tracked files.
           </small>
           {reply.impact.length > 0 && (
             <details>
@@ -103,39 +144,43 @@ export default function RecallPanel({
             </details>
           )}
           {!reply.results.length && <p>No matches in the available context.</p>}
-          {reply.results.map((h, i) => (
-            <section key={i}>
-              <div>
-                <small>
-                  {h.kind} · {h.path ?? h.topic}
-                  {h.line ? ' · ' + h.line : ''}
-                </small>
-                <p>{h.note}</p>
-              </div>
-              {h.path && (
+          <div className="studio-hits" role="list">
+            {reply.results.map((h, i) => (
+              <section role="listitem" key={i}>
+                <div>
+                  <small>
+                    {h.kind} · {h.path ?? h.topic}
+                    {h.line ? ' · ' + h.line : ''}
+                  </small>
+                  <p>{h.note}</p>
+                </div>
+                {h.path && (
+                  <button
+                    aria-label={`Open ${h.path} at line ${h.line ?? 1}`}
+                    onClick={() => open(h.path!, h.line)}
+                  >
+                    Open
+                  </button>
+                )}
                 <button
-                  aria-label={`Open ${h.path} at line ${h.line ?? 1}`}
-                  onClick={() => open(h.path!, h.line)}
+                  aria-label={`Include ${h.kind} · ${h.path ?? h.topic} · result ${i + 1}`}
+                  disabled={pending}
+                  aria-pressed={selected.includes(h)}
+                  onClick={() =>
+                    pick(selected.includes(h) ? selected.filter((s) => s !== h) : [...selected, h])
+                  }
                 >
-                  Open
+                  {selected.includes(h) ? 'Included' : 'Include'}
                 </button>
-              )}
-              <button
-                aria-label={`Include ${h.kind} · ${h.path ?? h.topic} · result ${i + 1}`}
-                aria-pressed={selected.includes(h)}
-                onClick={() =>
-                  pick(selected.includes(h) ? selected.filter((s) => s !== h) : [...selected, h])
-                }
-              >
-                {selected.includes(h) ? 'Included' : 'Include'}
-              </button>
-            </section>
-          ))}
+              </section>
+            ))}
+          </div>
           {selected.length > 0 && (
             <>
-              <label htmlFor="studio-note">Task instruction</label>
+              <label htmlFor={noteId}>Task instruction</label>
               <textarea
-                id="studio-note"
+                id={noteId}
+                disabled={pending}
                 placeholder="What should Muse do?"
                 value={note}
                 maxLength={2000}
@@ -143,6 +188,7 @@ export default function RecallPanel({
               />
               <div>
                 <select
+                  disabled={pending}
                   aria-label="Context size"
                   value={budget}
                   onChange={(e) => limit(Number(e.target.value))}
@@ -151,7 +197,7 @@ export default function RecallPanel({
                   <option value="2400">Focused · 2.4 kB</option>
                   <option value="6000">Detailed · 6 kB</option>
                 </select>
-                <small>
+                <small aria-live="polite">
                   {result.added} bytes of context · {result.omitted} over budget · {result.repeated}{' '}
                   duplicates
                 </small>
@@ -163,8 +209,8 @@ export default function RecallPanel({
               {dirty && <small>Save or discard edits before returning to the draft.</small>}
               <button
                 className="primary"
-                disabled={dirty || !note.trim() || !result.added}
-                onClick={() => draft(result.text)}
+                disabled={pending || dirty || !note.trim() || !result.added}
+                onClick={() => void prepare()}
               >
                 Add to draft
               </button>

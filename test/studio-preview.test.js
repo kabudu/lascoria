@@ -61,7 +61,12 @@ test(
     assert.equal(second.element.hint, 'app.ts:1');
     assert.equal(second.element.rect[2], 390);
     assert.equal(second.issues.length, 1);
-    await query({ width: 390, height: 844, reload: true });
+    const after = await query({ width: 390, height: 844, reload: true, expected: 'Welcome' });
+    assert.equal(after.check, true);
+    assert.doesNotMatch(JSON.stringify(after), /Welcome/);
+    const absent = await query({ width: 390, height: 844, expected: '");console.error(42);//' });
+    assert.equal(absent.check, false);
+    assert.equal(absent.issues.length, 1);
     assert.equal(requests, 2);
     child.stdin.end();
     await once(child, 'exit');

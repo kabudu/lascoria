@@ -51,7 +51,13 @@ pub(super) fn rank(key: &str, entries: &[Value], query: String) -> Result<Vec<Va
             created_at_unix_ms: stamp,
             updated_at_unix_ms: stamp,
             expires_at_unix_ms: e["expires"].as_u64(),
-            importance_score: if pinned { 1.0 } else { 0.5 },
+            importance_score: if pinned {
+                1.0
+            } else if e["transient"] == true {
+                0.25
+            } else {
+                0.5
+            },
             summary: None,
             source_id: None,
             metadata: Default::default(),
@@ -69,7 +75,7 @@ pub(super) fn rank(key: &str, entries: &[Value], query: String) -> Result<Vec<Va
         &RecallQuery {
             scope,
             query_text: query,
-            max_items: 64,
+            max_items: records.len().max(1),
             token_budget: None,
             filters: Default::default(),
             include_explanation: true,

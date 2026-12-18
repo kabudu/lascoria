@@ -5,16 +5,19 @@ import Assets from './Assets';
 import { edit } from './document';
 
 const sizes = { Desktop: [1280, 800], Tablet: [768, 1024], Phone: [390, 844] } as const;
-type Size = keyof typeof sizes;
+export type Size = keyof typeof sizes;
 type Frame = {
   image: string;
   width: number;
   height: number;
   handle: string;
+  check?: boolean | null;
   issues: { label: string; line?: number }[];
   element?: { tag: string; hint?: string; rect: number[] };
 };
 type Props = {
+  initialSize: Size;
+  rememberSize: (size: Size) => void;
   scope: Scope;
   task: string;
   url: string;
@@ -31,6 +34,8 @@ function capture(image: string) {
   return new File([data], 'studio-preview.jpg', { type: 'image/jpeg' });
 }
 export default function Preview({
+  initialSize,
+  rememberSize,
   sources,
   writable,
   scope,
@@ -43,7 +48,7 @@ export default function Preview({
   close,
 }: Props) {
   const [address, setAddress] = useState(url);
-  const [mode, size] = useState<Size>('Desktop');
+  const [mode, size] = useState<Size>(initialSize);
   const [width, height] = sizes[mode];
   const [image, show] = useState<Frame>();
   const [overlay, place] = useState('');
@@ -55,6 +60,7 @@ export default function Preview({
   const [include, attach] = useState(false);
   const [note, write] = useState('');
   const [paused, pause] = useState(false);
+  const [expected, expectText] = useState('');
   const [finding, report] = useState('');
   const alive = useRef(true);
   const active = useRef<string | undefined>(undefined);
@@ -103,6 +109,7 @@ export default function Preview({
             height: h,
             point,
             reload: !!handle && reload,
+            expected: reload ? expected.trim() : undefined,
             stop: false,
           },
         });
@@ -121,7 +128,9 @@ export default function Preview({
       place('');
       show(frame);
       size(resize);
+      rememberSize(resize);
       locate(undefined);
+      if (!reload) report('');
       if (resize !== mode) {
         pin(undefined);
         report('');
@@ -138,15 +147,26 @@ export default function Preview({
       }
       if (reload && image) {
         const prior = image.issues;
-        report(
-          !prior.length
-            ? 'No earlier error to check'
-            : prior.some((a) => frame.issues.some((b) => a.label === b.label && a.line === b.line))
-              ? 'Error seen again'
-              : frame.issues.length
-                ? 'Different errors observed'
-                : 'No matching error on reload. Check the result visually.',
-        );
+        if (expected.trim()) {
+          report(
+            frame.check === true
+              ? 'Expected text found on reload.'
+              : frame.check === false
+                ? 'Expected text still missing on reload.'
+                : 'Inconclusive. The page was still loading.',
+          );
+        } else
+          report(
+            !prior.length
+              ? 'No earlier error to check'
+              : prior.some((a) =>
+                    frame.issues.some((b) => a.label === b.label && a.line === b.line),
+                  )
+                ? 'Error seen again'
+                : frame.issues.length
+                  ? 'Different errors observed'
+                  : 'No matching error on reload. Check the result visually.',
+          );
         pause(true);
       }
     } catch (e) {
@@ -340,6 +360,32 @@ export default function Preview({
               ))}
             </details>
           )}
+          <details
+            onToggle={(e) => {
+              if (e.currentTarget.open) pause(true);
+            }}
+          >
+            <summary>Check for text on reload</summary>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!waiting && expected.trim()) void read(undefined, true);
+              }}
+            >
+              <input
+                aria-label="Expected page text"
+                placeholder="Text the page should show"
+                maxLength={200}
+                disabled={waiting}
+                value={expected}
+                onChange={(e) => {
+                  expectText(e.target.value);
+                  report('');
+                }}
+              />
+              <button disabled={waiting || !expected.trim()}>Reload and check</button>
+            </form>
+          </details>
           {finding && <p role="status">{finding}</p>}
           <details
             onToggle={(e) => {

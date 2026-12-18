@@ -1,7 +1,7 @@
 //! Ephemeral local recall. Only notebook entries live in memory storage. The
 //! ranked source and transcript candidates exist for the duration of this read.
 use super::{knowledge, source, workspace};
-use crate::{db::now_ms, studio::files, worker::SharedDb};
+use crate::{studio::files, worker::SharedDb};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{collections::HashSet, path::Path};
@@ -18,16 +18,18 @@ fn relevant(text: &str, words: &[String]) -> bool {
     let text = text.to_lowercase();
     words.iter().any(|s| text.contains(s))
 }
-fn references(
-    root: &Path,
-    map: &Value,
-    query: &str,
-    focus: &str,
-) -> Result<(Vec<Value>, Vec<Value>)> {
+#[derive(Default)]
+struct Scan {
+    candidates: Vec<Value>,
+    impact: Vec<Value>,
+    partial: bool,
+}
+fn references(root: &Path, map: &Value, query: &str, focus: &str) -> Result<Scan> {
     let words = terms(query);
     if words.is_empty() {
-        return Ok((vec![], vec![]));
+        return Ok(Scan::default());
     }
+    let mut partial = map["partial"] == true;
     let mut candidates = Vec::new();
     let mut impact = Vec::new();
     let nodes = map["nodes"]
@@ -43,11 +45,18 @@ fn references(
             && node["links"]
                 .as_array()
                 .is_some_and(|ls| ls.iter().any(|l| l["path"] == focus))
-            && impact.len() < 20
         {
-            impact.push(json!({"path":path,"test":path.contains("test")||path.contains("spec")}));
+            if impact.len() < 20 {
+                let test = path
+                    .split(['/', '.', '_', '-'])
+                    .any(|s| matches!(s, "test" | "tests" | "spec" | "specs"));
+                impact.push(json!({"path":path,"test":test}));
+            } else {
+                partial = true;
+            }
         }
         if candidates.len() >= 120 || !node["digest"].is_string() {
+            partial = true;
             continue;
         }
         let title = path.replace(['/', '.', '-', '_'], " ");
@@ -56,14 +65,22 @@ fn references(
             candidates.push(json!({"kind":"File","path":path,"topic":title,"line":1,"note":path}));
         }
         if inspected >= 128 || budget == 0 {
+            partial = true;
             continue;
         }
         inspected += 1;
         let Ok(file) = files::read(root, path) else {
+            partial = true;
             continue;
         };
-        budget = budget.saturating_sub(file.text.len());
+        if file.text.len() > budget {
+            partial = true;
+            budget = 0;
+            continue;
+        }
+        budget -= file.text.len();
         if node["digest"] != source::fingerprint(file.text.as_bytes()) {
+            partial = true;
             continue;
         }
         for (n, line) in file
@@ -91,7 +108,11 @@ fn references(
             candidates.push(json!({"kind":if symbol{"Symbol"}else{"Reference"},"path":path,"topic":title,"line":n+1,"note":line.trim()}));
         }
     }
-    Ok((candidates, impact))
+    Ok(Scan {
+        candidates,
+        impact,
+        partial,
+    })
 }
 
 fn check_scope(db: &crate::db::Db, input: &Value) -> Result<Value> {
@@ -131,9 +152,9 @@ pub async fn recall(db: &SharedDb, p: &Value) -> Result<Value> {
     let map = super::read(db, &input).await?;
     let focus = p["focus"].as_str().unwrap_or("").to_owned();
     let q = query.clone();
-    let (map, mut candidates, impact) = tokio::task::spawn_blocking(move || {
-        let (c, i) = references(&root, &map, &q, &focus)?;
-        Ok::<_, anyhow::Error>((map, c, i))
+    let (map, scan) = tokio::task::spawn_blocking(move || {
+        let scan = references(&root, &map, &q, &focus)?;
+        Ok::<_, anyhow::Error>((map, scan))
     })
     .await??;
     let (book, history, local, key) = {
@@ -148,37 +169,93 @@ pub async fn recall(db: &SharedDb, p: &Value) -> Result<Value> {
         (book, history, local, super::memory_key(&row, &input)?)
     };
     let revision = local["revision"].clone();
-    let result=tokio::task::spawn_blocking(move||{
-        let words=terms(&query);
-        let items:Vec<Value>=serde_json::from_str(&history)?;
-        let mut seen=HashSet::new();
-        for item in items.iter().rev().take(150){
-            if !message_for(item,&session){continue}
-            let Some(text)=item["text"].as_str()else{continue};
-            let snippet=text.lines().take(80).map(|l|l.chars().take(320).collect::<String>()).find(|l|relevant(l,&words));
-            if let Some(note)=snippet&&seen.insert(note.clone()){
-                candidates.push(json!({"kind":if item["kind"]=="userMessage"{"Task"}else{"Transcript"},"topic":"Session","note":note,"turn":item["turnId"]}));
+    let result = tokio::task::spawn_blocking(move || {
+        let Scan {
+            mut candidates,
+            impact,
+            mut partial,
+        } = scan;
+        let words = terms(&query);
+        let items: Vec<Value> = serde_json::from_str(&history)?;
+        partial |= items.len() > 150;
+        let mut seen = HashSet::new();
+        for item in items
+            .iter()
+            .rev()
+            .take(150)
+            .filter(|i| message_for(i, &session))
+        {
+            let Some(text) = item["text"].as_str() else {
+                continue;
+            };
+            let snippet = text
+                .lines()
+                .take(80)
+                .map(|l| l.chars().take(320).collect::<String>())
+                .find(|l| relevant(l, &words));
+            if let Some(note) = snippet
+                && seen.insert(note.clone())
+            {
+                let kind = if item["kind"] == "userMessage" {
+                    "Task"
+                } else {
+                    "Transcript"
+                };
+                candidates
+                    .push(json!({"kind":kind,"topic":"Session","note":note,"turn":item["turnId"]}));
             }
-            if seen.len()>=32{break}
+            if seen.len() >= 32 {
+                partial = true;
+                break;
+            }
         }
-        let current=|e:&Value|map["nodes"].as_array().is_some_and(|nodes|nodes.iter().any(|n|n["path"]==e["path"]&&n["digest"].is_string()&&(e["digest"].is_null()||n["digest"]==e["digest"])));
-        for e in local["decisions"].as_array().into_iter().flatten().filter(|e|current(e)){
-            candidates.push(json!({"kind":"Decision","path":e["path"],"topic":e["path"],"note":e["note"]}));
+        let current = |e: &Value| {
+            map["nodes"].as_array().is_some_and(|nodes| {
+                nodes.iter().any(|n| {
+                    n["path"] == e["path"]
+                        && n["digest"].is_string()
+                        && (e["digest"].is_null() || n["digest"] == e["digest"])
+                })
+            })
+        };
+        for e in local["decisions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|e| current(e))
+        {
+            candidates.push(
+                json!({"kind":"Decision","path":e["path"],"topic":e["path"],"note":e["note"]}),
+            );
         }
-        let mut entries:Vec<Value>=book["entries"].as_array().into_iter().flatten().filter(|e|e["eligible"]==true&&(e["path"].is_null()||current(e))).cloned().collect();
-        for (n,mut candidate) in candidates.into_iter().enumerate(){
-            candidate["id"]=json!(format!("studio-{n}"));candidate["eligible"]=json!(true);candidate["updated"]=json!(now_ms());
+        let mut entries: Vec<Value> = book["entries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|e| e["eligible"] == true && (e["path"].is_null() || current(e)))
+            .cloned()
+            .collect();
+        for (n, mut candidate) in candidates.into_iter().enumerate() {
+            candidate["id"] = json!(format!("studio-{n}"));
+            candidate["eligible"] = json!(true);
+            candidate["transient"] = json!(true);
+            // Avoid manufacturing a recency advantage over curated notebook entries.
+            candidate["updated"] = json!(0);
             entries.push(candidate);
         }
-        let hits=knowledge::rank(&key,&entries,query)?;
-        let mut results=vec![];
-        for h in hits{
-            if let Some(e)=entries.iter().find(|e|e["id"]==h["id"]){
-                results.push(json!({"kind":e["kind"],"path":e["path"],"topic":e["topic"],"note":e["note"],"line":e["line"],"turn":e["turn"],"matches":h["matches"]}));
+        let hits = knowledge::rank(&key, &entries, query)?;
+        let mut results = vec![];
+        for hit in hits {
+            if let Some(e) = entries.iter().find(|e| e["id"] == hit["id"]) {
+                results.push(
+                    json!({"kind":e["kind"],"path":e["path"],"topic":e["topic"],"note":e["note"],
+                    "line":e["line"],"turn":e["turn"],"matches":hit["matches"]}),
+                );
             }
         }
-        Ok::<_,anyhow::Error>(json!({"results":results,"impact":impact,"partial":map["partial"]}))
-    }).await??;
+        Ok::<_, anyhow::Error>(json!({"results":results,"impact":impact,"partial":partial}))
+    })
+    .await??;
     let guard = db
         .lock()
         .map_err(|_| anyhow::anyhow!("Session unavailable"))?;

@@ -18,6 +18,9 @@ await copyFile('test/project-worktrees.test.js', join(output, 'testing/project-w
 await mkdir(join(output, 'ui'), { recursive: true });
 for (const file of ['deriveInsights.ts', 'memoryContext.ts'])
   await copyFile(join('ui', file), join(output, 'ui', file));
+await mkdir(join(output, 'ui/studio'), { recursive: true });
+for (const file of ['context.ts', 'proposal.ts'])
+  await copyFile(join('ui/studio', file), join(output, 'ui/studio', file));
 await copyFile('test/architecture.test.js', join(output, 'testing/architecture.test.js'));
 await copyFile('test/project-context.test.js', join(output, 'testing/project-context.test.js'));
 await copyFile('testing/provider.js', join(output, 'testing/provider.js'));

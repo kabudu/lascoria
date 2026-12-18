@@ -84,6 +84,33 @@ export async function studioPreview({
       element = result?.value;
     }
     if ((await targetPage()) !== page) throw Error('The preview changed address.');
+    let check;
+    if (
+      typeof request.expected === 'string' &&
+      request.expected.trim() &&
+      request.expected.length <= 200
+    ) {
+      const { executionContextId: contextId } = await send('Page.createIsolatedWorld', {
+        frameId,
+        worldName: 'studio-check',
+      });
+      // Only the comparison result is returned. Never collect page text or pass it to Muse.
+      const { result } = await send(
+        'Runtime.evaluate',
+        {
+          contextId,
+          expression:
+            'document.readyState==="complete" && document.body ? document.body.innerText.includes(' +
+            JSON.stringify(request.expected) +
+            ') : null',
+          returnByValue: true,
+          timeout: 1000,
+        },
+        2000,
+      );
+      check = typeof result?.value === 'boolean' ? result.value : null;
+      if ((await targetPage()) !== page) throw Error('The preview changed address.');
+    }
     const { data } = await send(
       'Page.captureScreenshot',
       { format: 'jpeg', quality: 70, captureBeyondViewport: false },
@@ -91,7 +118,9 @@ export async function studioPreview({
     );
     if (data.length > 460000 || (await targetPage()) !== page)
       throw Error('Cannot capture this preview.');
-    process.stdout.write(JSON.stringify({ image: data, width, height, element, issues }) + '\n');
+    process.stdout.write(
+      JSON.stringify({ image: data, width, height, element, issues, check }) + '\n',
+    );
     const [line] = await once(input, 'line', {
       signal: AbortSignal.any([lifetime, AbortSignal.timeout(30000)]),
     });

@@ -3,6 +3,7 @@ import type { EditorView } from '@codemirror/view';
 import { request } from '../api';
 import type { SessionRow } from '../types';
 import Editor from './Editor';
+import Connections from './Connections';
 import Inspect from './Inspect';
 import { proposal, observedWrite } from './proposal';
 import Proposed from './Proposed';
@@ -16,7 +17,7 @@ import {
   type Snapshot,
 } from './document';
 import './studio.css';
-import Preview from './Preview';
+import Preview, { type Size } from './Preview';
 import RecallPanel from './Recall';
 const Terminal = lazy(() => import('./Terminal'));
 
@@ -37,6 +38,9 @@ type Props = {
 };
 type Position = {
   url?: string;
+  viewport?: Size;
+  preview?: boolean;
+  terminal?: boolean;
   revisions?: Record<string, string>;
   folderId?: string;
   files: Location[];
@@ -80,8 +84,12 @@ export default function Studio({ session, target, close, append, draft }: Props)
       close();
     });
   }
-  const [preview, viewPage] = useState(false);
-  const [url, address] = useState(prior?.url ?? '');
+  const [connections, connect] = useState(false);
+  const sameFolder = prior?.folderId === folderId;
+  const [preview, viewPage] = useState(sameFolder && !!prior?.preview);
+  const viewport = useRef<Size>((sameFolder && prior?.viewport) || 'Desktop');
+  const [server, chooseServer] = useState(0);
+  const [url, address] = useState(sameFolder ? (prior?.url ?? '') : '');
   const lastFolder = useRef(folderId);
   const previewLocation = useRef(url);
   previewLocation.current = url;
@@ -89,13 +97,20 @@ export default function Studio({ session, target, close, append, draft }: Props)
     if (lastFolder.current !== folderId) {
       viewPage(false);
       address('');
+      viewport.current = 'Desktop';
+      toggle(false);
+      load(false);
+      connect(false);
       lastFolder.current = folderId;
     }
   }, [folderId]);
 
-  const [terminal, toggle] = useState(false);
-  const [used, load] = useState(false);
+  const [terminal, toggle] = useState(sameFolder && !!prior?.terminal);
+  const [used, load] = useState(terminal);
+  const panels = useRef({ preview, terminal });
+  panels.current = { preview, terminal };
   function consoleView() {
+    recall(false);
     setFocus(false);
     load(true);
     toggle((v) => !v);
@@ -150,7 +165,10 @@ export default function Studio({ session, target, close, append, draft }: Props)
   }
   async function finish(next: () => void) {
     await run(async () => {
-      for (const d of docs) await release(d).catch(() => {});
+      for (const d of docs) {
+        if (next === close) await release(d).catch(() => {});
+        else await release(d);
+      }
       next();
     });
   }
@@ -232,6 +250,8 @@ export default function Studio({ session, target, close, append, draft }: Props)
       positions.set(key, {
         folderId: scope.folderId,
         url: previewLocation.current,
+        viewport: viewport.current,
+        ...panels.current,
         revisions: Object.fromEntries(docs.map((d) => [d.path, d.revision])),
         files: docs.map(({ path, line }) => ({ path, line })),
         last: docs[active]?.path,
@@ -367,6 +387,7 @@ export default function Studio({ session, target, close, append, draft }: Props)
         e.preventDefault();
         if (leaving) leave(false);
         else if (memory) recall(false);
+        else if (connections) connect(false);
         else if (preview) viewPage(false);
         else if (terminal) toggle(false);
         else if (ask) setAsk(false);
@@ -391,6 +412,7 @@ export default function Studio({ session, target, close, append, draft }: Props)
         }
         if (e.key.toLowerCase() === 'p') {
           e.preventDefault();
+          recall(false);
           pick(true);
           search.current?.focus();
         }
@@ -403,11 +425,15 @@ export default function Studio({ session, target, close, append, draft }: Props)
         if (e.key === '2') {
           e.preventDefault();
           setFocus(false);
+          recall(false);
           viewPage(!preview);
         }
         if (e.key === '1') {
           e.preventDefault();
-          views.current.get(doc?.path)?.focus();
+          recall(false);
+          if (doc) pick(false);
+          if (matchMedia('(max-width:950px)').matches) viewPage(false);
+          requestAnimationFrame(() => views.current.get(doc?.path)?.focus());
         }
         if (e.key === 'k' || e.key === 'j') e.stopPropagation();
       }}
@@ -490,7 +516,13 @@ export default function Studio({ session, target, close, append, draft }: Props)
           <button aria-expanded={terminal} onClick={consoleView}>
             Terminal
           </button>
-          <button aria-expanded={preview} onClick={() => viewPage(!preview)}>
+          <button
+            aria-expanded={preview}
+            onClick={() => {
+              recall(false);
+              viewPage(!preview);
+            }}
+          >
             Preview
           </button>
           {doc && (
@@ -500,6 +532,17 @@ export default function Studio({ session, target, close, append, draft }: Props)
                   Inspect code
                 </button>
               )}
+              <button
+                aria-expanded={connections}
+                onClick={() => {
+                  connect(!connections);
+                  recall(false);
+                  pick(false);
+                  analyze(false);
+                }}
+              >
+                Impact
+              </button>
               <span className="studio-status">
                 {doc.external
                   ? 'Changed on disk'
@@ -546,7 +589,7 @@ export default function Studio({ session, target, close, append, draft }: Props)
       )}
       {memory && !focus && (
         <RecallPanel
-          key={JSON.stringify([scope, target.task])}
+          key={JSON.stringify([scope, target.task, doc?.path])}
           scope={scope}
           initial={(selection || doc?.path.split('/').pop()?.split('.')[0] || '')
             .trim()
@@ -684,9 +727,11 @@ export default function Studio({ session, target, close, append, draft }: Props)
         </div>
         {preview && !focus && (
           <Preview
+            initialSize={viewport.current}
+            rememberSize={(v) => (viewport.current = v)}
             sources={docs.map((d) => d.text)}
             writable={!!writable}
-            key={JSON.stringify([scope, target.task])}
+            key={JSON.stringify([scope, target.task, server])}
             task={target.task || session.id}
             scope={scope}
             dirty={dirty}
@@ -701,7 +746,16 @@ export default function Studio({ session, target, close, append, draft }: Props)
           />
         )}
       </div>
-      {inspect && doc && !picking && (
+      {connections && doc && !picking && !memory && !focus && (
+        <Connections
+          scope={scope}
+          path={doc.path}
+          edits={docs.filter((d) => d.text !== d.base || d.saved).map((d) => d.path)}
+          open={(path, line) => open(path, line, docs.length === 1)}
+          close={() => connect(false)}
+        />
+      )}
+      {inspect && doc && !picking && !memory && !focus && (
         <Inspect
           docs={docs}
           doc={doc}
@@ -727,7 +781,9 @@ export default function Studio({ session, target, close, append, draft }: Props)
           }}
         />
       )}
-      {change &&
+      {!memory &&
+        !focus &&
+        change &&
         !picking &&
         !doc.external &&
         doc.text === doc.base &&
@@ -754,7 +810,7 @@ export default function Studio({ session, target, close, append, draft }: Props)
             }}
           />
         )}
-      {ask && doc && (
+      {!memory && !focus && ask && doc && (
         <section className="studio-ask">
           <label>
             {selection
@@ -790,10 +846,11 @@ export default function Studio({ session, target, close, append, draft }: Props)
             key={JSON.stringify([scope, target.task])}
             scope={scope}
             task={target.task || session.id}
-            visible={terminal && !focus}
+            visible={terminal && !focus && !memory}
             folder={root}
             open={(p, line) => open(p, line)}
             preview={(url) => {
+              chooseServer((s) => s + 1);
               address(url);
               viewPage(true);
               toggle(false);

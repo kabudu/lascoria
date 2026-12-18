@@ -245,6 +245,18 @@ test(
       settingsRevision: disabled.settingsRevision,
       disabled: [],
     });
+    const next = await notes(0);
+    const noSuggestions = await notes(0, {
+      action: 'settings',
+      settingsRevision: next.settingsRevision,
+      disabled: ['suggestions'],
+    });
+    await assert.rejects(recall(0, 'keychain'), /off in Settings/);
+    await notes(0, {
+      action: 'settings',
+      settingsRevision: noSuggestions.settingsRevision,
+      disabled: [],
+    });
     const ranked = await recall(0, 'shared');
     assert.ok(ranked.results.some((e) => e.kind === 'Task' && e.note.includes('task 0')));
     assert.ok(!ranked.results.some((e) => e.kind === 'Task' && e.note.includes('task 1')));
@@ -356,6 +368,7 @@ test(
     for (const attempt of [
       () => read(0),
       () => local({}),
+      () => recall(0, 'shared'),
       () => notes(1, {}),
       () => request(directory, 'architecture/memory', scope(2)),
       () =>

@@ -21,7 +21,24 @@ for (const width of [1440, 820, 390, 1920]) {
             state: {
               current: true,
               permissions: { current: true, permissionState: { profileId: ':ask-me' } },
-              items: [],
+              items:
+                innerWidth === 1440
+                  ? [
+                      {
+                        id: 'suggestion',
+                        itemId: 'suggestion',
+                        kind: 'agentMessage',
+                        status: 'completed',
+                        text: JSON.stringify({
+                          path: 'src/Welcome.tsx',
+                          revision:
+                            'export function Welcome() {\n  return <h1>Welcome aboard</h1>;\n}\n',
+                          before: 'Welcome aboard',
+                          after: 'Welcome back',
+                        }),
+                      },
+                    ]
+                  : [],
               approvals: [],
               userInputs: [],
               turns: [],
@@ -63,6 +80,7 @@ for (const width of [1440, 820, 390, 1920]) {
             ctx.fillText('Your next voyage starts here.', 30, 112);
             return {
               handle: 'frame',
+              check: a.expected === 'Paper harbour',
               width: a.width,
               height: a.height,
               image: canvas.toDataURL('image/jpeg').split(',')[1],
@@ -93,7 +111,34 @@ for (const width of [1440, 820, 390, 1920]) {
               ],
               impact: [],
             };
-          if (a?.operation === 'creative/assets') return { paths: [], history: [], revision: 1 };
+          if (a?.operation === 'architecture/read')
+            return {
+              nodes: [
+                { path: 'src/Welcome.tsx', links: [] },
+                { path: 'welcome.test.ts', links: [{ path: 'src/Welcome.tsx', line: 5 }] },
+              ],
+            };
+          if (a?.operation === 'creative/job')
+            return {
+              id: 'receipt1',
+              state: 'complete',
+              path: 'images/one.png',
+              brief: 'Paint the harbour',
+            };
+          if (a?.operation === 'creative/assets') {
+            const asset = { path: 'images/one.png', digest: '123', mime: 'image/png', revision: 1 };
+            if (a.params.action === 'preview')
+              return {
+                ...asset,
+                path: a.params.path,
+                data: document.createElement('canvas').toDataURL().split(',')[1],
+              };
+            return {
+              paths: [asset.path, 'images/two.png'],
+              history: [{ asset, action: 'approve', note: 'Approved violet' }],
+              revision: 1,
+            };
+          }
           if (a?.operation === 'review/list') return { artifacts: [], evidence: [] };
           if (a?.operation === 'workspace/files')
             return { paths: Object.keys(files).filter((f) => f.includes(a.params.query || '')) };
@@ -125,6 +170,17 @@ for (const width of [1440, 820, 390, 1920]) {
     await expect(view.locator('.cm-content')).toContainText('Welcome aboard');
     await button('Edit file').click();
     const code = view.locator('.cm-content').first();
+    if (width === 1440) {
+      await view.getByText('Suggested edit from Muse · Review').click();
+      await view.getByLabel('Replacement').fill('Welcome again');
+      await button('Apply to editor').click();
+      await expect(code).toContainText('Welcome again');
+      await page.keyboard.press('ControlOrMeta+z');
+      await expect(code).toContainText('Welcome aboard');
+      await view.getByText('Suggested edit from Muse · Review').click();
+      await button('Reject').click();
+      await expect(view.getByText('Suggested edit from Muse · Review')).toHaveCount(0);
+    }
     await code.click();
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End');
     await page.keyboard.type('// Sample');
@@ -157,6 +213,9 @@ for (const width of [1440, 820, 390, 1920]) {
       await button('Save').click();
       await expect(button('Save')).toBeDisabled();
     }
+    await button('Impact').click();
+    await expect(button('Test · welcome.test.ts:5')).toBeVisible();
+    await button('Close impact').click();
     await button('Find a file').click();
     await button('Open beside src/harbour.css').click();
     await expect(view.locator('.cm-content')).toHaveCount(2);
@@ -192,10 +251,28 @@ for (const width of [1440, 820, 390, 1920]) {
     await button('Inspect element at pointer or centre').click();
     await expect(button('Open src/Welcome.tsx:2')).toBeVisible();
     await view.screenshot({ path: info.outputPath('preview.png') });
+    if (width === 1440) {
+      await view.getByText('Try project assets').click();
+      const select = view.getByLabel('Preview asset');
+      await select.selectOption('images/two.png');
+      await expect(view.getByAltText('Asset placement preview')).toBeVisible();
+      await expect(button('Insert copy')).toHaveCount(0);
+      await select.selectOption('images/one.png');
+      await expect(button('Insert copy')).toBeEnabled();
+      await view.getByText(/Approval ·/).click();
+      await expect(view.getByText(/Paint the harbour/)).toBeVisible();
+      await view.screenshot({ path: info.outputPath('assets.png') });
+    }
     await button('Recheck').click();
     await expect(view.getByText(/No matching error on reload/)).toBeVisible();
+    await view.getByText('Check for text on reload').click();
+    await view.getByLabel('Expected page text').fill('Paper harbour');
+    await button('Reload and check').click();
+    await expect(view.getByText('Expected text found on reload.')).toBeVisible();
     await button('Close preview').click();
     await button('Terminal').click();
+    await button('Restart').click();
+    await expect(button('Preview localhost:3300')).toBeVisible();
     await button('Stop').click();
     await button('Terminal').click();
     await button('Search project').click();
@@ -203,6 +280,16 @@ for (const width of [1440, 820, 390, 1920]) {
     await view.getByLabel('Task instruction').fill('Follow that decision');
     await expect(view.locator('.studio-memory pre')).toContainText('accessible shade');
     await view.screenshot({ path: info.outputPath('search.png') });
+    if (width === 1920) {
+      await view.getByText('Preview draft').click();
+      const outgoing = await view.locator('.studio-memory pre').innerText();
+      await button('Add to draft').click();
+      await expect(page.locator('#message')).toHaveValue(outgoing);
+      await page.keyboard.press('Control+k');
+      await page.getByRole('button', { name: 'Living Studio' }).click();
+      await expect(view.locator('.cm-content')).toHaveCount(2);
+      await button('Search project').click();
+    }
     await view.getByLabel('Search project and session').fill('another query');
     await expect(view.locator('.studio-memory pre')).toHaveCount(0);
     await button('Close search').click();

@@ -27,7 +27,8 @@ export function pack(instruction: string, hints: Hint[], budget = 2400, existing
     const source = h.path ? h.path + (h.line ? ':' + h.line : '') : h.topic;
     const record = JSON.stringify([h.kind, source, note]);
     const id = JSON.stringify([source, note]);
-    if (!note || seen.has(id) || instruction.includes(record) || existing.includes(record)) {
+    if (!note) continue;
+    if (seen.has(id) || instruction.includes(record) || existing.includes(record)) {
       repeated++;
       continue;
     }

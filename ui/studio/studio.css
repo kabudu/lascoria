@@ -407,14 +407,14 @@ dialog.studio[open] {
   flex: none;
 }
 .studio-memory :is(form, section),
-.studio-memory > div {
+.studio-memory > div:not(.studio-hits) {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
 .studio-memory input,
-.studio-memory > section > div {
+.studio-memory section > div {
   flex: 1;
   min-width: min(200px, 100%);
 }
@@ -573,4 +573,21 @@ dialog.studio[open] {
 .studio-pane > header button {
   min-width: 36px;
   min-height: 36px;
+}
+.studio-connections > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.studio-connections strong {
+  margin-inline-end: auto;
+}
+.studio-connections small {
+  display: block;
+  margin-block: 10px;
+  color: var(--muted);
+}
+.studio-connections button {
+  overflow-wrap: anywhere;
 }
