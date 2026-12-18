@@ -3,25 +3,42 @@
 import { chromium, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { copyFile, mkdir, readFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { copyFile, mkdir } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { once } from 'node:events';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-async function attach(app, profile) {
+// WebView2 does not consistently write DevToolsActivePort for port zero.
+// Reserve a loopback port on this single-use runner before launching the app.
+async function availablePort() {
+  const server = createServer();
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address();
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
+async function attach(app, port) {
+  const endpoint = 'http://127.0.0.1:' + port;
   for (let i = 0; i < 150; i++) {
     assert.equal(app.exitCode, null, 'Desktop exited before WebView2 started');
-    for (const folder of [profile, join(profile, 'EBWebView')]) {
-      const file = await readFile(join(folder, 'DevToolsActivePort'), 'utf8').catch(() => '');
-      const [port, path] = file.trim().split(/\r?\n/);
-      if (/^\d+$/.test(port) && /^\/devtools\/browser\/[0-9a-f-]+$/i.test(path)) {
-        return chromium.connectOverCDP('ws://127.0.0.1:' + port + path, { timeout: 10000 });
-      }
+    if (
+      await fetch(endpoint + '/json/version', {
+        signal: AbortSignal.timeout(750),
+        redirect: 'error',
+      }).then(
+        (r) => r.ok,
+        () => false,
+      )
+    ) {
+      return chromium.connectOverCDP(endpoint, { timeout: 10000 });
     }
     await delay(200);
   }
-  throw new Error('WebView2 did not create its temporary debugging endpoint');
+  throw new Error('The WebView2 loopback endpoint did not become ready');
 }
 
 export async function checkStudio(installed, directory) {
@@ -38,6 +55,7 @@ export async function checkStudio(installed, directory) {
     exe,
     constants.COPYFILE_EXCL,
   );
+  const port = await availablePort();
   const app = spawn(exe, [], {
     stdio: 'ignore',
     env: {
@@ -51,14 +69,14 @@ export async function checkStudio(installed, directory) {
       SCH_STATE_DIR: directory,
       WEBVIEW2_USER_DATA_FOLDER: profile,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
-        '--remote-debugging-address=127.0.0.1 --remote-debugging-port=0',
+        '--remote-debugging-address=127.0.0.1 --remote-debugging-port=' + port,
     },
   });
   await once(app, 'spawn');
   const exit = once(app, 'exit');
   let browser;
   try {
-    browser = await attach(app, profile);
+    browser = await attach(app, port);
     const current = () =>
       browser
         .contexts()
