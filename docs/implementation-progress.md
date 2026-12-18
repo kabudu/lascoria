@@ -2,6 +2,10 @@
 
 Started 15 October 2026 from `2253fd4`; reconciled 4 November after v0.1.9. Scope, acceptance criteria and the current status summary are in [release readiness](release-readiness.md#status-summary-4-november). **Implemented** and **verified** are separate; whole release gates stay unchecked until every acceptance item has evidence. The source has been public since 21 October and versioned binaries since v0.1.2; a published release does not close an open gate. Dated sections below record the state on their date.
 
+## Living Studio, v0.15.0 in development
+
+The [running checklist](living-studio.md) covers task-focused editing, local previews, supervised terminals, creative assets, transparent recovery and opt-in Mnemara context. Controlled tests run separately from live acceptance.
+
 ## Creative Workspace, v0.14.0
 
 [PR #63](https://github.com/kabudu/lascoria/pull/63) passed local CI and hosted checks on all three platforms. The [implementation and acceptance checklist](creative-workspace.md) tracks the path from a visual brief to a reviewed asset, implementation draft and browser check. The isolated subscription CLI returned both media types. Live SDK sessions did not expose those tools. The isolated desktop supervisor and worker generated a JPEG and a four-second MP4 from that reference using the subscription. Native macOS playback, approval, draft handoff and restart recovery passed. The subscription also produced a four-second continuation that played in native Windows. Controlled linked missions passed mutation, isolation, launch budget and restart checks. Delivery used a local remote and simulated GitHub.

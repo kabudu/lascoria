@@ -2,6 +2,10 @@
 
 Updated 8 November 2026, after v0.3.0. This is the consolidated product/release backlog; evidence lives in the [running checklist](implementation-progress.md) and the stage documents. The repository has been public since 21 October, hosted three-OS CI runs on every pull request and master push, and versioned binaries have been public since v0.1.2. Publishing a release does not close a gate: an unchecked item stays open until its own acceptance evidence exists, and a checked subtask does not close its parent.
 
+## Living Studio
+
+- [ ] Complete the [v0.15.0 acceptance checklist](living-studio.md), native verification, security and resource review and final CI.
+
 ## Creative Workspace
 
 - [x] Verify the [v0.14.0 acceptance checklist](creative-workspace.md) including media tool availability.

@@ -37,6 +37,7 @@ export function Workspace({
   busy,
   mutate,
   attach,
+  studio,
   openInEditor,
   initialFolderId,
   checkIds,
@@ -69,6 +70,7 @@ export function Workspace({
   };
   onPrObservation: (folderId: string | undefined, value: Json) => void;
   /** D2: open a repository-relative path in the user's editor. */
+  studio?: (path: string, folderId?: string) => void;
   openInEditor?: (path: string, folderId?: string) => void;
 }) {
   const [preview, setPreview] = useState<Json>(null);
@@ -208,6 +210,9 @@ export function Workspace({
                 <details key={f.path}>
                   <summary>{f.path}</summary>
                   <pre>{f.text ?? 'Binary content'}</pre>
+                  {studio && !removed && (
+                    <button onClick={() => studio(f.path, folderId)}>Open in Studio</button>
+                  )}
                   {openInEditor && !removed && (
                     <button onClick={() => openInEditor(f.path, folderId)}>Open in editor</button>
                   )}
@@ -357,6 +362,9 @@ export function Workspace({
                 >
                   Add file to task draft
                 </button>
+                {studio && (
+                  <button onClick={() => studio(file.path, folderId)}>Open in Studio</button>
+                )}
                 {openInEditor && (
                   <button onClick={() => openInEditor(file.path, folderId)}>Open in editor</button>
                 )}

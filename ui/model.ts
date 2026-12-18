@@ -1,5 +1,12 @@
 import type { NotificationListener } from '@muse-code/sdk';
 import type { SessionRow, Task, Prefs, Status } from './types';
+export function restoring(s: SessionRow) {
+  return (
+    s.lifecycle === 'starting' ||
+    s.lifecycle === 'recovering' ||
+    (s.lifecycle === 'interrupted' && s.durability === 'durable' && (s.attempts ?? 0) < 2)
+  );
+}
 export function desktopToolApproval(
   value: Status['sessions'][number]['state']['approvals'][number],
 ) {
@@ -100,6 +107,20 @@ export function attention(status: Status, prefs: Prefs) {
     const target = (turnId?: string) => nodes.find((t) => t.turnId === turnId)?.id ?? nodes[0]?.id;
     return [
       ...(session.interruptions ?? [])
+        .filter((i) => {
+          if (!i.transportOnly) return true;
+          if (!session.state.current || restoring(session)) return false;
+          if (
+            i.pendingDecision &&
+            !session.state.approvals?.length &&
+            !session.state.userInputs?.length
+          )
+            return true;
+          if (!i.activeTurnId || session.state.activeTurnId === i.activeTurnId) return false;
+          return !session.state.turns?.some(
+            (t) => t.turnId === i.activeTurnId && t.terminal === 'completed',
+          );
+        })
         .filter(
           (i) =>
             !prefs.acknowledgedInterruptions?.includes(
@@ -112,9 +133,9 @@ export function attention(status: Status, prefs: Prefs) {
           target: target(),
           kind: 'interruption',
           historical: true,
-          label: 'Runtime interruption: ' + i.kind,
+          label: i.transportOnly ? 'Review interrupted work' : 'Runtime interruption: ' + i.kind,
         })),
-      ...(!session.state.current || session.lifecycle === 'interrupted'
+      ...(!restoring(session) && (!session.state.current || session.lifecycle === 'interrupted')
         ? [
             {
               id: `${session.id}:offline`,

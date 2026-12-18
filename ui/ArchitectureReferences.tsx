@@ -23,11 +23,13 @@ export function ArchitectureReferences({
   session,
   turn,
   nodes,
+  studio,
   trace,
 }: {
   session: SessionRow;
   turn?: string;
   nodes: Source[];
+  studio?: (path: string, line: number) => void;
   trace: (path: string) => void;
 }) {
   const reply = (session.state.items ?? [])
@@ -51,9 +53,12 @@ export function ArchitectureReferences({
         code may have changed.
       </p>
       {refs.map(({ path, line }) => (
-        <button key={path + ':' + line} onClick={() => trace(path)}>
-          Trace {path}:{line}
-        </button>
+        <div key={path + ':' + line}>
+          <button onClick={() => trace(path)}>
+            Trace {path}:{line}
+          </button>
+          {studio && <button onClick={() => studio(path, line)}>Open line {line} in Studio</button>}
+        </div>
       ))}
       <details>
         <summary>Answer excerpt</summary>

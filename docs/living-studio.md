@@ -1,0 +1,96 @@
+# Living Studio | v0.15.0
+
+Goal: open a task, find a visible problem, change its source alongside Muse, verify the result and return to the same constellation without losing work. The task remains the unit of ownership. Leave unrelated sessions and the initial canvas untouched.
+
+## Build and acceptance sequence
+
+The numbers follow the proposal. Each item requires behaviour and evidence. A checked item records the tested scope, with remaining platform checks listed separately.
+
+### A. Edit in place
+
+- [x] 1. Lazy, syntax-highlighted editor with deliberate save.
+- [ ] 2. Open from task, diff, source citation and architecture in the correct folder.
+- [x] 3. Split two files and keep independent selections and buffers.
+- [x] 4. On-demand language server diagnostics, completions and definition navigation.
+- [x] 5. Detect external edits and refuse stale saves without losing either version.
+
+### B. Visual development
+
+- [x] 6. Task-scoped live preview isolated from desktop IPC.
+- [x] 7. Pick a rendered element and open a verified source location, with explicit fallback.
+- [ ] 8. Prepare a reviewable instruction with element context and optional visual evidence.
+- [x] 9. Desktop, tablet and phone viewport presets.
+- [x] 10. Compare before and after at matched sizes with a keyboard-operable slider.
+
+### C. Environments
+
+- [x] 11. Interactive terminal in the selected session folder.
+- [x] 12. Discover development scripts without executing them.
+- [ ] 13. Explicitly start, stop and restart a server.
+- [x] 14. Discover local preview addresses and link the right server.
+- [x] 15. Show owned process status and resources. Reap descendants on stop and shutdown.
+
+### D. Collaboration
+
+- [x] 16. Select source and prepare a focused Muse request.
+- [ ] 17. Accept, reject or refine a proposed edit against its original bytes.
+- [x] 18. Take temporary ownership while editing and release it safely.
+- [x] 19. Hand back reviewed edits with an explanation.
+- [ ] 20. Distinguish developer saves, observed agent changes and unattributed overlaps.
+
+### E. Debugging
+
+- [x] 21. Bounded development logs and errors tied to the task.
+- [ ] 22. Navigate local stack frames to source and architecture.
+- [x] 23. Inspect bounded console failures and failed requests without collecting credentials.
+- [ ] 24. Reproduce the issue and preview a focused investigation draft.
+- [ ] 25. Repeat the original check and distinguish fixed, recurring and inconclusive results.
+
+### F. Creative work
+
+- [x] 26. Insert the approved revision without clobbering another file.
+- [ ] 27. Preview an asset in context.
+- [ ] 28. Compare alternatives within a component without changing source.
+- [ ] 29. Flag missing, changed and potentially unused assets with scope disclosed.
+- [ ] 30. Follow the approved file back to its decision and available generation receipt.
+
+### G. Intelligence
+
+- [x] 31. Unified search over files, symbols, tasks, decisions and transcripts.
+- [x] 32. Suggest relevant context for the selection without sending it automatically.
+- [ ] 33. Surface affected components and tests as edits change.
+- [ ] 34. Brief returning users on what changed since their last visit.
+- [ ] 35. Restore per-task position, preview choices and live terminal context without replaying commands.
+
+### H. Polish
+
+- [ ] 36. Focus on a task and return to the same canvas position.
+- [ ] 37. Keyboard movement between canvas, editor, preview and terminal.
+- [ ] 38. Release inactive services and verify the dormant canvas remains lazy.
+- [ ] 39. Validate compact through ultrawide layouts, including zoom.
+- [ ] 40. Verify keyboard access, focus, reduced motion, contrast and action feedback in both themes.
+
+### I. Transparent recovery and focused context
+
+- [ ] 41. Restore supervisor connectivity automatically. Preserve drafts, never restart after intentional shutdown, never replay a mutation.
+- [ ] 42. Recover durable Muse hosts quietly across independent outages. Bound repeated failures, keep actionable interruptions and approvals visible, and retain diagnostic history.
+- [x] 43. Expand local Mnemara recall to current project decisions, source references and prior work. Respect intelligence settings, trust and project boundaries.
+- [x] 44. Deduplicate and budget optional context, disclose omissions, preview exact outgoing text and measure payload reduction without making extra model calls.
+
+## Implementation boundaries and reviews
+
+1. Build the editor and task focus first. Rust resolves a current session and folder, validates path, file identity and permissions and protects concurrent edits. React keeps unsaved text local. Test invalid paths, stale bytes, same-file edits, session switches, failed writes and keyboard return. Request Neon review of the boundary.
+2. Add supervised environments and inspection. Only explicit human actions can launch commands. Keep untrusted pages outside the privileged webview. Bind resources to the session, folder and client lifetime, cap output and retry time, and terminate only owned trees. Test untrusted paths and URLs, stale handles, input, resize, restart and cancellation. Request Neon review of isolation and performance.
+3. Connect diagnosis, media and project knowledge through the existing task context, draft and evidence paths. Treat project content as data. Never invent attribution, inferred proof or verified source links. Test the complete journey across two folders and concurrent sessions.
+4. Review screenshots with Neon and repeat after fixes. Check CPU, memory, lazy loading and cleanup. Run formatting, Rust review and Clippy, supply chain, repository privacy, full local CI and hosted platform CI. Record native acceptance separately. Keep release and publication separate.
+
+## Evidence
+
+- Editor milestone. Three scoped Rust tests and two controlled supervisor trials passed on macOS. The trials cover Unicode chunk boundaries, stale writes, generation changes, a second session sharing the folder, explicit release, PTY input and resizing, wrong-task access, package review and a real npm script. Native terminal UI and other platforms still need acceptance.
+- Playwright passed at 390, 820, 1440 and 1920 CSS pixels. Reviewed light and dark split layouts and ran axe. The 1440 case also verifies undo across save, definition navigation and completion. Language checks run a bundled TypeScript language service in a disposable worker on open JS and TS buffers. Other languages currently have syntax highlighting only.
+- Neon architecture and editor reviews informed the lease boundary, cross-session admission, sensitive path checks, focus return, mixed line ending refusal and preservation of undo. Follow up on large-file typing cost, platform identity checks and final review after integration.
+- The controlled Studio flow passed at all four widths after correcting the preview and terminal overlap. It exercises server URL discovery, selecting a local source hint, keyboard comparison, rechecking a browser error and reviewing context. A separate headless Chrome trial checks the isolated renderer. Source hints establish that the file and line exist, not that a component owns a DOM node.
+- Ten architecture tests passed, including a controlled three-session trial, cross-folder isolation, stale source checks, disabled recall, generation changes and no model requests during search. A Rust unit test excludes tool events and messages associated with other sessions. Asset insertion tests cover stale approval, forbidden destinations and existing files.
+- Mnemara Core ranks a temporary set of eligible decisions, file and symbol references and recent session excerpts. The local search reads up to 128 source files with a 2 MiB scan budget and samples the last 150 session items. It returns at most eight results. No separate transcript index is retained. SQLite remains authoritative for session state, commands and approvals.
+- Only selected material goes into a draft. Context budgets of 1,200, 2,400 and 6,000 UTF-8 bytes omit whole records and preserve the instruction. A synthetic repeated, multilingual fixture reduced draft bytes by over 90% compared with including all records. This is a payload test. Actual token use depends on the request and model.
+- Neon reviewed the architecture, editor, runtime, recovery, integration and visual layouts. Findings addressed include off-screen controls, preview expiry, cross-session filtering and delayed permission revocation. Final integrated review, native acceptance and CI remain open.

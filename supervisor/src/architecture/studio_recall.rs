@@ -1,0 +1,210 @@
+//! Ephemeral local recall. Only notebook entries live in memory storage. The
+//! ranked source and transcript candidates exist for the duration of this read.
+use super::{knowledge, source, workspace};
+use crate::{db::now_ms, studio::files, worker::SharedDb};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::{collections::HashSet, path::Path};
+
+fn terms(query: &str) -> Vec<String> {
+    query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| s.len() > 1)
+        .take(8)
+        .map(str::to_lowercase)
+        .collect()
+}
+fn relevant(text: &str, words: &[String]) -> bool {
+    let text = text.to_lowercase();
+    words.iter().any(|s| text.contains(s))
+}
+fn references(
+    root: &Path,
+    map: &Value,
+    query: &str,
+    focus: &str,
+) -> Result<(Vec<Value>, Vec<Value>)> {
+    let words = terms(query);
+    if words.is_empty() {
+        return Ok((vec![], vec![]));
+    }
+    let mut candidates = Vec::new();
+    let mut impact = Vec::new();
+    let nodes = map["nodes"]
+        .as_array()
+        .context("Source inventory unavailable")?;
+    let mut budget: usize = 2 * 1024 * 1024;
+    let mut inspected = 0;
+    for node in nodes {
+        let Some(path) = node["path"].as_str().filter(|s| files::validate(s).is_ok()) else {
+            continue;
+        };
+        if !focus.is_empty()
+            && node["links"]
+                .as_array()
+                .is_some_and(|ls| ls.iter().any(|l| l["path"] == focus))
+            && impact.len() < 20
+        {
+            impact.push(json!({"path":path,"test":path.contains("test")||path.contains("spec")}));
+        }
+        if candidates.len() >= 120 || !node["digest"].is_string() {
+            continue;
+        }
+        let title = path.replace(['/', '.', '-', '_'], " ");
+        let matched = relevant(&title, &words);
+        if matched {
+            candidates.push(json!({"kind":"File","path":path,"topic":title,"line":1,"note":path}));
+        }
+        if inspected >= 128 || budget == 0 {
+            continue;
+        }
+        inspected += 1;
+        let Ok(file) = files::read(root, path) else {
+            continue;
+        };
+        budget = budget.saturating_sub(file.text.len());
+        if node["digest"] != source::fingerprint(file.text.as_bytes()) {
+            continue;
+        }
+        for (n, line) in file
+            .text
+            .lines()
+            .enumerate()
+            .filter(|(_, l)| l.len() <= 300 && relevant(l, &words))
+            .take(2)
+        {
+            let symbol = line.split_whitespace().take(5).any(|s| {
+                matches!(
+                    s,
+                    "class"
+                        | "function"
+                        | "enum"
+                        | "interface"
+                        | "type"
+                        | "struct"
+                        | "fn"
+                        | "def"
+                        | "const"
+                        | "func"
+                )
+            });
+            candidates.push(json!({"kind":if symbol{"Symbol"}else{"Reference"},"path":path,"topic":title,"line":n+1,"note":line.trim()}));
+        }
+    }
+    Ok((candidates, impact))
+}
+
+fn check_scope(db: &crate::db::Db, input: &Value) -> Result<Value> {
+    let generation = input["generation"]
+        .as_i64()
+        .context("Refresh the session")?;
+    let current:bool=db.0.query_row("SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND json_extract(value,'$.generation')=?2)", rusqlite::params![input["sessionId"].as_str(),generation],|r|r.get(0)).context("Cannot check this session")?;
+    ensure!(current, "Refresh the session");
+    knowledge::recall_scope(db, input)
+}
+
+fn message_for(item: &Value, id: &str) -> bool {
+    matches!(item["kind"].as_str(), Some("userMessage" | "agentMessage"))
+        && (item["sourceSessionId"].is_null() || item["sourceSessionId"] == id)
+}
+
+pub async fn recall(db: &SharedDb, p: &Value) -> Result<Value> {
+    let query =
+        crate::projects::note_text(p.get("query"), 160, "Search")?.context("Enter a search")?;
+    let session = p["sessionId"]
+        .as_str()
+        .context("Select a session")?
+        .to_owned();
+    ensure!(
+        !terms(&query).is_empty(),
+        "Enter at least two letters or numbers"
+    );
+    let input = json!({"generation":p["generation"],"action":"read","sessionId":p["sessionId"],"folderId":p["folderId"],"projectRevision":p["projectRevision"]});
+    let row = {
+        let guard = db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Session unavailable"))?;
+        check_scope(&guard, &input)?
+    };
+    let scoped = workspace::scoped(&row, input["folderId"].as_str())?;
+    let root = std::path::PathBuf::from(scoped["workspace"].as_str().context("Select a folder")?);
+    let map = super::read(db, &input).await?;
+    let focus = p["focus"].as_str().unwrap_or("").to_owned();
+    let q = query.clone();
+    let (map, mut candidates, impact) = tokio::task::spawn_blocking(move || {
+        let (c, i) = references(&root, &map, &q, &focus)?;
+        Ok::<_, anyhow::Error>((map, c, i))
+    })
+    .await??;
+    let (book, history, local, key) = {
+        let guard = db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Session unavailable"))?;
+        ensure!(check_scope(&guard, &input)? == row, "Project changed");
+        let book = knowledge(&guard, &input)?;
+        let local = super::memory(&guard, &input, false)?;
+        let history:String=guard.0.query_row("SELECT coalesce(json_extract(value,'$.state.items'),'[]') FROM sessions WHERE id=?1 AND json_extract(value,'$.generation')=?2",
+        rusqlite::params![p["sessionId"].as_str(),p["generation"].as_i64()],|r|r.get(0)).context("Session history unavailable")?;
+        (book, history, local, super::memory_key(&row, &input)?)
+    };
+    let revision = local["revision"].clone();
+    let result=tokio::task::spawn_blocking(move||{
+        let words=terms(&query);
+        let items:Vec<Value>=serde_json::from_str(&history)?;
+        let mut seen=HashSet::new();
+        for item in items.iter().rev().take(150){
+            if !message_for(item,&session){continue}
+            let Some(text)=item["text"].as_str()else{continue};
+            let snippet=text.lines().take(80).map(|l|l.chars().take(320).collect::<String>()).find(|l|relevant(l,&words));
+            if let Some(note)=snippet&&seen.insert(note.clone()){
+                candidates.push(json!({"kind":if item["kind"]=="userMessage"{"Task"}else{"Transcript"},"topic":"Session","note":note,"turn":item["turnId"]}));
+            }
+            if seen.len()>=32{break}
+        }
+        let current=|e:&Value|map["nodes"].as_array().is_some_and(|nodes|nodes.iter().any(|n|n["path"]==e["path"]&&n["digest"].is_string()&&(e["digest"].is_null()||n["digest"]==e["digest"])));
+        for e in local["decisions"].as_array().into_iter().flatten().filter(|e|current(e)){
+            candidates.push(json!({"kind":"Decision","path":e["path"],"topic":e["path"],"note":e["note"]}));
+        }
+        let mut entries:Vec<Value>=book["entries"].as_array().into_iter().flatten().filter(|e|e["eligible"]==true&&(e["path"].is_null()||current(e))).cloned().collect();
+        for (n,mut candidate) in candidates.into_iter().enumerate(){
+            candidate["id"]=json!(format!("studio-{n}"));candidate["eligible"]=json!(true);candidate["updated"]=json!(now_ms());
+            entries.push(candidate);
+        }
+        let hits=knowledge::rank(&key,&entries,query)?;
+        let mut results=vec![];
+        for h in hits{
+            if let Some(e)=entries.iter().find(|e|e["id"]==h["id"]){
+                results.push(json!({"kind":e["kind"],"path":e["path"],"topic":e["topic"],"note":e["note"],"line":e["line"],"turn":e["turn"],"matches":h["matches"]}));
+            }
+        }
+        Ok::<_,anyhow::Error>(json!({"results":results,"impact":impact,"partial":map["partial"]}))
+    }).await??;
+    let guard = db
+        .lock()
+        .map_err(|_| anyhow::anyhow!("Session unavailable"))?;
+    ensure!(
+        check_scope(&guard, &input)? == row
+            && super::memory(&guard, &input, false)?["revision"] == revision,
+        "Project changed"
+    );
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn excludes_other_sessions_and_tools() {
+        for (kind, source, allow) in [
+            ("agentMessage", Some("child"), false),
+            ("agentMessage", Some("root"), true),
+            ("userMessage", None, true),
+            ("toolCall", None, false),
+        ] {
+            assert_eq!(
+                message_for(&json!({"sourceSessionId":source,"kind":kind}), "root"),
+                allow
+            );
+        }
+    }
+}

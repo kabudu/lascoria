@@ -217,6 +217,40 @@ test(
       revision: 0,
     };
     const book = await notes(0, change);
+    const generations = (await status()).sessions;
+    const recall = (i, query, patch = {}) =>
+      request(directory, 'studio/recall', {
+        ...scope(i),
+        generation: generations.find((s) => s.id === ids[i]).generation,
+        query,
+        focus: 'shared.ts',
+        ...patch,
+      });
+    assert.ok((await recall(0, 'keychain')).results.some((e) => e.note === change.note));
+    assert.ok(
+      !(await recall(1, 'keychain')).results.some((e) => e.note === change.note),
+      'require the current source digest',
+    );
+    await assert.rejects(recall(0, 'shared', { generation: null }), /Refresh the session/);
+    await assert.rejects(recall(0, 'shared', { generation: -1 }), /Refresh the session/);
+    await assert.rejects(recall(0, '?'), /two letters/);
+    const disabled = await notes(0, {
+      action: 'settings',
+      settingsRevision: book.settingsRevision,
+      disabled: ['recall'],
+    });
+    await assert.rejects(recall(0, 'keychain'), /off in Settings/);
+    await notes(0, {
+      action: 'settings',
+      settingsRevision: disabled.settingsRevision,
+      disabled: [],
+    });
+    const ranked = await recall(0, 'shared');
+    assert.ok(ranked.results.some((e) => e.kind === 'Task' && e.note.includes('task 0')));
+    assert.ok(!ranked.results.some((e) => e.kind === 'Task' && e.note.includes('task 1')));
+    assert.ok(ranked.results.some((e) => e.path === 'shared.ts'));
+    assert.ok(ranked.impact.some((e) => e.path === 'app.ts'));
+    assert.equal(model.requests.length, before);
     assert.equal(book.entries[0].session, ids[0]);
     assert.equal((await notes(1, { query: 'keychain' })).hits[0].id, book.entries[0].id);
     assert.deepEqual((await notes(2, { folderId: folders[1].id })).entries, []);
@@ -661,4 +695,222 @@ test('Creative choices are bound to a session, folder and exact bytes, including
   await assert.rejects(run('use', { path, digest, revision: 1 }));
   await assert.rejects(run('approve', { path, digest, revision: 1 }));
   assert.equal((await run('revoke', { revision: 1 })).revision, 2);
+});
+
+test(
+  'Living Studio holds a session, saves only reviewed bytes and releases Muse',
+  { timeout: 120000 },
+  async (t) => {
+    const { directory, repos, status } = await fixture(t);
+    const { sessionId } = await request(directory, 'start', { workspace: repos.app }, 'edit-start');
+    const state = await until(
+      status,
+      (s) => s.sessions.find((x) => x.id === sessionId)?.state.permissions?.current,
+    );
+    const { generation } = state.sessions.find((x) => x.id === sessionId);
+    const path = 'app.ts',
+      file = join(repos.app, path);
+    const op = (action, params = {}) =>
+      request(directory, 'studio/edit', { sessionId, generation, path, action, ...params });
+    const snapshot = await op('open');
+    assert.equal(snapshot.text, await readFile(file, 'utf8'));
+    await assert.rejects(op('open', { path: '../api/app.ts' }));
+    await assert.rejects(op('claim', { revision: snapshot.revision, generation: generation + 1 }));
+    const { lease } = await op('claim', { revision: snapshot.revision });
+    await assert.rejects(op('claim', { revision: snapshot.revision }));
+    await assert.rejects(
+      request(directory, 'turn', { sessionId, text: 'Do not send' }, 'held-turn'),
+      /Studio/,
+    );
+    await assert.rejects(op('renew', { lease, generation: generation + 1 }));
+    const other = await request(directory, 'start', { workspace: repos.app }, 'studio-peer');
+    await until(
+      status,
+      (s) => s.sessions.find((x) => x.id === other.sessionId)?.state.permissions?.current,
+    );
+    await assert.rejects(
+      request(directory, 'turn', { sessionId: other.sessionId, text: 'Wait' }, 'held-peer'),
+      /Studio/,
+    );
+    const save = async (revision, text) => {
+      const transfer = randomUUID();
+      const meta = { revision, transfer, lease };
+      await op('chunk', { ...meta, offset: 0, text: '// π\n' });
+      await assert.rejects(op('chunk', { ...meta, offset: 1, text }));
+      await op('chunk', { ...meta, offset: 6, text });
+      return op('save', { ...meta, bytes: 6 + Buffer.byteLength(text) });
+    };
+    const text = 'x'.repeat(20000);
+    const saved = await save(snapshot.revision, text);
+    assert.equal(await readFile(file, 'utf8'), '// π\n' + text);
+    await writeFile(file, 'other edit');
+    await assert.rejects(save(saved.revision, 'stale'), /changed/);
+    assert.equal(await readFile(file, 'utf8'), 'other edit');
+    await op('release', { lease });
+    await assert.rejects(op('renew', { lease }));
+    const result = await request(
+      directory,
+      'turn',
+      { sessionId, text: 'Inspect app.ts' },
+      'after-edit',
+    );
+    assert.ok(['applied', 'accepted'].includes(result.status));
+  },
+);
+test(
+  'Living Studio only starts a confirmed shell or reviewed script and isolates output',
+  { timeout: 90000 },
+  async (t) => {
+    const { directory, repos, status } = await fixture(t);
+    const { sessionId } = await request(directory, 'start', { workspace: repos.app }, 'studio-pty');
+    const state = await until(
+      status,
+      (s) => s.sessions.find((x) => x.id === sessionId)?.state.permissions?.current,
+    );
+    const { generation } = state.sessions.find((x) => x.id === sessionId);
+    const op = (action, p = {}) =>
+      request(directory, 'studio/runtime', { action, sessionId, generation, task: 'demo', ...p });
+    await writeFile(
+      join(repos.app, 'package.json'),
+      JSON.stringify({ scripts: { 'dev:app': 'echo OK', 'bad;run': 'echo oops' } }),
+    );
+    const { scripts, revision } = await op('scripts');
+    assert.deepEqual(
+      scripts.map((s) => s.name),
+      ['dev:app'],
+    );
+    await assert.rejects(op('start'));
+    await assert.rejects(op('start', { script: 'dev:app', confirmed: true, revision: 'stale' }));
+    await assert.rejects(op('start', { script: 'bad;run', confirmed: true, revision }));
+    const { handle } = await op('start', { confirmed: true });
+    try {
+      await assert.rejects(op('read', { task: 'different', handle }));
+      await op('resize', { handle, cols: 88, rows: 20 });
+      assert.ok((await op('resources', { handle })).processes >= 1);
+      await op('input', {
+        handle,
+        input:
+          process.platform === 'win32'
+            ? 'echo %CD%\\studio-marker\r'
+            : 'printf "%s%s\\n" studio- ready; pwd\r',
+      });
+      await until(
+        () => op('read', { handle }),
+        (r) => {
+          const output = Buffer.from(r.data, 'base64').toString();
+          return (
+            output.includes(repos.app) &&
+            output.includes(process.platform === 'win32' ? 'studio-marker' : 'studio-ready')
+          );
+        },
+      );
+    } finally {
+      await op('stop', { handle });
+    }
+    await assert.rejects(op('read', { handle }));
+    const run = await op('start', { script: 'dev:app', confirmed: true, revision });
+    try {
+      const end = await until(
+        () => op('read', run),
+        (r) => r.exit !== null,
+      );
+      assert.equal(end.exit, 0, Buffer.from(end.data, 'base64').toString());
+      assert.match(Buffer.from(end.data, 'base64').toString(), /OK/);
+    } finally {
+      await op('stop', run);
+    }
+  },
+);
+
+test('Studio budgets whole context records in UTF-8 and skips prior evidence without rewriting instructions', async () => {
+  const { pack, bytes } = await import('../ui/studio/context.ts');
+  const entry = { kind: 'Decision', topic: 'Permissions', note: 'Keep approvals local 🔒' };
+  const large = { ...entry, note: 'あ'.repeat(800) };
+  const task = 'Check that approval prompts are clear.';
+  const result = pack(task, [entry, entry, large], 1200);
+  assert.equal(result.repeated, 1);
+  assert.equal(result.omitted, 1);
+  assert.ok(result.text.startsWith(task));
+  assert.ok(result.added <= 1200);
+  assert.ok(bytes(result.text) < bytes(JSON.stringify([entry, entry, large])) / 10);
+  assert.equal(pack(task, [entry], 1200, result.text).text, task);
+});
+test(
+  'Living Studio inserts only the approved asset and cannot replace a destination',
+  { timeout: 60000 },
+  async (t) => {
+    const { directory, repos, status } = await fixture(t);
+    const { sessionId } = await request(
+      directory,
+      'start',
+      { workspace: repos.app },
+      'insert-demo',
+    );
+    const state = await until(
+      status,
+      (s) => s.sessions.find((x) => x.id === sessionId)?.state.permissions?.current,
+    );
+    const { generation } = state.sessions.find((x) => x.id === sessionId);
+    const path = 'generated_images/boat.png',
+      destination = 'public/ship.png';
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD0cAAAAASUVORK5CYII=',
+      'base64',
+    );
+    for (const d of ['generated_images', 'public']) await mkdir(join(repos.app, d));
+    await writeFile(join(repos.app, path), png);
+    const { digest } = await request(directory, 'creative/assets', {
+      sessionId,
+      path,
+      action: 'preview',
+    });
+    const insert = (params = {}) =>
+      request(directory, 'studio/insert', {
+        sessionId,
+        generation,
+        path,
+        destination,
+        digest,
+        revision: 1,
+        ...params,
+      });
+    await assert.rejects(insert());
+    await request(directory, 'creative/assets', {
+      sessionId,
+      path,
+      action: 'approve',
+      revision: 0,
+      digest,
+    });
+    await assert.rejects(insert({ destination: '../outside.png' }));
+    await assert.rejects(insert({ destination: 'public/file.exe' }));
+    await insert();
+    assert.deepEqual(await readFile(join(repos.app, destination)), png);
+    await writeFile(join(repos.app, destination), 'preserved');
+    await assert.rejects(insert());
+    assert.equal(await readFile(join(repos.app, destination), 'utf8'), 'preserved');
+    await writeFile(join(repos.app, path), Buffer.concat([png, Buffer.from('changed')]));
+    await assert.rejects(insert({ destination: 'public/again.png' }));
+  },
+);
+
+test('Studio suggestions bind to an exact session, folder, revision and unique selection', async () => {
+  const { proposal, observedWrite } = await import('../ui/studio/proposal.ts');
+  const doc = { path: 'index.ts', revision: 'abc', base: 'first\r\nunique' };
+  const proposed = { ...doc, folderId: 'app', before: 'unique', after: 'refined' };
+  const agent = { kind: 'agentMessage', status: 'completed', text: JSON.stringify(proposed) };
+  assert.equal(proposal(doc, [agent], 's', 'app').from, 6);
+  assert.equal(proposal(doc, [agent], 's', 'other'), undefined);
+  assert.equal(proposal({ ...doc, revision: 'def' }, [agent], 's', 'app'), undefined);
+  assert.equal(proposal({ ...doc, base: 'unique unique' }, [agent], 's', 'app'), undefined);
+  assert.equal(proposal(doc, [{ ...agent, sourceSessionId: 'other' }], 's', 'app'), undefined);
+  const item = {
+    kind: 'toolCall',
+    tool: 'edit',
+    args: JSON.stringify({ file_path: '/demo/index.ts' }),
+    status: 'completed',
+  };
+  const session = { id: 's', state: { items: [item] } };
+  assert.ok(observedWrite('index.ts', '/demo', session));
+  assert.ok(!observedWrite('index.ts', '/another', session));
 });

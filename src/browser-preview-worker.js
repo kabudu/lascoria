@@ -9,6 +9,7 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { recordButtons } from './browser-preview-recording.js';
 import { replayButtons } from './browser-preview-replay.js';
+import { diagnostics, studioPreview } from './studio-preview.js';
 import { serveSnapshot } from './browser-preview-snapshot.js';
 
 async function findBrowser() {
@@ -179,7 +180,11 @@ async function denyProxy() {
   return server;
 }
 
-async function run({ port, token, page, replay, snapshotToken, proxy }, lifetime, retry = false) {
+async function run(
+  { port, token, page, replay, studio, snapshotToken, proxy },
+  lifetime,
+  retry = false,
+) {
   const target = new URL(page);
   if (
     !['http:', 'https:'].includes(target.protocol) ||
@@ -202,7 +207,7 @@ async function run({ port, token, page, replay, snapshotToken, proxy }, lifetime
     browser,
     [
       '--remote-debugging-pipe',
-      ...(replay
+      ...(replay || studio
         ? [
             '--headless',
             `--proxy-server=http://127.0.0.1:${proxy}`,
@@ -250,8 +255,10 @@ async function run({ port, token, page, replay, snapshotToken, proxy }, lifetime
         });
     }
   }
+  const monitor = diagnostics();
   const cdp = browserPipe(child, (event) => {
     if (event.sessionId !== sessionId) return;
+    if (studio) monitor.event(event);
     if (
       replay &&
       event.method === 'Page.lifecycleEvent' &&
@@ -325,9 +332,15 @@ async function run({ port, token, page, replay, snapshotToken, proxy }, lifetime
     if (!targetId) throw new Error('The preview window did not open.');
     ({ sessionId } = await cdp('Target.attachToTarget', { targetId, flatten: true }));
     await send('Page.enable');
+    if (studio) {
+      await send('Network.enable', { maxTotalBufferSize: 65536, maxResourceBufferSize: 4096 });
+      await send('Runtime.enable');
+    }
     if (replay) await send('Page.setLifecycleEventsEnabled', { enabled: true });
     await send('Page.setDownloadBehavior', { behavior: 'deny' });
-    await send('Fetch.enable', { patterns: [replay ? {} : { resourceType: 'Document' }] });
+    await send('Fetch.enable', {
+      patterns: [replay || studio ? {} : { resourceType: 'Document' }],
+    });
     // A cold renderer and local dev server can need longer for the initial document to commit.
     const navigation = await send('Page.navigate', { url: page }, 8000);
     frameId = navigation.frameId;
@@ -342,6 +355,17 @@ async function run({ port, token, page, replay, snapshotToken, proxy }, lifetime
         throw new Error('The preview address changed or did not load.');
       await delay(100);
     }
+    if (studio)
+      return await studioPreview({
+        input,
+        send,
+        settings: studio,
+        frameId,
+        page,
+        targetPage,
+        lifetime,
+        issues: monitor.issues,
+      });
     if (replay) {
       const revision = navigations;
       const readyBy = Date.now() + 6000;
@@ -535,7 +559,7 @@ async function run({ port, token, page, replay, snapshotToken, proxy }, lifetime
 
 async function launch(message, lifetime) {
   if (message.snapshot && !message.replay) throw new Error('A saved preview requires a replay.');
-  const proxy = message.replay ? await denyProxy() : undefined;
+  const proxy = message.replay || message.studio ? await denyProxy() : undefined;
   let server;
   try {
     const proxyPort = proxy?.address().port;

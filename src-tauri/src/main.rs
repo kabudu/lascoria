@@ -49,6 +49,10 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
         "workspace/commit",
         "workspace/discard",
         "workspace/delivery",
+        "studio/edit",
+        "studio/runtime",
+        "studio/insert",
+        "studio/recall",
         "creative/assets",
         "creative/job",
         "architecture/read",
@@ -320,6 +324,8 @@ async fn save_browser_screenshot(
 }
 #[tauri::command]
 async fn connect_supervisor(app: tauri::AppHandle) -> Result<Value, String> {
+    static CONNECT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _connecting = CONNECT.lock().await;
     match request("status", json!({}), "desktop-connect".into()).await {
         Ok(status) => return Ok(status),
         // A running supervisor bound to another copy of the app: starting a second one cannot help.
@@ -712,6 +718,7 @@ fn main() {
             computer_use::computer_use_stop,
             computer_use::computer_use_focus,
             browser_companion::browser_preview_enabled,
+            browser_companion::studio::studio_frame,
             browser_companion::browser_preview_set_enabled,
             browser_companion::browser_tab_begin,
             browser_companion::browser_tab_observe,

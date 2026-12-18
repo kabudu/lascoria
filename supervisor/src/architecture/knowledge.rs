@@ -12,7 +12,7 @@ fn text(p: &Value, field: &str, max: usize) -> Result<Option<String>> {
     crate::projects::note_text(p.get(field), max, field)
 }
 
-fn rank(key: &str, entries: &[Value], query: String) -> Result<Vec<Value>> {
+pub(super) fn rank(key: &str, entries: &[Value], query: String) -> Result<Vec<Value>> {
     let scope = MemoryScope {
         tenant_id: "local".into(),
         namespace: key.into(),
@@ -399,6 +399,23 @@ pub(crate) fn knowledge(db: &Db, p: &Value) -> Result<Value> {
     book["bytes"] = json!(bytes);
     book["entries"] = json!(entries);
     Ok(book)
+}
+
+pub(super) fn recall_scope(db: &Db, p: &Value) -> Result<Value> {
+    let notebook = load(db, p)?;
+    ensure!(
+        [&notebook.policy, &notebook.peer]
+            .iter()
+            .all(|settings| !disabled(settings, "recall") && !disabled(settings, "suggestions")),
+        "Recall or suggestions are off in Settings"
+    );
+    let mut row = notebook.row;
+    row["recallVersion"] = json!([
+        notebook.book["revision"],
+        notebook.policy["revision"],
+        notebook.peer["revision"]
+    ]);
+    Ok(row)
 }
 
 #[cfg(test)]

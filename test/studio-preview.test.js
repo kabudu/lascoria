@@ -1,0 +1,69 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { createInterface } from 'node:readline';
+import { diagnostics } from '../src/studio-preview.js';
+
+test('Studio limits diagnostics and discards request URLs, headers and console bodies', () => {
+  const monitor = diagnostics();
+  for (let i = 0; i < 100; i++)
+    monitor.event({
+      method: 'Network.responseReceived',
+      params: { response: { status: 500, url: 'http://localhost:1234/secret' }, type: 'Fetch' },
+    });
+  monitor.event({
+    method: 'Runtime.consoleAPICalled',
+    params: { type: 'error', args: ['secret'] },
+  });
+  assert.equal(monitor.issues.length, 24);
+  assert.doesNotMatch(JSON.stringify(monitor.issues), /secret/);
+});
+test(
+  'Isolated Chrome renders two viewport sizes, picks without clicking, and rechecks on reload',
+  { timeout: 45000, skip: process.env.LASCORIA_STUDIO_CHROME !== '1' },
+  async (t) => {
+    let requests = 0;
+    const server = createServer((req, res) => {
+      if (req.url !== '/') {
+        res.writeHead(204);
+        return res.end();
+      }
+      requests++;
+      res.setHeader('Content-Type', 'text/html');
+      res.end(
+        '<body style="margin:0"><button data-source="app.ts:1" style="width:100%;height:100%" onclick="console.error(1)">Welcome</button><script>console.error("private fixture")</script>',
+      );
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    t.after(() => server.close());
+    const child = spawn(process.execPath, ['src/browser-preview-worker.js'], {
+      stdio: ['pipe', 'pipe', 'inherit'],
+    });
+    t.after(() => child.stdin.end());
+    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    async function query(data) {
+      child.stdin.write(JSON.stringify(data) + '\n');
+      const result = JSON.parse((await lines.next()).value);
+      assert.equal(result.error, undefined);
+      assert.match(result.image, /^\/9j\//);
+      assert.doesNotMatch(JSON.stringify(result.issues), /private fixture/);
+      return result;
+    }
+    const first = await query({
+      page: 'http://127.0.0.1:' + server.address().port + '/',
+      studio: { width: 1280, height: 800 },
+    });
+    assert.equal(first.issues.length, 1);
+    const second = await query({ width: 390, height: 844, x: 20, y: 20 });
+    assert.equal(second.element.hint, 'app.ts:1');
+    assert.equal(second.element.rect[2], 390);
+    assert.equal(second.issues.length, 1);
+    await query({ width: 390, height: 844, reload: true });
+    assert.equal(requests, 2);
+    child.stdin.end();
+    await once(child, 'exit');
+  },
+);

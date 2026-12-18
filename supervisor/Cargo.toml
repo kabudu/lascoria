@@ -22,6 +22,9 @@ sha2 = "0.11"
 dunce = "1.0"
 reqwest = { version = "0.13", features = ["json", "stream"] }
 mnemara-core = "=0.6.0"
+cap-std = "4.0.3"
+portable-pty = "0.9"
+sysinfo = { version = "0.39.6", default-features = false, features = ["system"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3.7"

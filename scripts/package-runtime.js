@@ -91,6 +91,7 @@ for (const name of [
   'browser-preview-recording.js',
   'browser-preview-replay.js',
   'browser-preview-snapshot.js',
+  'studio-preview.js',
 ])
   await copy(join(root, 'src', name), join(output, 'workers', name));
 await writeFile(join(output, 'package.json'), JSON.stringify({ private: true, type: 'module' }));

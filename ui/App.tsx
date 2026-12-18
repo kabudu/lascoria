@@ -60,7 +60,7 @@ import { InitialModelOptions, SessionSettings } from './SessionSettings';
 import { ProjectMission } from './ProjectMission';
 import { Permissions, PermissionProfileField } from './Permissions';
 import { permissionSummary } from './permissionPresentation';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { recordTiming, timingSnapshot } from './diagnostics';
 import { useCanvasGestures } from './useCanvasGestures';
 import { useConstellation } from './useConstellation';
@@ -97,6 +97,7 @@ import {
   groupHidden,
   nextAttention,
   attentionOrder,
+  restoring,
 } from './model';
 import type {
   Status,
@@ -156,7 +157,10 @@ function attachedLabel(attachments: { mediaType?: string }[]) {
   return `${n} ${noun}${n === 1 ? '' : 's'} attached`;
 }
 
+import type { StudioTarget } from './studio/Studio';
+const Studio = lazy(() => import('./studio/Studio'));
 export function App() {
+  const [studio, setStudio] = useState<StudioTarget>();
   const [status, setStatus] = useState<Status>(empty),
     [prefs, setPrefs] = useState<Prefs>({
       theme: 'light',
@@ -987,12 +991,28 @@ export function App() {
       alive = false;
     };
   }, [candidate?.id, session?.id]);
-  const available = connected && !!session?.state.current && session.lifecycle === 'connected';
+  const [transportLost, setTransportLost] = useState(false);
+  const [outage, setOutage] = useState(false);
+  const paused = useRef(false);
+  const available =
+    serviceReady &&
+    !transportLost &&
+    connected &&
+    !!session?.state.current &&
+    session.lifecycle === 'connected';
   function acceptStatus(value: StatusReply, order: number) {
     if ('unchanged' in value) return;
     const current = snapshotVersion.current?.split(':');
     const next = value.version?.split(':');
-    if (current && next && current[0] === next[0] && BigInt(next[1]) < BigInt(current[1])) return;
+    if (
+      current &&
+      next &&
+      current[0] === next[0] &&
+      /^\d+$/.test(current[1]) &&
+      /^\d+$/.test(next[1]) &&
+      BigInt(next[1]) < BigInt(current[1])
+    )
+      return;
     if ((!current || !next || current[0] !== next[0]) && order < snapshotAccepted.current) return;
     snapshotAccepted.current = Math.max(snapshotAccepted.current, order);
     snapshotVersion.current = value.version;
@@ -1006,17 +1026,17 @@ export function App() {
     return value;
   }
   const serviceStoppedForUpdate = useRef(false);
-  async function boot() {
+  async function boot(quiet = false) {
     try {
       const order = ++snapshotRequest.current;
       acceptStatus(await connect(), order);
       serviceStoppedForUpdate.current = false;
       setConnected(true);
       const saved = await request('presentation/get');
-      revision.current = saved.revision;
       if (dirty.current) {
         throw new Error('Unsaved layout retained. Save it before reconnecting.');
       }
+      revision.current = saved.revision;
       latestPrefs.current = {
         theme: 'light',
         view: 'map',
@@ -1025,49 +1045,85 @@ export function App() {
       };
       setPrefs(latestPrefs.current);
       loaded.current = true;
+      paused.current = false;
+      setTransportLost(false);
+      setOutage(false);
       setServiceReady(true);
       setError('');
       return true;
     } catch (e) {
-      setError(String(e));
+      if (!quiet) setError(String(e));
       setConnected(false);
       setServiceReady(false);
       return false;
     }
   }
   useEffect(() => {
-    void boot();
-    let cancelled = false;
+    let cancelled = false,
+      failures = 0;
     let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
+    const suspended = () =>
+      cancelled || paused.current || handoverPending.current || serviceStoppedForUpdate.current;
+    async function poll() {
       try {
-        if (!cancelled) {
-          const order = ++snapshotRequest.current;
-          const value = await request<StatusReply>(
-            'status',
-            snapshotVersion.current ? { since: snapshotVersion.current } : {},
-          );
-          if (!cancelled) {
-            acceptStatus(value, order);
-            setConnected(true);
-            setError((previous) => (previous.startsWith('Disconnected:') ? '' : previous));
-          }
+        if (suspended()) return;
+        if (!loaded.current) {
+          if (!(await boot(true))) throw new Error('Startup unavailable');
+          failures = 0;
+          return;
         }
-      } catch (e) {
-        if (!cancelled) {
+        const order = ++snapshotRequest.current;
+        // Read-only reconciliation. Never resubmit a turn or an approval.
+        const value =
+          failures === 2 || failures === 3
+            ? await connect()
+            : await request<StatusReply>(
+                'status',
+                snapshotVersion.current ? { since: snapshotVersion.current } : {},
+              );
+        if (suspended()) return;
+        acceptStatus(value, order);
+        failures = 0;
+        setConnected(true);
+        setTransportLost(false);
+        setOutage(false);
+      } catch {
+        if (suspended()) return;
+        setTransportLost(true);
+        if (++failures >= 4) {
           setConnected(false);
-          setError(`Disconnected: ${String(e)}`);
+          setOutage(true);
         }
       } finally {
-        if (!cancelled) timer = setTimeout(poll, 1000);
+        if (!cancelled)
+          timer = setTimeout(
+            poll,
+            failures === 1 ? 250 : failures === 2 ? 550 : failures >= 4 ? 3000 : 1000,
+          );
       }
-    };
-    timer = setTimeout(poll, 1000);
+    }
+    void poll();
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
   }, []);
+  async function reconnect() {
+    if (!loaded.current) {
+      await boot();
+      return;
+    }
+    try {
+      const order = ++snapshotRequest.current;
+      acceptStatus(await connect(), order);
+      paused.current = false;
+      setConnected(true);
+      setTransportLost(false);
+      setOutage(false);
+    } catch {
+      setOutage(true);
+    }
+  }
   const trail = useRef<{ past: Place[]; future: Place[] }>({ past: [], future: [] });
   function currentPlace() {
     if (!session || session.lifecycle === 'archived' || session.workspaceDiscarded) return;
@@ -1244,7 +1300,13 @@ export function App() {
   // Pausing names every registered session from a fresh snapshot; a changed set is refused.
   async function pauseAll() {
     const fresh = await request<Status>('status');
-    await request('stop', { sessions: fresh.sessions.map((s) => s.id) });
+    paused.current = true;
+    try {
+      await request('stop', { sessions: fresh.sessions.map((s) => s.id) });
+    } catch (e) {
+      paused.current = false;
+      throw e;
+    }
   }
   // R3: pause work and wait until the background service has exited.
   async function pauseAndStopService(onlyIfIdle = false) {
@@ -1461,6 +1523,19 @@ export function App() {
     }
   }, [modal]);
 
+  const openStudio =
+    session && session.lifecycle !== 'archived' && status.features?.includes('livingStudio')
+      ? (path?: string, folderId?: string, line?: number) => {
+          setStudio({
+            sessionId: session.id,
+            folderId,
+            path,
+            line,
+            task: task?.id ?? session.id,
+            title: (task && (prefs.labels?.[task.id] || task.label)) || sessionName(session),
+          });
+        }
+      : undefined;
   const [storageCleaning, setStorageCleaning] = useState(false);
   function appendToComposer(text: string) {
     if (!session) return;
@@ -1641,7 +1716,8 @@ export function App() {
       dispatched = true;
       const result = await request(operation, params, id);
       setNotice(outcomeNotice(operation, result.status));
-      if (operation !== 'stop') await refresh();
+      // An acknowledged command remains acknowledged if the next status read fails.
+      if (operation !== 'stop') await refresh().catch(() => setTransportLost(true));
       if (operation === 'turn' && result.result?.turnId && !params.browserCheck?.linkedTabId) {
         setRevealTarget(`${params.sessionId}:${result.result.turnId}`);
         updatePrefs({
@@ -2295,6 +2371,26 @@ export function App() {
   );
   return (
     <div className="shell">
+      {studio && session && session.id === studio.sessionId && (
+        <Suspense
+          fallback={
+            <div role="status" className="notice">
+              Opening Studio…
+            </div>
+          }
+        >
+          <Studio
+            target={studio}
+            draft={drafts[session.id] ?? ''}
+            session={session}
+            close={() => setStudio(undefined)}
+            append={(text, file) => {
+              appendToComposer(text);
+              if (file) setImageDrop({ files: [file], at: Date.now(), sessionId: session.id });
+            }}
+          />
+        </Suspense>
+      )}
       <header className="topbar" ref={topbarRef}>
         <a className="wordmark" href="#workspace" aria-label="Lascoria workspace">
           <img className="brand-mark" src="/brand/lascoria-mark.svg" alt="" />
@@ -2401,9 +2497,7 @@ export function App() {
               {menuUsage ? `Weekly ${menuUsage.weeklyRemaining}% left` : 'Weekly usage unknown'}
             </button>
           )}
-          <span className={`connection ${connected ? 'live' : ''}`}>
-            {connected ? 'Background service connected' : 'Disconnected'}
-          </span>
+          {paused.current && !connected && <span className="connection">Paused</span>}
           <button
             className="account-status"
             onClick={() => {
@@ -3047,6 +3141,12 @@ export function App() {
           </div>
         )}
         <div className="notification-stack" role="region" aria-label="Workspace notifications">
+          {outage && (
+            <div className="banner error" role="alert">
+              Lascoria couldn’t restore the workspace. Your draft is still here.
+              <button onClick={() => void reconnect()}>Try again</button>
+            </div>
+          )}
           {error && (
             <div className="banner error" role="alert">
               {error}
@@ -3176,17 +3276,23 @@ export function App() {
               </button>
             </div>
           )}
-          {session && !available && session.lifecycle !== 'archived' && (
-            <div className="banner error">
-              State is unavailable. Controls are disabled until recovery completes.
-              <button
-                disabled={busy}
-                onClick={() => void mutate('resume', { sessionId: session.id })}
-              >
-                Recover session
-              </button>
-            </div>
-          )}
+          {session &&
+            connected &&
+            !transportLost &&
+            serviceReady &&
+            !restoring(session) &&
+            !available &&
+            session.lifecycle !== 'archived' && (
+              <div className="banner error">
+                Lascoria couldn’t restore this session. Review its last activity before retrying.
+                <button
+                  disabled={busy}
+                  onClick={() => void mutate('resume', { sessionId: session.id })}
+                >
+                  Recover session
+                </button>
+              </div>
+            )}
         </div>
         {!session ? (
           <section className="empty-state">
@@ -3788,6 +3894,11 @@ export function App() {
                       }
                     />
                   )}
+                  {openStudio && (
+                    <button type="button" className="creative-entry" onClick={() => openStudio()}>
+                      Open Studio
+                    </button>
+                  )}
                   {status.features?.includes('creativeWorkspace') && (
                     <button
                       type="button"
@@ -3993,6 +4104,7 @@ export function App() {
                         commands={status.commands}
                         busy={busy}
                         mutate={mutate}
+                        studio={openStudio}
                         openInEditor={(path, folderId) =>
                           void openInEditor(session, path, folderId)
                         }
@@ -4267,7 +4379,13 @@ export function App() {
                         {artifact ? (
                           <>
                             <RevisionBadge artifact={artifact} fresh={fresh} />
-                            <DiffView key={artifact.id} patch={artifact.patch} />
+                            <DiffView
+                              key={artifact.id}
+                              patch={artifact.patch}
+                              studio={
+                                openStudio && ((path) => openStudio(path, artifact.folder?.id))
+                              }
+                            />
                             {status.features?.includes('decisionAssistance') && (
                               <DecisionReview
                                 key={`decision-${artifact.id}-${decisionRevision}`}
@@ -5678,6 +5796,7 @@ export function App() {
         )}
         {modal === 'architecture' && session && (
           <Architecture
+            studio={openStudio}
             living={status.features?.includes('livingWorkspace')}
             initialFolder={mapFolder}
             editorError={editorError}
@@ -5762,6 +5881,16 @@ export function App() {
               history={trail.current}
               travel={travel}
             />
+            {openStudio && (
+              <button
+                onClick={() => {
+                  dismissDialog();
+                  openStudio();
+                }}
+              >
+                Living Studio
+              </button>
+            )}
             {session && status.features?.includes('creativeWorkspace') && (
               <button onClick={() => setModal('creative')}>Creative Workspace</button>
             )}
@@ -5883,7 +6012,7 @@ function StoredOutput({
     </details>
   );
 }
-function DiffView({ patch }: { patch: string }) {
+function DiffView({ patch, studio }: { patch: string; studio?: (path: string) => void }) {
   const [page, setPage] = useState(0);
   const lines = patch.split('\n');
   const size = 200;
@@ -5917,6 +6046,9 @@ function DiffView({ patch }: { patch: string }) {
               >
                 <i>{page * size + index + 1}</i>
                 {line}
+                {studio && line.startsWith('+++ b/') && (
+                  <button onClick={() => studio(line.slice(6))}>Open current file in Studio</button>
+                )}
                 {'\n'}
               </span>
             ))

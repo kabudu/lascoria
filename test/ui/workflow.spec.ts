@@ -50,7 +50,9 @@ test('real Muse implementation, tests and review through React and the native Ru
   let emptyCatalog = false;
   let failCatalog = false;
   let holdTranscript = false;
-  let failStatus = false;
+  let failStatus = false,
+    missedPolls = 0,
+    reconnects = 0;
   let releaseTranscript: (() => void) | undefined;
   let transcriptHeld = false;
   let transcriptReturned = false;
@@ -62,7 +64,11 @@ test('real Muse implementation, tests and review through React and the native Ru
     try {
       if (input.operation === 'models' && failCatalog)
         throw new Error('Fixture catalog unavailable');
-      if (input.operation === 'status' && failStatus) throw new Error('Fixture connection lost');
+      if (command === 'connect_supervisor') reconnects++;
+      if (input.operation === 'status' && failStatus) {
+        missedPolls++;
+        throw new Error('Fixture connection lost');
+      }
       const { stdout } = await exec(bridge, ['--bridge-json', JSON.stringify(input)], {
         env,
         timeout: 35000,
@@ -113,20 +119,22 @@ test('real Muse implementation, tests and review through React and the native Ru
   try {
     await ready();
     await page.goto('/');
-    await expect(page.getByText('Background service connected', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('Workspace menu', { exact: true })).toBeVisible();
     await page.getByLabel('Workspace menu', { exact: true }).click();
     await page.getByRole('button', { name: 'Diagnostics', exact: true }).focus();
     await page.keyboard.press('Escape');
     await expect(page.locator('.workspace-menu')).toHaveJSProperty('open', false);
     await expect(page.getByLabel('Workspace menu', { exact: true })).toBeFocused();
     await page.getByLabel('Workspace menu', { exact: true }).click();
-    await page.getByText('Background service connected', { exact: true }).click();
+    await page.mouse.click(6, 6);
     await expect(page.locator('.workspace-menu')).toHaveJSProperty('open', false);
+    const previous = reconnects;
     failStatus = true;
-    await expect(page.getByText(/Disconnected:.*Fixture connection lost/)).toBeVisible();
+    await expect.poll(() => missedPolls).toBeGreaterThanOrEqual(2);
     failStatus = false;
-    await expect(page.getByText('Background service connected', { exact: true })).toBeVisible();
-    await expect(page.getByText(/Disconnected:.*Fixture connection lost/)).toHaveCount(0);
+    await expect.poll(() => reconnects).toBeGreaterThan(previous);
+    await expect(page.getByText(/couldn’t restore the workspace/)).toHaveCount(0);
+    await expect(page.getByText(/Fixture connection lost/)).toHaveCount(0);
     const beforeInvalid = (await status()).sessions.length;
     await expect(
       request(directory, 'start', { workspace, modelId: '../bad model' }),
@@ -202,21 +210,13 @@ test('real Muse implementation, tests and review through React and the native Ru
       sessions.push(createdSession);
     }
     failStatus = true;
-    await expect(page.getByText(/Disconnected:.*Fixture connection lost/)).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Recover session', exact: true })).toBeVisible();
-    const errorBounds = await page
-      .locator('.notification-stack .banner.error')
-      .evaluateAll((elements) =>
-        elements.map((element) => {
-          const box = element.getBoundingClientRect();
-          return { top: box.top, bottom: box.bottom };
-        }),
-      );
-    expect(errorBounds).toHaveLength(2);
-    expect(errorBounds[0].bottom).toBeLessThanOrEqual(errorBounds[1].top);
-    failStatus = false;
-    await expect(page.getByText('Background service connected', { exact: true })).toBeVisible();
+    await expect(page.getByText(/couldn’t restore the workspace/)).toBeVisible({ timeout: 12000 });
     await expect(page.getByRole('button', { name: 'Recover session', exact: true })).toHaveCount(0);
+    await expect(page.locator('.notification-stack .banner.error')).toHaveCount(1);
+    failStatus = false;
+    await expect(page.getByText(/couldn’t restore the workspace/)).toHaveCount(0, {
+      timeout: 7000,
+    });
     await expect(
       page.getByRole('button', { name: 'Expand canvas controls', exact: true }),
     ).toBeVisible();
@@ -667,7 +667,7 @@ test('real Muse implementation, tests and review through React and the native Ru
     ).rejects.toThrow(/retry payload changed/);
     // Restore UI's expected revision by reloading through its normal bootstrap.
     await page.reload();
-    await expect(page.getByText('Background service connected', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('Workspace menu', { exact: true })).toBeVisible();
     await page.getByText('Task label, notes and relationships', { exact: true }).click();
     await page.getByRole('button', { name: 'Rename session', exact: true }).click();
     await page
@@ -695,15 +695,13 @@ test('real Muse implementation, tests and review through React and the native Ru
     const semanticColors = await page.evaluate(() => {
       const completed = document.querySelector('.status-dot.completed')!;
       const selection = document.querySelector('.session-card.selected')!;
-      const connected = document.querySelector('.connection.live')!;
       return {
         success: getComputedStyle(completed).backgroundColor,
         selection: getComputedStyle(selection).borderColor,
-        connected: getComputedStyle(connected).color,
       };
     });
     expect(semanticColors.success).not.toBe(semanticColors.selection);
-    expect(semanticColors.connected).toBe(semanticColors.success);
+    await expect(page.locator('.connection.live')).toHaveCount(0);
     await page.getByRole('button', { name: 'List', exact: true }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
     await expect
@@ -779,7 +777,7 @@ test('real Muse implementation, tests and review through React and the native Ru
     expect((await request(directory, 'presentation/get')).value.view).toBe('list');
     page = await context.newPage();
     await page.goto('/');
-    await expect(page.getByText('Background service connected', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('Workspace menu', { exact: true })).toBeVisible();
     await page.locator('.session-card').first().click();
     await page.locator('.command-area textarea').fill('Follow-up acknowledgement check');
     await page.locator('.session-card').nth(1).click();
@@ -797,7 +795,7 @@ test('real Muse implementation, tests and review through React and the native Ru
     await expect(page.getByRole('dialog')).toContainText('What should happen?');
     await page.getByRole('radio', { name: /Pause work and quit/ }).check();
     await page.getByRole('button', { name: 'Pause and quit', exact: true }).click();
-    await expect(page.getByText('Disconnected', { exact: true })).toBeVisible();
+    await expect(page.getByText('Paused', { exact: true })).toBeVisible();
     await expect.poll(() => daemon.exitCode, { timeout: 10000 }).toBe(0);
   } finally {
     releaseTranscript?.();

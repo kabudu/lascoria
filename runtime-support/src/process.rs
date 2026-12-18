@@ -6,7 +6,8 @@ pub fn workspace_helper() -> std::io::Result<bool> {
         ptr::null,
     };
     use windows_sys::Win32::System::{JobObjects::*, Threading::GetCurrentProcess};
-    if std::env::args().nth(1).as_deref() != Some("--workspace-job") {
+    let studio = std::env::args().nth(1).as_deref() == Some("--studio-job");
+    if !studio && std::env::args().nth(1).as_deref() != Some("--workspace-job") {
         return Ok(false);
     }
     let command = std::env::args()
@@ -33,6 +34,47 @@ pub fn workspace_helper() -> std::io::Result<bool> {
             windows_sys::Win32::Foundation::CloseHandle(job);
             return Err(error);
         }
+    }
+    if studio {
+        // ConPTY owns stdin. Killing this helper closes its private job, including the shell.
+        let shell = std::path::PathBuf::from(
+            std::env::var_os("SystemRoot")
+                .ok_or_else(|| std::io::Error::other("Missing Windows directory"))?,
+        )
+        .join("System32")
+        .join("cmd.exe");
+        let mut cmd = std::process::Command::new(shell);
+        cmd.arg("/D");
+        if !command.is_empty() {
+            if command.len() > 64
+                || !command.as_bytes()[0].is_ascii_alphanumeric()
+                || !command
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"-_:.".contains(&c))
+            {
+                return Err(std::io::Error::other("Invalid script name"));
+            }
+            use std::os::windows::process::CommandExt;
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let root = dunce::canonicalize(std::env::current_dir()?)?;
+            let npm = std::env::split_paths(&path)
+                .filter(|p| p.is_absolute())
+                .filter_map(|p| dunce::canonicalize(p.join("npm.cmd")).ok())
+                .find(|p| {
+                    p.is_file()
+                        && !p.starts_with(&root)
+                        && !p
+                            .to_string_lossy()
+                            .contains(['%', '"', '!', '^', '&', '|', '<', '>'])
+                })
+                .ok_or_else(|| std::io::Error::other("Install npm outside the project"))?;
+            cmd.env("NoDefaultCurrentDirectoryInExePath", "1");
+            cmd.args(["/S", "/C"]).raw_arg(format!(
+                r#"""{}" --ignore-scripts run -- {command}""#,
+                npm.display()
+            ));
+        }
+        std::process::exit(cmd.status()?.code().unwrap_or(1));
     }
     // Only the supervisor holds the write end. EOF also covers a hard supervisor crash.
     std::thread::spawn(|| {
