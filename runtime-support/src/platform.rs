@@ -636,6 +636,22 @@ mod windows {
     }
 }
 
+#[cfg(windows)]
+pub fn single_link(file: &File) -> io::Result<bool> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
+    // SAFETY: the borrowed file keeps the handle live and the API fills info on success.
+    unsafe {
+        if GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(info.assume_init().nNumberOfLinks == 1)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -723,21 +739,5 @@ mod tests {
         assert!(private_file(&link, true).is_err());
         assert_eq!(fs::read_to_string(&target)?, "keep");
         fs::remove_dir_all(root)
-    }
-}
-
-#[cfg(windows)]
-pub fn single_link(file: &File) -> io::Result<bool> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
-    };
-    let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
-    // SAFETY: the borrowed file keeps the handle live and the API fills info on success.
-    unsafe {
-        if GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(info.assume_init().nNumberOfLinks == 1)
     }
 }
