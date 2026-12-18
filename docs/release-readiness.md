@@ -6,6 +6,8 @@ Updated 8 November 2026, after v0.3.0. This is the consolidated product/release 
 
 - [x] Verify the [v0.14.0 acceptance checklist](creative-workspace.md) including media tool availability.
 
+- [x] Prepare v0.14.0 manifests, changelog and [release notes](releases/v0.14.0.md). Track signed builds and public updater verification in the release PR.
+
 ## Living Workspace
 
 - [x] Complete the [35-item Living Workspace checklist](living-workspace.md) and verify cross-project boundaries, resource limits, desktop acceptance and the dependency refresh.
