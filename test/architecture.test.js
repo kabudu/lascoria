@@ -721,6 +721,20 @@ test(
       (s) => s.sessions.find((x) => x.id === sessionId)?.state.permissions?.current,
     );
     const { generation } = state.sessions.find((x) => x.id === sessionId);
+    // Muse may omit empty sessions from durable history. Establish a real
+    // completed turn before testing resume with an edit hold and terminal.
+    const seed = await request(
+      directory,
+      'turn',
+      { sessionId, text: 'Inspect app.ts' },
+      'studio-seed',
+    );
+    assert.ok(['applied', 'accepted'].includes(seed.status));
+    await until(
+      status,
+      (s) =>
+        s.sessions.find((x) => x.id === sessionId)?.state.turns?.at(-1)?.terminal === 'completed',
+    );
     const path = 'src/nested/app.ts',
       file = join(repos.app, path);
     await mkdir(join(repos.app, 'src/nested'), { recursive: true });
