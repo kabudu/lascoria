@@ -7,6 +7,7 @@ mod browser_reproduction;
 mod browser_snapshot;
 mod computer_use;
 mod coordination;
+mod creative;
 mod credentials;
 mod data;
 mod db;
@@ -38,6 +39,7 @@ mod workspace;
 /// Capabilities this supervisor offers the desktop app, reported in every status snapshot.
 const FEATURES: &[&str] = &[
     "architecture",
+    "creativeWorkspace",
     "livingWorkspace",
     "storageCleanup",
     "browserVerification",
@@ -1737,6 +1739,14 @@ async fn connection(
                     .context("Map comparison timed out")?;
             }
             return architecture::knowledge(&db.lock().unwrap(), &request["params"]);
+        }
+        if request["operation"] == "creative/job" {
+            ensure!(!enforced || peer_class == peer::Peer::Desktop, "Desktop confirmation required");
+            return creative::job::handle(&db, &request["params"]).await;
+        }
+        if request["operation"] == "creative/assets" {
+            ensure!(!enforced || peer_class == peer::Peer::Desktop, "Desktop confirmation required");
+            return timeout(Duration::from_secs(12), creative::handle(&db, &request["params"])).await.context("Media check timed out. Refresh the list.")?;
         }
         if request["operation"] == "architecture/source" {
             return timeout(Duration::from_secs(12), architecture::source(&db, &request["params"])).await

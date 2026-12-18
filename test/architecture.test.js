@@ -390,12 +390,13 @@ test(
     const state = [];
     for (const [index, path] of Object.values(repos).entries()) {
       const projectId = randomUUID();
+      const folderId = randomUUID();
       await call('project/save', {
         id: projectId,
         name: 'Mission ' + index,
         goal: 'Local goal ' + index,
         expectedRevision: 0,
-        folders: [{ id: randomUUID(), name: 'Code', path }],
+        folders: [{ id: folderId, name: 'Code', path }],
       });
       const start = await call('start', { projectId, projectRevision: 1, isolated: true });
       assert.equal(start.status, 'applied', JSON.stringify(start));
@@ -422,6 +423,7 @@ test(
         ],
       });
       state.push({
+        folderId,
         projectId,
         sessionId,
         taskId: id,
@@ -475,17 +477,43 @@ test(
       } = await call('mission/get', { projectId: item.projectId });
       item.revision = revision;
     };
+    const path = 'generated_images/approved.png';
+    const file = join(a.workspace, path);
+    const original = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD0cAAAAASUVORK5CYII=',
+      'base64',
+    );
+    await mkdir(join(a.workspace, 'generated_images'));
+    await writeFile(file, original);
+    const asset = (item, action, params = {}) =>
+      call('creative/assets', {
+        sessionId: item.sessionId,
+        folderId: item.folderId,
+        projectRevision: 1,
+        action,
+        path,
+        ...params,
+      });
+    const { digest } = await asset(a, 'preview');
+    await asset(a, 'approve', { digest, revision: 0, note: 'Private design rationale' });
+    assert.equal((await asset(a, 'use', { digest, revision: 1 })).digest, digest);
+    assert.deepEqual((await asset(b, 'list')).history, []);
+    await assert.rejects(asset(b, 'preview'));
     await run(a);
     await call('mission/advance', { projectId: a.projectId, runId: a.runId });
     a.revision = (await call('mission/get', { projectId: a.projectId })).plan.revision;
     const proof = { ...params(a), note: 'Private account decision' };
     const preview = await call('mission/evidencePreview', proof);
     await call('mission/accept', { ...proof, preview });
-    const file = join(a.workspace, 'shared.ts');
-    const original = await readFile(file, 'utf8');
-    await writeFile(file, 'export const changed=42;\n');
+    await writeFile(file, Buffer.concat([original, Buffer.from('changed')]));
+    await assert.rejects(asset(a, 'use', { digest, revision: 1 }));
     await assert.rejects(call('mission/launch', params(b)), /prerequisite/);
     await writeFile(file, original);
+    const source = join(a.workspace, 'shared.ts');
+    const text = await readFile(source, 'utf8');
+    await writeFile(source, 'export const changed=42;\n');
+    await assert.rejects(call('mission/launch', params(b)), /prerequisite/);
+    await writeFile(source, text);
     const before = model.requests.length;
     await run(b);
     assert.ok(model.requests.length > before);
@@ -493,6 +521,18 @@ test(
       JSON.stringify(model.requests.slice(before)),
       /Private account decision|Only local information 0/,
     );
+    assert.ok(!JSON.stringify(model.requests.slice(before)).includes(digest));
+    assert.doesNotMatch(
+      JSON.stringify(model.requests.slice(before)),
+      /Private design rationale|approved\.png/,
+    );
+    await call('mission/advance', { projectId: b.projectId, runId: b.runId });
+    b.revision = (await call('mission/get', { projectId: b.projectId })).plan.revision;
+    const second = { ...params(b), note: 'Checked dependent work' };
+    await call('mission/accept', {
+      ...second,
+      preview: await call('mission/evidencePreview', second),
+    });
     const view = await call('workspace/outcome', { action: 'read' });
     assert.equal(view.usage.launches, 2);
     assert.equal(view.trace[0].receipts.length, 1);
@@ -505,6 +545,8 @@ test(
     await restart();
     const restored = await call('workspace/outcome', { action: 'read' });
     assert.equal(restored.usage.launches, 2);
+    assert.equal(restored.trace[1].receipts.length, 1);
+    assert.doesNotMatch(JSON.stringify(restored.trace), /Private design rationale|approved\.png/);
     assert.deepEqual(restored.trace[0].dependants, [b.projectId]);
     assert.equal(restored.trace[0].receipts.length, 1);
     assert.doesNotMatch(
@@ -531,4 +573,92 @@ test('Context budgets include references, skip exact repeats and keep a new sess
   assert.equal(memoryContext([full + 'x'], '', false).canStart, false);
   assert.equal(memoryContext([full], 'x'.repeat(11999), false).canAppend, false);
   assert.equal(literal('![x](u)<a>'), String.raw`\!\[x\]\(u\)\<a\>`);
+});
+
+test('Creative choices are bound to a session, folder and exact bytes, including after restart', async (t) => {
+  const { directory, repos, model, restart } = await fixture(t);
+  const folders = Object.entries(repos).map(([name, path]) => ({ id: randomUUID(), name, path }));
+  const projectId = randomUUID();
+  await request(directory, 'project/save', {
+    id: projectId,
+    name: 'Art',
+    folders,
+    expectedRevision: 0,
+  });
+  const { sessionId } = await request(directory, 'start', {
+    projectId,
+    projectRevision: 1,
+    permissionProfile: ':read-only',
+  });
+  assert.ok(sessionId);
+  const scope = { sessionId, folderId: folders[0].id, projectRevision: 1 };
+  const run = (action, params = {}) =>
+    request(directory, 'creative/assets', { ...scope, action, ...params });
+  const dir = join(repos.app, 'generated_images');
+  await mkdir(dir);
+  const path = 'generated_images/boat.png';
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD0cAAAAASUVORK5CYII=',
+    'base64',
+  );
+  await writeFile(join(dir, 'boat.png'), png);
+  const { symlink, link, truncate } = await import('node:fs/promises');
+  await writeFile(join(dir, 'fake.png'), 'not an image');
+  await writeFile(join(dir, 'huge.png'), png);
+  await truncate(join(dir, 'huge.png'), 13 * 1024 * 1024);
+  if (process.platform !== 'win32') {
+    await symlink(join(dir, 'boat.png'), join(dir, 'alias.png'));
+    await link(join(dir, 'fake.png'), join(dir, 'link.png'));
+  }
+  const count = model.requests.length;
+  const listed = await run('list');
+  assert(listed.paths.includes(path));
+  for (const bad of [
+    '../boat.png',
+    'generated_images/../boat.png',
+    'generated_images/a/b.png',
+    'generated_images/alias.png',
+    'generated_images/huge.png',
+    'generated_images/fake.png',
+    'generated_images/CON.png',
+    'generated_images/boat.png:foo.png',
+  ])
+    await assert.rejects(run('preview', { path: bad }));
+  for (const params of [
+    { projectRevision: 2 },
+    { folderId: randomUUID() },
+    { sessionId: randomUUID() },
+    { folderId: folders[1].id },
+  ])
+    await assert.rejects(run('preview', { path, ...params }));
+  const { digest, data } = await run('preview', { path });
+  assert.deepEqual(Buffer.from(data, 'base64'), png);
+  await assert.rejects(run('use', { path, digest, revision: 0 }));
+  const choices = await Promise.allSettled(
+    ['a', 'b'].map((note) => run('approve', { path, digest, revision: 0, note })),
+  );
+  assert.equal(choices.filter((r) => r.status === 'fulfilled').length, 1);
+  assert.equal((await run('use', { path, digest, revision: 1 })).digest, digest);
+  const other = await run('list', { folderId: folders[1].id });
+  assert.deepEqual(other.history, []);
+  assert.equal(other.revision, 0);
+  await writeFile(join(dir, 'mismatch.jpg'), png);
+  await assert.rejects(run('preview', { path: 'generated_images/mismatch.jpg' }));
+  await assert.rejects(
+    request(directory, 'creative/job', {
+      ...scope,
+      action: 'generate',
+      confirmed: true,
+      kind: 'image',
+      brief: 'test',
+      frame: 'Square',
+    }),
+  );
+  assert.equal(model.requests.length, count);
+  await restart();
+  assert.equal((await run('list')).history[0].asset.digest, digest);
+  await writeFile(join(dir, 'boat.png'), Buffer.concat([png, Buffer.from('changed')]));
+  await assert.rejects(run('use', { path, digest, revision: 1 }));
+  await assert.rejects(run('approve', { path, digest, revision: 1 }));
+  assert.equal((await run('revoke', { revision: 1 })).revision, 2);
 });

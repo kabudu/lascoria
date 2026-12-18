@@ -49,6 +49,8 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
         "workspace/commit",
         "workspace/discard",
         "workspace/delivery",
+        "creative/assets",
+        "creative/job",
         "architecture/read",
         "architecture/source",
         "architecture/knowledge",

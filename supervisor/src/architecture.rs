@@ -512,7 +512,7 @@ mod tests {
     }
 }
 
-fn scope(db: &crate::db::Db, p: &Value) -> Result<Value> {
+pub(crate) fn scope(db: &crate::db::Db, p: &Value) -> Result<Value> {
     let id = p["sessionId"].as_str().context("Select a session")?;
     // Project only the fields needed for authority. Never clone the transcript on a scan.
     let raw: String =

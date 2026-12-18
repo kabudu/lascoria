@@ -20,7 +20,7 @@ use tokio::{
     time::timeout,
 };
 use tokio_util::codec::{FramedRead, LinesCodec};
-const POLICY: &str = "account-policy-v1";
+pub(crate) const POLICY: &str = "account-policy-v1";
 const SERVICE: &str = "dev.lascoria.credentials";
 
 fn root() -> PathBuf {
