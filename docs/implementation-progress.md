@@ -4,7 +4,7 @@ Started 15 October 2026 from `2253fd4`; reconciled 4 November after v0.1.9. Scop
 
 ## Creative Workspace, v0.14.0
 
-The [implementation and acceptance checklist](creative-workspace.md) tracks the path from a visual brief to a reviewed asset, implementation draft and browser check. The isolated subscription CLI returned both media types. Live SDK sessions did not expose those tools. The desktop integration is under validation.
+The [implementation and acceptance checklist](creative-workspace.md) tracks the path from a visual brief to a reviewed asset, implementation draft and browser check. The isolated subscription CLI returned both media types. Live SDK sessions did not expose those tools. The isolated desktop supervisor and worker generated a JPEG and a four-second MP4 from that reference using the subscription. Native macOS playback, approval, draft handoff and restart recovery passed. See the checklist for remaining workflow limits.
 
 ## Living Workspace, v0.13.0
 

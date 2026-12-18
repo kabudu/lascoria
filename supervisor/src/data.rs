@@ -1286,7 +1286,26 @@ mod tests {
             {"id":"drop","source":{"sessionId":"live"},"target":{"sessionId":"old"}},retained_handoff
         ]))?;
         assert!(remove_archived(&db, &root.0, "r0", &["live".into()]).is_err());
+        for prefix in ["creative", "creative-run"] {
+            for session in ["old", "older", "live"] {
+                db.put(
+                    "presentation",
+                    &format!("{prefix}:{session}:folder"),
+                    &json!({"revision":1}),
+                )?;
+            }
+        }
         let receipt = remove_archived(&db, &root.0, "r1", &["old".into()])?;
+        for prefix in ["creative", "creative-run"] {
+            for session in ["old", "older", "live"] {
+                let key = format!("{prefix}:{session}:folder");
+                assert_eq!(
+                    db.get("presentation", &key)?.is_none(),
+                    session == "old",
+                    "{key}"
+                );
+            }
+        }
         assert_eq!(receipt["tombstoned"], 1);
         assert_eq!(receipt["retainedWorktrees"][0]["path"], "/tmp/worktree-old");
         assert!(db.get("sessions", "old")?.is_none());

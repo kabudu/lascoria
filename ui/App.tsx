@@ -3423,9 +3423,19 @@ export function App() {
                             delivery?.label ??
                             (overlap ? 'File overlap' : handoff ? 'Task handoff' : undefined);
                           const blocker = blockingTargets.get(node.id);
+                          const generating =
+                            creativeRun?.sessionId === session.id &&
+                            (creativeRun.turnId ?? null) === (node.turnId ?? null) &&
+                            creativeRun.job.state === 'running';
                           const activity = blocker
                             ? { label: blocker, kind: 'waiting', busy: false }
-                            : nodeActivity(node, session, connected);
+                            : generating
+                              ? {
+                                  label: 'Generating ' + creativeRun.job.kind,
+                                  kind: 'working',
+                                  busy: true,
+                                }
+                              : nodeActivity(node, session, connected);
                           return (
                             <button
                               key={node.id}
@@ -3565,11 +3575,7 @@ export function App() {
                               <span>
                                 <i className={`status-dot ${activity.kind}`} aria-hidden="true" />
                                 <span className="node-activity-label" title={activity.label}>
-                                  {creativeRun?.sessionId === session.id &&
-                                  creativeRun.turnId === node.turnId &&
-                                  creativeRun.job.state === 'running'
-                                    ? 'Generating ' + creativeRun.job.kind
-                                    : activity.label}
+                                  {activity.label}
                                   {cue && !blocker && ` · ${cue}`}
                                 </span>
                                 {computer.status?.name &&

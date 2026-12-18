@@ -19,6 +19,8 @@ const cwd = process.cwd();
 let child;
 let receipt;
 let invalid = false;
+let proposed = false;
+const mediaTools = [kind + '_generation', 'muse.' + kind + '_generation'];
 function inspect(line) {
   if (!line.trim()) return;
   let event;
@@ -29,28 +31,26 @@ function inspect(line) {
     stop();
     return;
   }
+  // A proposal is an early stop signal, not a synchronous permission barrier.
+  // The CLI sandbox and approval judge remain enabled throughout the run.
+  if (event?.payload_type === 'task.lifecycle.proposed') {
+    const task = event.payload?.event?.task_kind;
+    if (typeof task === 'string' && task.startsWith('tool.')) {
+      if (proposed || !mediaTools.includes(task.slice(5))) {
+        invalid = true;
+        stop();
+      }
+      proposed = true;
+    }
+    return;
+  }
   if (event?.payload_type !== 'tool.result') return;
   const result = event.payload;
   const facts = result?.correlation_facts;
-  // Muse can inspect an explicitly staged local reference before generation.
-  if (
-    [
-      'view_image',
-      'read_file',
-      'list_dir',
-      'glob',
-      'muse.view_image',
-      'muse.read_file',
-      'muse.list_dir',
-      'muse.glob',
-    ].includes(facts?.tool_name) &&
-    facts.outcome === 'success'
-  )
-    return;
   if (
     receipt ||
     facts?.outcome !== 'success' ||
-    ![kind + '_generation', 'muse.' + kind + '_generation'].includes(facts.tool_name) ||
+    !mediaTools.includes(facts.tool_name) ||
     !/^call_[a-zA-Z0-9_-]{1,123}$/.test(result.call_id)
   ) {
     invalid = true;
@@ -112,7 +112,10 @@ try {
     '--workspace',
     cwd,
     '--permission-profile',
-    ':ask-me',
+    // This isolated, explicitly confirmed run has no interactive approval channel.
+    ':auto-review',
+    '--no-foreign-personal-context',
+    '--no-parallel-tool-calls',
     '--disable-web-tools',
     '--disable-shell',
     '--disable-reminders',

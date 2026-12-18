@@ -102,7 +102,9 @@ fn prepare(p: &Value, row: &Value) -> Result<Scratch> {
             .1;
         let name = format!("reference.{ext}");
         runtime::platform::private_file(&scratch.0.join(&name), true)?.write_all(&bytes)?;
-        prompt = format!("Use {name} as the visual reference. ");
+        prompt = format!(
+            "Pass {name} directly to the generation tool as the visual reference. Do not inspect it with other tools. "
+        );
     }
     let kind = p["kind"].as_str().context("Missing output")?;
     let spec = if kind == "image" {
@@ -212,9 +214,9 @@ async fn generate(
         .kill_on_drop(true)
         .spawn()?;
     #[cfg(unix)]
-    let _group = workspace::ProcessGroup(child.id().context("Missing worker ID")?);
+    let tree = workspace::ProcessGroup(child.id().context("Missing worker ID")?);
     #[cfg(windows)]
-    let _job = runtime::process::attach_kill_on_close_job(&child)?;
+    let tree = runtime::process::attach_kill_on_close_job(&child)?;
     let mut pipe = child.stdin.take().context("Worker unavailable")?;
     tokio::io::AsyncWriteExt::write_all(&mut pipe, b"1")
         .await
@@ -232,8 +234,16 @@ async fn generate(
         }
     };
     drop(pipe);
+    // End remaining descendants before opening any generated file.
+    #[cfg(any(unix, windows))]
+    drop(tree);
     let Some(status) = finished else {
-        let _ = tokio::time::timeout(Duration::from_secs(3), child.wait()).await;
+        if tokio::time::timeout(Duration::from_secs(3), child.wait())
+            .await
+            .is_err()
+        {
+            let _ = child.kill().await;
+        }
         bail!("Generation stopped. Check usage before retrying.")
     };
     ensure!(

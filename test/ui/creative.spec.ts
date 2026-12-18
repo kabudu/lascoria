@@ -34,7 +34,7 @@ for (const width of [1440, 900, 640, 480, 360]) {
               approvals: [],
               userInputs: [],
               items: [],
-              turns: [],
+              turns: innerWidth === 640 ? [{ turnId: 't', terminal: 'completed' }] : [],
             },
           },
         ],
@@ -53,7 +53,11 @@ for (const width of [1440, 900, 640, 480, 360]) {
           if (a?.operation === 'presentation/get')
             return {
               revision: 0,
-              value: { sessionId: 's', theme: [900, 480].includes(innerWidth) ? 'dark' : 'light' },
+              value: {
+                sessionId: 's',
+                selection: innerWidth === 640 ? 's:t' : undefined,
+                theme: [900, 480].includes(innerWidth) ? 'dark' : 'light',
+              },
             };
           if (a?.operation === 'review/list') return { artifacts: [], evidence: [] };
           if (a?.operation === 'workspace/files') return { paths: [] };
@@ -63,6 +67,8 @@ for (const width of [1440, 900, 640, 480, 360]) {
               if (a.params.path) return { id: 'variation', state: 'running', kind: 'image' };
               throw Error('Subscription unavailable');
             }
+            if ((window as any).sent?.path && innerWidth === 640 && !(window as any).finish)
+              return { id: 'variation', state: 'running', kind: 'image' };
             if ((window as any).sent?.path)
               return {
                 id: 'variation',
@@ -111,6 +117,9 @@ for (const width of [1440, 900, 640, 480, 360]) {
     await view.getByPlaceholder(/paper boat/).fill('At sunset');
     await view.getByText('Generate image…', { exact: true }).click();
     await expect(view.getByText('Confirm generation')).toBeVisible();
+    await expect(view.getByRole('status').filter({ hasText: 'auto-review' })).toContainText(
+      'session permissions stay the same',
+    );
     expect(await page.evaluate(() => (window as any).sent)).toBeUndefined();
     await view.getByText('Confirm generation').click();
     await expect(view.getByRole('alert')).toContainText('Subscription unavailable');
@@ -131,7 +140,14 @@ for (const width of [1440, 900, 640, 480, 360]) {
     if (width === 640) {
       await view.getByText('Create variation…', { exact: true }).click();
       await view.getByText('Confirm generation').click();
+      const busy = page.locator('.task-node[aria-busy="true"] .node-activity-label');
+      await expect(busy).toHaveAttribute('title', 'Generating image');
+      await expect(busy).toContainText('Generating image');
+      await page.evaluate(() => {
+        (window as any).finish = true;
+      });
       await view.getByText('Review result').click();
+      await expect(busy).toHaveCount(0);
       await expect(view.getByLabel('Option A')).toHaveValue('generated_images/variation.png');
       await expect(view.getByLabel('Option B')).toHaveValue('generated_images/boat.png');
       await view.getByRole('button', { name: 'Select B', exact: true }).click();

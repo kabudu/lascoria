@@ -675,10 +675,10 @@ function Studio({
           </small>
           {confirming && (
             <p id="creative-confirm" role="status">
-              Send this brief{active ? ' and the selected reference' : ''} to Muse in a separate
-              run? This will use your allowance and save a new file in{' '}
-              {video ? 'generated_videos/' : 'generated_images/'}. Starting a task in this session
-              or closing the service stops generation.
+              Send this brief{active ? ' and the selected reference' : ''} to Muse in a separate run
+              with Muse auto-review? Your session permissions stay the same. This will use your
+              allowance and save a new file in {video ? 'generated_videos/' : 'generated_images/'}.
+              Starting a task in this session or closing the service stops generation.
             </p>
           )}
           <div className="creative-row">

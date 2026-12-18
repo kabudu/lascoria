@@ -129,13 +129,6 @@ dialog.creative-dialog {
   min-height: 36px;
   padding: 6px 10px;
 }
-.creative-options[data-compact='true'] :is(img, video) {
-  aspect-ratio: 9/16;
-  width: auto;
-  max-width: 100%;
-  justify-self: center;
-  object-fit: cover;
-}
 .creative-option {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -183,7 +176,9 @@ dialog.creative-dialog {
   margin-bottom: 14px;
 }
 .creative-options[data-compact='true'] .creative-option :is(video, img) {
+  justify-self: center;
   width: min(100%, clamp(180px, 24vh, 260px));
+  max-height: 55dvh;
   height: auto;
   aspect-ratio: 9 / 16;
   object-fit: cover;
