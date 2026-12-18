@@ -25,11 +25,18 @@ function inspect(line) {
     event = JSON.parse(line);
   } catch {
     invalid = true;
+    stop();
     return;
   }
-  if (event.payload_type !== 'tool.result') return;
+  if (event?.payload_type !== 'tool.result') return;
   const result = event.payload;
   const facts = result?.correlation_facts;
+  // Muse can inspect an explicitly staged local reference before generation.
+  if (
+    ['view_image', 'read_file', 'muse.view_image', 'muse.read_file'].includes(facts?.tool_name) &&
+    facts.outcome === 'success'
+  )
+    return;
   if (
     receipt ||
     facts?.outcome !== 'success' ||
@@ -46,16 +53,13 @@ let cancelled = false;
 function stop() {
   cancelled = true;
   if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
-  if (process.platform === 'win32') child.kill('SIGKILL');
-  else {
-    try {
-      process.kill(-child.pid, 'SIGKILL');
-    } catch {
-      child.kill('SIGKILL');
-    }
-  }
+  child.kill('SIGKILL');
 }
-process.stdin.resume();
+// Wait until the supervisor owns the entire process tree.
+const gate = new Promise((resolve) => {
+  process.stdin.once('data', (bytes) => resolve(bytes.toString() === '1'));
+  process.stdin.once('end', () => resolve(false));
+});
 process.stdin.once('end', stop);
 process.once('SIGTERM', stop);
 const run = (args, version = false) =>
@@ -65,7 +69,7 @@ const run = (args, version = false) =>
       cwd,
       env,
       windowsHide: true,
-      detached: process.platform !== 'win32',
+
       stdio: ['ignore', 'pipe', 'ignore'],
     });
     let output = '';
@@ -86,6 +90,7 @@ const run = (args, version = false) =>
     );
   });
 try {
+  if (!(await gate)) throw Error('No supervisor');
   const version = await run(['--version'], true);
   if (!build || version.trim() !== 'Muse Code ' + MUSE_VERSION + ' (' + build + ')')
     throw Error('Version changed');

@@ -50,6 +50,7 @@ test(
           },
         },
       );
+      if (mode !== 'key') child.stdin.write('1');
       let output = '';
       child.stdout.on('data', (chunk) => {
         output += chunk;

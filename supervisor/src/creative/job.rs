@@ -65,10 +65,21 @@ fn authority(store: &db::Db, p: &Value) -> Result<(Value, String)> {
 fn prepare(p: &Value, row: &Value) -> Result<Scratch> {
     workspace::check_trusted_root(row)?;
     let dir = std::env::temp_dir().join(format!("lascoria-media-{}", Uuid::new_v4()));
-    fs::create_dir(&dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().mode(0o700).create(&dir)?;
+    }
+    #[cfg(windows)]
+    runtime::platform::private_dir(&dir)?;
     let scratch = Scratch(dir);
-    runtime::platform::private_dir(&scratch.0)?;
+
     let mut prompt = String::new();
+    ensure!(
+        p["path"].is_null() && p["digest"].is_null()
+            || p["path"].is_string() && p["digest"].is_string(),
+        "Select the reference again"
+    );
     if p["path"].is_string() {
         let root = fs::canonicalize(row["workspace"].as_str().context("Missing root")?)?;
         let (asset, bytes) = inspect(&root, p)?;
@@ -157,8 +168,12 @@ fn publish(root: &Path, scratch: &Path, kind: &str, id: &str, call_id: &str) -> 
         runtime::platform::opened_path(&file)? == target,
         "Output folder changed"
     );
-    file.write_all(&bytes)?;
-    file.sync_all()?;
+    if let Err(error) = file.write_all(&bytes).and_then(|()| file.sync_all()) {
+        if runtime::platform::opened_path(&file).ok().as_ref() == Some(&target) {
+            let _ = fs::remove_file(&target);
+        }
+        return Err(error.into());
+    }
     Ok(format!("{folder}/{name}"))
 }
 
@@ -167,11 +182,10 @@ async fn generate(
     p: &Value,
     id: &str,
     mut cancel: oneshot::Receiver<()>,
+    scratch: Scratch,
 ) -> Result<String> {
     let (row, model) = authority(&shared.lock().unwrap(), p)?;
-    let source = row.clone();
-    let params = p.clone();
-    let scratch = tokio::task::spawn_blocking(move || prepare(&params, &source)).await??;
+
     let kind = p["kind"].as_str().context("Missing output")?;
     let mut command = runtime::command(runtime::node());
     auth::configure(&mut command, shared).await?;
@@ -180,6 +194,8 @@ async fn generate(
         "Session changed"
     );
     ensure!(cancel.try_recv().is_err(), "Generation cancelled");
+    #[cfg(unix)]
+    command.process_group(0);
     let mut child = command
         .arg(runtime::worker("creative-worker.js"))
         .arg(kind)
@@ -191,7 +207,12 @@ async fn generate(
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()?;
-    let pipe = child.stdin.take();
+    #[cfg(unix)]
+    let _group = workspace::ProcessGroup(child.id().context("Missing worker ID")?);
+    #[cfg(windows)]
+    let _job = runtime::process::attach_kill_on_close_job(&child)?;
+    let mut pipe = child.stdin.take().context("Worker unavailable")?;
+    tokio::io::AsyncWriteExt::write_all(&mut pipe, b"1").await?;
     let mut proof = child.stdout.take().context("Missing media receipt")?;
     let mut tick = tokio::time::interval(Duration::from_secs(3));
     let deadline = tokio::time::sleep(Duration::from_secs(360));
@@ -250,6 +271,27 @@ async fn generate(
 
 pub async fn handle(shared: &SharedDb, p: &Value) -> Result<Value> {
     let key = super::scope_key("creative-run", p)?;
+    // Reject bad input and stale references before replacing any previous receipt.
+    let prepared = if p["action"] == "generate" {
+        ensure!(
+            p["confirmed"] == true && matches!(p["kind"].as_str(), Some("image" | "video")),
+            "Confirm one generation"
+        );
+        let (row, model) = authority(&shared.lock().unwrap(), p)?;
+        let source = row.clone();
+        let args = p.clone();
+        let _permit = super::READERS
+            .try_acquire()
+            .context("Finish the other preview first")?;
+        let scratch = tokio::task::spawn_blocking(move || {
+            let _guard = _permit;
+            prepare(&args, &source)
+        })
+        .await??;
+        Some((scratch, row, model))
+    } else {
+        None
+    };
     let store = shared.lock().unwrap();
     let row = resolve(&store, p)?;
     let mut last = store.get("presentation", &key)?.unwrap_or(json!({}));
@@ -260,6 +302,9 @@ pub async fn handle(shared: &SharedDb, p: &Value) -> Result<Value> {
         Some("status") => {
             if !same {
                 return Ok(json!({}));
+            }
+            if running && active.as_ref().is_some_and(|a| a.cancel.is_none()) {
+                last["stopping"] = json!(true);
             }
             if !running && last["state"] == "running" {
                 last["state"] = json!("interrupted");
@@ -276,21 +321,19 @@ pub async fn handle(shared: &SharedDb, p: &Value) -> Result<Value> {
                 .and_then(|a| a.cancel.take())
                 .context("Generation is already finishing")?;
             let _ = sender.send(());
+            last["stopping"] = json!(true);
             return Ok(last);
         }
         Some("generate") => {}
         _ => bail!("Choose a media action"),
     }
-    ensure!(
-        p["confirmed"] == true && matches!(p["kind"].as_str(), Some("image" | "video")),
-        "Confirm one generation"
-    );
+    let (scratch, source, model) = prepared.context("Missing brief")?;
     ensure!(active.is_none(), "Another generation is running");
     ensure!(
         p["previous"] == last["id"] || (!same && p["previous"].is_null()),
         "Refresh before generating again"
     );
-    authority(&store, p)?;
+    ensure!(authority(&store, p)? == (source, model), "Session changed");
     let id = Uuid::new_v4().to_string();
     let run = json!({"id":id,"state":"running","folderId":p["folderId"],"projectRevision":p["projectRevision"],"kind":p["kind"],"startedAt":db::now_ms(),"reference":p["path"],"brief":p["brief"],"frame":p["frame"]});
     ensure!(run.to_string().len() < 10000, "Shorten the brief");
@@ -308,7 +351,7 @@ pub async fn handle(shared: &SharedDb, p: &Value) -> Result<Value> {
     drop(row);
     tokio::spawn(async move {
         let _lease = Lease;
-        match generate(&db, &args, &id, receiver).await {
+        match generate(&db, &args, &id, receiver, scratch).await {
             Ok(path) => {
                 receipt["state"] = json!("complete");
                 receipt["path"] = json!(path);

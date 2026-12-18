@@ -109,6 +109,11 @@ fn inspect(root: &Path, p: &Value) -> Result<(Value, Vec<u8>)> {
         use std::os::unix::fs::MetadataExt;
         ensure!(meta.nlink() == 1, "Linked files cannot be previewed");
     }
+    #[cfg(windows)]
+    ensure!(
+        lascoria_runtime::platform::single_link(&file)?,
+        "Linked files cannot be previewed"
+    );
     ensure!(meta.len() <= MAX_BYTES, "Preview files up to 12 MiB");
     let mut bytes = Vec::new();
     file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;

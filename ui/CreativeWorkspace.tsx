@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useMemo, useEffect, useRef, useState } from 'react';
 import { request } from './api';
 import type { SessionRow } from './types';
 import './creative.css';
@@ -21,6 +21,7 @@ export type CreativeJob = {
   path?: string;
   brief?: string;
   error?: string;
+  stopping?: boolean;
   kind?: string;
   reference?: string;
   frame?: string;
@@ -36,6 +37,11 @@ type Props = {
   source: (folder?: string) => void;
 };
 function Media({ asset, ready }: { asset: Preview; ready: (ok: boolean) => void }) {
+  const imageUrl = useMemo(
+    () =>
+      asset.mime.startsWith('image/') ? 'data:' + asset.mime + ';base64,' + asset.data : undefined,
+    [asset],
+  );
   const [clip, setClip] = useState('MP4');
   const [url, setUrl] = useState('');
   useEffect(() => {
@@ -69,6 +75,7 @@ function Media({ asset, ready }: { asset: Preview; ready: (ok: boolean) => void 
       {asset.mime.startsWith('video/') ? (
         url && (
           <video
+            aria-label={asset.path}
             controls
             playsInline
             preload="metadata"
@@ -83,7 +90,7 @@ function Media({ asset, ready }: { asset: Preview; ready: (ok: boolean) => void 
         )
       ) : (
         <img
-          src={'data:' + asset.mime + ';base64,' + asset.data}
+          src={imageUrl}
           alt={asset.path}
           onLoad={() => ready(true)}
           onError={() => ready(false)}
@@ -193,10 +200,20 @@ function Studio({
         note: action === 'approve' ? note : '',
       });
       if (!alive.current || turn !== ticket.current) return;
-      if (action === 'list') setList(result);
-      else if (action === 'preview') {
+      if (action === 'list') {
+        setList(result);
+        if (result.paths.length < 2) setCompare(false);
+      } else if (action === 'preview') {
         setAssets((old) => ({ ...old, [index]: result }));
-        setList((old) => old && { ...old, revision: result.revision, history: result.history });
+        setList(
+          (old) =>
+            old && {
+              ...old,
+              revision: result.revision,
+              history: result.history,
+              paths: old.paths.includes(result.path) ? old.paths : [...old.paths, result.path],
+            },
+        );
       } else if (apply) {
         append(
           prefix +
@@ -251,7 +268,13 @@ function Studio({
         if (closed) return;
         setStatusError(false);
         if (value.id !== job?.id || value.state !== job?.state) {
-          if (value.id || running) onRun(value, folder);
+          if (value.state === 'running' || running) onRun(value, folder);
+          if (value.state === 'complete' && value.path) {
+            const path = value.path;
+            setList((old) =>
+              old && !old.paths.includes(path) ? { ...old, paths: [...old.paths, path] } : old,
+            );
+          }
           if (
             running &&
             value.state === 'complete' &&
@@ -302,7 +325,8 @@ function Studio({
           : { ...scope, action, id: job?.id },
       );
       onRun(receipt, folder);
-      if (alive.current) setJob(receipt);
+      if (alive.current)
+        setJob((old) => (action === 'cancel' && old?.state !== 'running' ? old : receipt));
     } catch (e) {
       if (alive.current) setError(String(e));
     } finally {
@@ -313,7 +337,7 @@ function Studio({
     <>
       <div className="creative-row">
         <strong>{session.displayName || 'Current session'}</strong>
-        <button disabled={busy} onClick={() => void load('list')}>
+        <button type="button" disabled={busy} onClick={() => void load('list')}>
           Refresh files
         </button>
       </div>
@@ -330,14 +354,23 @@ function Studio({
                     : 'Generation stopped'}
             </strong>
             {running && (
-              <button disabled={sending} onClick={() => void submit('cancel')}>
-                Stop generation
+              <button
+                type="button"
+                disabled={sending || job.stopping}
+                onClick={() => void submit('cancel')}
+              >
+                {job.stopping ? 'Finishing…' : 'Stop generation'}
               </button>
             )}
             {job.path && (
               <button
+                type="button"
                 disabled={busy}
-                onClick={() => void load('preview', job.path, assets[1]?.path === job.path ? 1 : 0)}
+                onClick={() => {
+                  const next = assets[0] && assets[0].path !== job.path ? 1 : 0;
+                  if (next) setCompare(true);
+                  void load('preview', job.path, next);
+                }}
               >
                 Review result
               </button>
@@ -351,6 +384,7 @@ function Studio({
             </p>
             {job.reference && <p>Reference · {job.reference}</p>}
             <button
+              type="button"
               disabled={running}
               onClick={() => {
                 setBrief(job.brief ?? '');
@@ -367,7 +401,9 @@ function Studio({
       {statusError && (
         <div role="alert" className="creative-row">
           Couldn’t check generation status.
-          <button onClick={() => setRetry((n) => n + 1)}>Retry status</button>
+          <button type="button" onClick={() => setRetry((n) => n + 1)}>
+            Retry status
+          </button>
         </div>
       )}
       {error && <p role="alert">{error}</p>}
@@ -379,6 +415,7 @@ function Studio({
               {list.paths.length} local {list.paths.length === 1 ? 'file' : 'files'}
             </span>
             <button
+              type="button"
               aria-label="Compare"
               aria-pressed={compare}
               disabled={busy || list.paths.length < 2}
@@ -397,6 +434,7 @@ function Studio({
             </button>
             {active && (
               <button
+                type="button"
                 className="creative-frame"
                 aria-pressed={compact}
                 onClick={() => setCompact(!compact)}
@@ -444,6 +482,7 @@ function Studio({
                       )}
                       {compare && (
                         <button
+                          type="button"
                           disabled={busy || !loaded[i]}
                           aria-pressed={side === i}
                           onClick={() => {
@@ -480,7 +519,7 @@ function Studio({
           <span>
             Previous approval · {chosen.path} · {chosen.digest.slice(0, 8)}
           </span>
-          <button disabled={busy} onClick={() => void load('revoke')}>
+          <button type="button" disabled={busy} onClick={() => void load('revoke')}>
             Revoke
           </button>
         </div>
@@ -490,23 +529,32 @@ function Studio({
           {approved ? (
             <>
               <div className="creative-row">
-                <strong>Approved revision</strong>
-                <button disabled={busy} onClick={() => void load('revoke')}>
+                <strong role="status">Approved revision</strong>
+                <button type="button" disabled={busy} onClick={() => void load('revoke')}>
                   Revoke
                 </button>
               </div>
               {decision?.note && <p>{decision.note}</p>}
               <div className="creative-row">
                 <button
+                  type="button"
                   className="primary"
                   disabled={busy}
                   onClick={() => void load('use', active.path, side, true)}
                 >
                   Draft implementation
                 </button>
-                <button onClick={() => source(folder)}>Explore source</button>
-                {verify && <button onClick={verify}>Verify in browser</button>}
-                <button onClick={delivery}>Review changes</button>
+                <button type="button" onClick={() => source(folder)}>
+                  Explore source
+                </button>
+                {verify && (
+                  <button type="button" onClick={verify}>
+                    Verify in browser
+                  </button>
+                )}
+                <button type="button" onClick={delivery}>
+                  Review changes
+                </button>
               </div>
             </>
           ) : (
@@ -519,6 +567,7 @@ function Studio({
                 <input maxLength={150} value={note} onChange={(e) => setNote(e.target.value)} />
               </label>
               <button
+                type="button"
                 className="primary"
                 disabled={busy}
                 onClick={() => void load('approve', active.path)}
@@ -529,101 +578,111 @@ function Studio({
           )}
         </div>
       )}
-      <div className="creative-brief" onChange={() => setConfirming(false)}>
-        <label>
-          {active ? 'Describe the change' : 'What should Muse create?'}
-          <textarea
-            rows={3}
-            value={brief}
-            maxLength={1600}
-            placeholder="A paper boat drifting across still water…"
-            onChange={(e) => setBrief(e.target.value)}
-          />
-        </label>
-        <div className="creative-fields">
+      <details className="creative-editor" key={active?.path ?? 'new'} open={!active || !!brief}>
+        <summary>{active ? 'Create a variation' : 'Create media'}</summary>
+        <div className="creative-brief" onChange={() => setConfirming(false)}>
           <label>
-            Output
-            <select value={kind} onChange={(e) => setKind(e.target.value)}>
-              <option>Image</option>
-              <option>Video</option>
-            </select>
+            {active ? 'Describe the change' : 'What should Muse create?'}
+            <textarea
+              rows={3}
+              value={brief}
+              maxLength={1600}
+              placeholder="A paper boat drifting across still water…"
+              onChange={(e) => setBrief(e.target.value)}
+            />
           </label>
-          <label>
-            Shape
-            <select value={frame} onChange={(e) => setFrame(e.target.value)}>
-              <option>Landscape</option>
-              <option>Portrait</option>
-              <option>Square</option>
-            </select>
-          </label>
-        </div>
-        {active && (
-          <div className="creative-row">
-            <small>Reference · {active.path}</small>
-            <button
-              disabled={busy || sending}
-              onClick={() => {
-                setAssets((old) => ({ ...old, [side]: undefined }));
-                setLoaded((old) => ({ ...old, [side]: undefined }));
-                setNote('');
-                setConfirming(false);
-              }}
-            >
-              Clear selection
-            </button>
+          <div className="creative-fields">
+            <label>
+              Output
+              <select value={kind} onChange={(e) => setKind(e.target.value)}>
+                <option>Image</option>
+                <option>Video</option>
+              </select>
+            </label>
+            <label>
+              Shape
+              <select value={frame} onChange={(e) => setFrame(e.target.value)}>
+                <option>Landscape</option>
+                <option>Portrait</option>
+                <option>Square</option>
+              </select>
+            </label>
           </div>
-        )}
-        {active?.mime === 'video/mp4' && !video && (
-          <small>Choose Video or clear the clip to generate an image.</small>
-        )}
-        {!eligible && (
+          {active && (
+            <div className="creative-row">
+              <small>Reference · {active.path}</small>
+              <button
+                type="button"
+                disabled={busy || sending}
+                onClick={() => {
+                  setAssets((old) => ({ ...old, [side]: undefined }));
+                  setLoaded((old) => ({ ...old, [side]: undefined }));
+                  setNote('');
+                  setConfirming(false);
+                }}
+              >
+                Clear selection
+              </button>
+            </div>
+          )}
+          {active?.mime === 'video/mp4' && !video && (
+            <small>Choose Video or clear the clip to generate an image.</small>
+          )}
+          {!eligible && (
+            <small>
+              {!subscription
+                ? 'Sign in with a Muse subscription to generate media.'
+                : !muse
+                  ? 'Choose a Muse model to generate media.'
+                  : 'Finish the current task and choose a writable session to generate media.'}
+            </small>
+          )}
           <small>
-            {!subscription
-              ? 'Sign in with a Muse subscription to generate media.'
-              : !muse
-                ? 'Choose a Muse model to generate media.'
-                : 'Finish the current task and choose a writable session to generate media.'}
+            {model} · {video ? '4 seconds at 720p' : 'One image'} · Uses your Muse subscription.
+            Cost unavailable.
           </small>
-        )}
-        <small>
-          {model} · {video ? '4 seconds at 720p' : 'One image'} · Uses your Muse subscription. Cost
-          unavailable.
-        </small>
-        {confirming && (
-          <p role="status">
-            Send this brief{active ? ' and the selected reference' : ''} to Muse in a separate run?
-            This will use your allowance and save a new file in{' '}
-            {video ? 'generated_videos/' : 'generated_images/'}. Keep Lascoria open and this session
-            idle until it finishes.
-          </p>
-        )}
-        <div className="creative-row">
-          <button
-            className={active ? '' : 'primary'}
-            disabled={
-              statusError ||
-              (active?.mime === 'video/mp4' && !video) ||
-              !job ||
-              !eligible ||
-              running ||
-              sending ||
-              busy ||
-              !brief.trim() ||
-              (!!active && !loaded[side])
-            }
-            onClick={() => (confirming ? void submit('generate') : setConfirming(true))}
-          >
-            {confirming
-              ? 'Confirm generation'
-              : active
-                ? video && active.width
-                  ? 'Animate image…'
-                  : 'Create variation…'
-                : 'Generate ' + kind.toLowerCase() + '…'}
-          </button>
-          {confirming && <button onClick={() => setConfirming(false)}>Cancel</button>}
+          {confirming && (
+            <p id="creative-confirm" role="status">
+              Send this brief{active ? ' and the selected reference' : ''} to Muse in a separate
+              run? This will use your allowance and save a new file in{' '}
+              {video ? 'generated_videos/' : 'generated_images/'}. Starting a task in this session
+              or closing the service stops generation.
+            </p>
+          )}
+          <div className="creative-row">
+            <button
+              type="button"
+              aria-describedby={confirming ? 'creative-confirm' : undefined}
+              className={active ? '' : 'primary'}
+              disabled={
+                statusError ||
+                (active?.mime === 'video/mp4' && !video) ||
+                !job ||
+                !eligible ||
+                running ||
+                sending ||
+                busy ||
+                !brief.trim() ||
+                (!!active && !loaded[side])
+              }
+              onClick={() => (confirming ? void submit('generate') : setConfirming(true))}
+            >
+              {confirming
+                ? 'Confirm generation'
+                : active
+                  ? video && active.width
+                    ? 'Animate image…'
+                    : 'Create variation…'
+                  : 'Generate ' + kind.toLowerCase() + '…'}
+            </button>
+            {confirming && (
+              <button type="button" onClick={() => setConfirming(false)}>
+                Cancel
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      </details>
       {list && list.history.length > 0 && (
         <details>
           <summary>Review history ({list.history.length})</summary>
@@ -633,7 +692,7 @@ function Studio({
               {entry.action === 'approve'
                 ? entry.asset?.path + ' · ' + entry.asset?.digest.slice(0, 8)
                 : 'Approval revoked'}{' '}
-              {entry.note}
+              {entry.note && ' · ' + entry.note}
             </p>
           ))}
         </details>

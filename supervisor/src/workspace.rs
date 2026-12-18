@@ -10,7 +10,7 @@ use tokio::{
 };
 
 #[cfg(unix)]
-struct ProcessGroup(u32);
+pub(crate) struct ProcessGroup(pub(crate) u32);
 #[cfg(unix)]
 impl Drop for ProcessGroup {
     fn drop(&mut self) {

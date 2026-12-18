@@ -27,7 +27,9 @@ The SDK worker owns the coding session. The pinned CLI exposes media tools that 
 
 - macOS isolated desktop: opened the two real files side by side, played the clip, recorded a choice and inspected its editable handoff. No implementation prompt was sent.
 - Linux isolated WebKit desktop: inspected the PNG, saved a decision and opened the draft. Controlled supervisor regression passed on macOS and Linux.
-- Windows: cross-build completed. Native confirmation pending.
+- Windows x64 development package: verified checksums, passed the controlled supervisor test, opened Creative Workspace with the keyboard and inspected the generated PNG. Video playback and signed distribution remain separate checks.
 - Five browser widths from 360 to 1440 pixels in light and dark themes. Automated accessibility, approval, error recovery, preservation of existing composer text and horizontal overflow checks.
 - Antigravity Neon reviewed the implementation and five screenshots. Follow-up includes desktop peer checks, folder-specific history budgets, cancellable subprocesses, stricter receipt checks, status recovery, chunked video decoding and responsive layout changes.
-- Outstanding: integrated subscription trial, end-to-end reference editing, independent follow-up, final CI, native Windows interaction, performance measurements and the remaining workflow checks above.
+- A second Neon review identified process ownership, stale comparison lists, guard order and preview rendering issues. The worker now waits for its supervisor-owned process group or Windows job. Validate reference bytes before replacing the prior receipt. Retain the original when reviewing a variation.
+- Linux arm64 debug supervisor, 48 reads of a 1.4 MiB PNG in four batches. Median request time per batch ranged from 47.7 to 54.0 ms. RSS moved from 18,680 to 32,972 KiB after three seconds idle. Listing names took 0.4 ms and included no media bytes. This excludes the webview and model host.
+- Outstanding: integrated subscription trial, end-to-end reference editing, final CI, final native interaction and the remaining workflow checks above.

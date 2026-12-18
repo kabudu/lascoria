@@ -49,8 +49,11 @@ for (const width of [1440, 900, 640, 480, 360]) {
           if (a?.operation === 'creative/job') {
             if (a.params.action === 'generate') {
               (window as any).sent = a.params;
+              if (a.params.path) return { id: 'variation', state: 'running', kind: 'image' };
               throw Error('Subscription unavailable');
             }
+            if ((window as any).sent?.path)
+              return { id: 'variation', state: 'complete', path: 'generated_images/variation.png' };
             return {};
           }
           if (a?.operation === 'creative/assets') {
@@ -108,6 +111,15 @@ for (const width of [1440, 900, 640, 480, 360]) {
       .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
       .analyze();
     expect(findings.violations).toEqual([]);
+    if (width === 900) {
+      await view.getByRole('button', { name: 'Compare' }).click();
+      await view.getByText('Create variation…', { exact: true }).click();
+      await view.getByText('Confirm generation').click();
+      await view.getByText('Review result').click();
+      await expect(view.getByLabel('Option A')).toHaveValue('generated_images/boat.png');
+      await expect(view.getByLabel('Option B')).toHaveValue('generated_images/variation.png');
+      await view.getByRole('button', { name: 'Select A', exact: true }).click();
+    }
     await view.getByText('Draft implementation').click();
     await expect(page.locator('#message')).not.toHaveValue(/At sunset/);
     await expect(page.locator('#message')).toHaveValue(/Warmer lighting/);

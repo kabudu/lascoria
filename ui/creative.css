@@ -170,3 +170,23 @@ dialog.creative-dialog {
 .creative-brief small {
   overflow-wrap: anywhere;
 }
+
+.creative-editor summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+.creative-editor[open] summary {
+  margin-bottom: 14px;
+}
+.creative-options[data-compact='true'] .creative-option :is(video, img) {
+  width: min(100%, 16vh);
+  height: auto;
+  aspect-ratio: 9 / 16;
+  object-fit: cover;
+}
+.creative-dialog {
+  scrollbar-gutter: stable;
+}
+.creative-dialog :is(button, input, select, textarea, summary) {
+  scroll-margin-block: 16px;
+}

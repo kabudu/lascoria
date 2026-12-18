@@ -577,32 +577,6 @@ export function App() {
     artifacts: [],
     evidence: [],
   });
-  useEffect(() => {
-    if (!creativeRun || creativeRun.job.state !== 'running' || modal === 'creative') return;
-    let closed = false;
-    let timer: number;
-    const { sessionId, folderId, projectRevision } = creativeRun;
-    const refresh = async () => {
-      try {
-        const result = await request<CreativeJob>('creative/job', {
-          sessionId,
-          folderId,
-          projectRevision,
-          action: 'status',
-        });
-        if (closed) return;
-        if (result.state === 'running') timer = window.setTimeout(refresh, 3000);
-        else setCreativeRun({ ...creativeRun, job: result });
-      } catch {
-        if (!closed) setCreativeRun(undefined);
-      }
-    };
-    timer = window.setTimeout(refresh, 800);
-    return () => {
-      closed = true;
-      window.clearTimeout(timer);
-    };
-  }, [creativeRun, modal]);
   const [browserPanel, setBrowserPanel] = useState<string>();
   const [browserEvidenceRevision, setBrowserEvidenceRevision] = useState(0);
   const [artifactId, setArtifactId] = useState(''),
@@ -632,6 +606,40 @@ export function App() {
     visibleSessions.find((s) => s.id === prefs.sessionId) ??
     visibleSessions.find((s) => s.lifecycle !== 'archived') ??
     visibleSessions[0];
+  useEffect(() => {
+    if (
+      !creativeRun ||
+      creativeRun.job.state !== 'running' ||
+      (modal === 'creative' && session?.id === creativeRun.sessionId)
+    )
+      return;
+    let closed = false;
+    let timer: number;
+    const { sessionId, folderId, projectRevision } = creativeRun;
+    let failures = 0;
+    const refresh = async () => {
+      try {
+        const result = await request<CreativeJob>('creative/job', {
+          sessionId,
+          folderId,
+          projectRevision,
+          action: 'status',
+        });
+        if (closed) return;
+        failures = 0;
+        if (result.state === 'running') timer = window.setTimeout(refresh, 3000);
+        else setCreativeRun({ ...creativeRun, job: result });
+      } catch {
+        if (!closed && ++failures < 4) timer = window.setTimeout(refresh, 3000);
+        else if (!closed) setCreativeRun(undefined);
+      }
+    };
+    timer = window.setTimeout(refresh, 800);
+    return () => {
+      closed = true;
+      window.clearTimeout(timer);
+    };
+  }, [creativeRun, modal, session?.id]);
   const sessionName = (row: SessionRow) =>
     (row.displayName === undefined ? prefs.sessionLabels?.[row.id] : row.displayName) ||
     (row.managedWorkspace?.source ?? row.workspace).split(/[\\/]/).filter(Boolean).at(-1) ||
@@ -5609,7 +5617,10 @@ export function App() {
             }
             onRun={(job, folderId) =>
               setCreativeRun((old) =>
-                old?.job.id === job.id && old?.job.state === job.state
+                (old?.job.state === 'running' &&
+                  old.job.id !== job.id &&
+                  job.state !== 'running') ||
+                (old?.job.id === job.id && old?.job.state === job.state)
                   ? old
                   : {
                       job,
