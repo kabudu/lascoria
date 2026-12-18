@@ -30,6 +30,7 @@ type Props = {
   subscription: boolean;
   onRun: (job: CreativeJob, folder?: string) => void;
   initialFolder?: string;
+  onFolder: (id?: string) => void;
   session: SessionRow;
   append: (text: string) => void;
   verify?: () => void;
@@ -107,6 +108,10 @@ export function CreativeWorkspace(props: Props) {
   const folders = props.session.projectContext?.folders;
   const [locked, setLocked] = useState(false);
   const [folder, setFolder] = useState(props.initialFolder ?? folders?.[0]?.id);
+  useEffect(() => {
+    props.onFolder(folder);
+    return () => props.onFolder(undefined);
+  }, [folder, props.onFolder]);
   return (
     <div className="creative">
       {!!folders?.length && (
@@ -144,6 +149,7 @@ function Studio({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
+  const [editing, setEditing] = useState(true);
   const [brief, setBrief] = useState('');
   const [kind, setKind] = useState('Image');
   const [job, setJob] = useState<CreativeJob>();
@@ -155,12 +161,12 @@ function Studio({
   const [retry, setRetry] = useState(0);
   const [statusError, setStatusError] = useState(false);
   useEffect(() => lock(running || sending), [running, sending, lock]);
-  useEffect(() => setConfirming(false), [generation, subscription]);
+
   const [frame, setFrame] = useState('Landscape');
   const alive = useRef(false);
   const ticket = useRef(0);
   const reviewing = useRef(false);
-  reviewing.current = busy || !!assets[side];
+  reviewing.current = busy || !!assets[0] || !!assets[1];
   const scope = {
     sessionId: session.id,
     projectRevision: session.projectContext?.revision,
@@ -182,12 +188,14 @@ function Studio({
       setLoaded({});
       setSide(0);
       setList(undefined);
+      setEditing(true);
       setNote('');
     }
     if (action === 'preview') {
       setLoaded((old) => ({ ...old, [index]: undefined }));
       setAssets((old) => ({ ...old, [index]: undefined }));
       setSide(index);
+      setEditing(!!brief);
       setNote('');
     }
     try {
@@ -259,6 +267,10 @@ function Studio({
     [':ask-me', ':auto-review', ':unrestricted'].includes(
       session.state.permissions.permissionState?.profileId,
     );
+  useEffect(
+    () => setConfirming(false),
+    [generation, subscription, eligible, session.state.modelRoute?.modelId],
+  );
   useEffect(() => {
     let closed = false;
     let timer: number | undefined;
@@ -328,7 +340,10 @@ function Studio({
       if (alive.current)
         setJob((old) => (action === 'cancel' && old?.state !== 'running' ? old : receipt));
     } catch (e) {
-      if (alive.current) setError(String(e));
+      if (alive.current) {
+        setError(String(e));
+        setRetry((n) => n + 1);
+      }
     } finally {
       if (alive.current) setSending(false);
     }
@@ -337,7 +352,14 @@ function Studio({
     <>
       <div className="creative-row">
         <strong>{session.displayName || 'Current session'}</strong>
-        <button type="button" disabled={busy} onClick={() => void load('list')}>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setRetry((n) => n + 1);
+            void load('list');
+          }}
+        >
           Refresh files
         </button>
       </div>
@@ -367,8 +389,13 @@ function Studio({
                 type="button"
                 disabled={busy}
                 onClick={() => {
-                  const next = assets[0] && assets[0].path !== job.path ? 1 : 0;
-                  if (next) setCompare(true);
+                  const existing = [0, 1].find((i) => assets[i]?.path === job.path);
+                  const reference =
+                    job.reference && [0, 1].find((i) => assets[i]?.path === job.reference);
+                  const keep =
+                    typeof reference === 'number' ? reference : active ? side : assets[0] ? 0 : 1;
+                  const next = existing ?? 1 - keep;
+                  if (next || assets[1]) setCompare(true);
                   void load('preview', job.path, next);
                 }}
               >
@@ -388,6 +415,7 @@ function Studio({
               disabled={running}
               onClick={() => {
                 setBrief(job.brief ?? '');
+                setEditing(true);
                 setFrame(job.frame ?? 'Landscape');
                 setKind(job.kind === 'video' ? 'Video' : 'Image');
                 setConfirming(false);
@@ -578,7 +606,11 @@ function Studio({
           )}
         </div>
       )}
-      <details className="creative-editor" key={active?.path ?? 'new'} open={!active || !!brief}>
+      <details
+        className="creative-editor"
+        open={editing}
+        onToggle={(e) => setEditing(e.currentTarget.open)}
+      >
         <summary>{active ? 'Create a variation' : 'Create media'}</summary>
         <div className="creative-brief" onChange={() => setConfirming(false)}>
           <label>

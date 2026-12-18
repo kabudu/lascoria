@@ -56,7 +56,11 @@ fn authority(store: &db::Db, p: &Value) -> Result<(Value, String)> {
         .as_str()
         .context("Choose a Muse model first")?;
     ensure!(
-        model.starts_with("muse-") && model.len() < 100,
+        model.starts_with("muse-")
+            && (6..100).contains(&model.len())
+            && model
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b".-".contains(&c)),
         "Choose a Muse model first"
     );
     Ok((row, model.to_owned()))
@@ -212,7 +216,9 @@ async fn generate(
     #[cfg(windows)]
     let _job = runtime::process::attach_kill_on_close_job(&child)?;
     let mut pipe = child.stdin.take().context("Worker unavailable")?;
-    tokio::io::AsyncWriteExt::write_all(&mut pipe, b"1").await?;
+    tokio::io::AsyncWriteExt::write_all(&mut pipe, b"1")
+        .await
+        .context("The media worker could not start")?;
     let mut proof = child.stdout.take().context("Missing media receipt")?;
     let mut tick = tokio::time::interval(Duration::from_secs(3));
     let deadline = tokio::time::sleep(Duration::from_secs(360));

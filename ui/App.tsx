@@ -477,6 +477,7 @@ export function App() {
     };
   }, [previewFeature]);
 
+  const [creativeFolder, setCreativeFolder] = useState<string>();
   const [creativeRun, setCreativeRun] = useState<{
     sessionId: string;
     projectRevision?: number;
@@ -610,7 +611,9 @@ export function App() {
     if (
       !creativeRun ||
       creativeRun.job.state !== 'running' ||
-      (modal === 'creative' && session?.id === creativeRun.sessionId)
+      (modal === 'creative' &&
+        session?.id === creativeRun.sessionId &&
+        creativeRun.folderId === creativeFolder)
     )
       return;
     let closed = false;
@@ -639,7 +642,7 @@ export function App() {
       closed = true;
       window.clearTimeout(timer);
     };
-  }, [creativeRun, modal, session?.id]);
+  }, [creativeRun, modal, session?.id, creativeFolder]);
   const sessionName = (row: SessionRow) =>
     (row.displayName === undefined ? prefs.sessionLabels?.[row.id] : row.displayName) ||
     (row.managedWorkspace?.source ?? row.workspace).split(/[\\/]/).filter(Boolean).at(-1) ||
@@ -5606,6 +5609,7 @@ export function App() {
           ))}
         {modal === 'creative' && session && (
           <CreativeWorkspace
+            onFolder={setCreativeFolder}
             key={JSON.stringify([session.id, session.projectContext?.revision])}
             subscription={account?.mode === 'subscription' && account.authenticated}
             session={session}

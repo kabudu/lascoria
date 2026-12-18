@@ -12,6 +12,7 @@ if (
   process.exit(2);
 const env = { ...process.env, MUSE_NO_AUTO_UPDATE: '1' };
 delete env.MUSE_AUTH_PATH;
+delete env.MUSE_EXPERIMENTAL_META_VIDEO_GENERATION_PLUGIN;
 if (kind === 'video') env.MUSE_EXPERIMENTAL_META_VIDEO_GENERATION_PLUGIN = 'on';
 const binary = env.MUSE_BIN;
 const cwd = process.cwd();
@@ -33,7 +34,16 @@ function inspect(line) {
   const facts = result?.correlation_facts;
   // Muse can inspect an explicitly staged local reference before generation.
   if (
-    ['view_image', 'read_file', 'muse.view_image', 'muse.read_file'].includes(facts?.tool_name) &&
+    [
+      'view_image',
+      'read_file',
+      'list_dir',
+      'glob',
+      'muse.view_image',
+      'muse.read_file',
+      'muse.list_dir',
+      'muse.glob',
+    ].includes(facts?.tool_name) &&
     facts.outcome === 'success'
   )
     return;
@@ -41,7 +51,7 @@ function inspect(line) {
     receipt ||
     facts?.outcome !== 'success' ||
     ![kind + '_generation', 'muse.' + kind + '_generation'].includes(facts.tool_name) ||
-    !/^call_[a-z0-9_-]{1,123}$/i.test(result.call_id)
+    !/^call_[a-zA-Z0-9_-]{1,123}$/.test(result.call_id)
   ) {
     invalid = true;
     stop();
