@@ -877,6 +877,11 @@ dialog.studio[open] {
   display: none;
 }
 @media (max-height: 600px) {
+  .studio-memory .studio-memory-scroll > .studio-budget:has(+ .studio-draft-preview:not([open])),
+  .studio-draft-preview:not([open]),
+  .studio-draft-preview > summary {
+    display: none;
+  }
   .studio-submit .studio-review-context {
     display: inline-flex;
     align-items: center;

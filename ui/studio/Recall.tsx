@@ -35,6 +35,11 @@ export default function RecallPanel({
   const noteId = useId();
   const budgetId = useId();
   const review = useRef<HTMLDetailsElement>(null);
+  const [reviewing, setReviewing] = useState(false);
+  const reviewId = useId();
+  useEffect(() => {
+    if (!reply || !selected.length) setReviewing(false);
+  }, [reply, selected.length]);
   const sequence = useRef(0);
   const result = pack(note, selected, budget, existing);
   async function prepare() {
@@ -214,9 +219,12 @@ export default function RecallPanel({
                   </small>
                 </div>
                 <details
+                  id={reviewId}
+                  className="studio-draft-preview"
                   ref={review}
                   onToggle={(event) => {
                     const details = event.currentTarget;
+                    setReviewing(details.open);
                     if (details.open && details.querySelector('summary') === document.activeElement)
                       details.scrollIntoView({ block: 'nearest' });
                   }}
@@ -237,14 +245,20 @@ export default function RecallPanel({
         <div className="studio-submit">
           <button
             className="quiet studio-review-context"
+            aria-expanded={reviewing}
+            aria-controls={reviewId}
             onClick={() => {
-              if (review.current) review.current.open = true;
-              const size = document.getElementById(budgetId);
-              size?.focus({ preventScroll: true });
-              size?.scrollIntoView({ block: 'start' });
+              if (!review.current) return;
+              const open = !review.current.open;
+              review.current.open = open;
+              const target = document.getElementById(open ? budgetId : noteId);
+              target?.focus({ preventScroll: true });
+              target?.scrollIntoView({ block: open ? 'start' : 'nearest' });
             }}
           >
-            Context &amp; preview
+            {reviewing ? 'Edit instruction' : 'Context & preview'}
+            {!reviewing && result.omitted > 0 && ' · ' + result.omitted + ' omitted'}
+            {!reviewing && result.repeated > 0 && ' · ' + result.repeated + ' already included'}
           </button>
           {dirty && <small>Save or discard edits before returning to the draft.</small>}
           <button

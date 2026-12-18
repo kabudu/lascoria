@@ -377,13 +377,15 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
     await capture('search');
     await checkEnd(view.locator('.studio-memory'), 'search-end');
     if (width === 720) {
-      await view.getByText('Preview draft').click();
-      await expect(view.locator('.studio-memory pre')).toBeInViewport({ ratio: 0.99 });
-      await view.getByText('Preview draft').click();
+      await expect(view.getByLabel('Context size')).toBeHidden();
       await button('Context & preview').click();
       await expect(view.getByLabel('Context size')).toBeFocused();
       await expect(view.locator('.studio-memory pre')).toBeInViewport();
       await capture('review');
+      await button('Edit instruction').click();
+      await expect(view.getByLabel('Task instruction')).toBeFocused();
+      await expect(view.getByLabel('Context size')).toBeHidden();
+      await expect(view.getByLabel('Task instruction')).toHaveValue('Follow that decision');
     }
     if (width === 1920) {
       await view.getByText('Preview draft').click();
