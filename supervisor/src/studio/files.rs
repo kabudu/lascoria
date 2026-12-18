@@ -39,6 +39,12 @@ pub fn validate(path: &str) -> Result<()> {
     );
     Ok(())
 }
+// Git names use forward slashes, even when the canonical Windows root is verbatim.
+pub(super) fn joined(root: &Path, validated: &str) -> std::path::PathBuf {
+    let mut path = root.to_owned();
+    path.extend(validated.split('/'));
+    path
+}
 pub async fn visible(root: &Path, path: &str) -> Result<()> {
     validate(path)?;
     let listed = workspace::git(
@@ -69,7 +75,7 @@ pub(crate) fn read_bounded(folder: &Path, path: &str, remaining: usize) -> Resul
     let limit = remaining.min(LIMIT);
     validate(path)?;
     let root = fs::canonicalize(folder)?;
-    let target = root.join(path);
+    let target = joined(&root, path);
     let f = workspace::open_contained(&root, &target)?;
     let meta = f.metadata()?;
     ensure!(
@@ -131,7 +137,7 @@ pub fn save(
     );
     ensure!(!old.permissions.readonly(), "This file is read-only");
     let root = fs::canonicalize(folder)?;
-    let dest = root.join(path);
+    let dest = joined(&root, path);
     let parent = dest.parent().context("Missing parent")?;
     let name = dest.file_name().context("Missing file")?;
     let dir = Dir::open_ambient_dir(&root, ambient_authority())?;

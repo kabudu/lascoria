@@ -617,6 +617,9 @@ export function App() {
     visibleSessions.find((s) => s.lifecycle !== 'archived') ??
     visibleSessions[0];
   useEffect(() => {
+    if (studio && studio.sessionId !== session?.id) setStudio(undefined);
+  }, [studio, session?.id]);
+  useEffect(() => {
     if (
       !creativeRun ||
       creativeRun.job.state !== 'running' ||
@@ -1032,6 +1035,9 @@ export function App() {
     return value;
   }
   const serviceStoppedForUpdate = useRef(false);
+  const stopping = useRef(false);
+  const [pollVersion, restartPolling] = useState(0);
+  const bootError = useRef('');
   async function boot(quiet = false) {
     try {
       const order = ++snapshotRequest.current;
@@ -1059,6 +1065,7 @@ export function App() {
       setError('');
       return true;
     } catch (e) {
+      bootError.current = String(e);
       if (!quiet) setError(String(e));
       setConnected(false);
       setServiceReady(false);
@@ -1070,7 +1077,11 @@ export function App() {
       failures = 0;
     let timer: ReturnType<typeof setTimeout>;
     const suspended = () =>
-      cancelled || paused.current || handoverPending.current || serviceStoppedForUpdate.current;
+      cancelled ||
+      stopping.current ||
+      paused.current ||
+      handoverPending.current ||
+      serviceStoppedForUpdate.current;
     async function poll() {
       try {
         if (suspended()) {
@@ -1101,6 +1112,7 @@ export function App() {
         if (suspended()) return;
         setTransportLost(true);
         if (++failures >= 4) {
+          if (!loaded.current) setError(bootError.current);
           setConnected(false);
           setOutage(true);
         }
@@ -1123,10 +1135,11 @@ export function App() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, []);
+  }, [pollVersion]);
   async function reconnect() {
+    if (stopping.current || handoverPending.current) return;
     if (!loaded.current) {
-      await boot();
+      if (await boot()) restartPolling((n) => n + 1);
       return;
     }
     try {
@@ -1138,6 +1151,7 @@ export function App() {
       setConnected(true);
       setTransportLost(false);
       setOutage(false);
+      restartPolling((n) => n + 1);
     } catch {
       setConnected(false);
       setOutage(true);
@@ -1339,26 +1353,31 @@ export function App() {
     // Recheck after saving, not just the snapshot that scheduled this handover.
     const fresh = await refresh();
     if (onlyIfIdle && (hasWork(fresh) || fresh.storage)) return false;
-    const result = await request('stop', {
-      sessions: fresh.sessions.map((s) => s.id),
-      ...(onlyIfIdle && fresh.features?.includes('idleStop') ? { onlyIfIdle: true } : {}),
-    });
-    if (result.stopping === false) {
-      const next = await refresh();
-      if (hasWork(next) || next.storage) return false;
-      throw new Error('Lascoria is still finishing earlier work. Try again in a moment.');
-    }
-    for (let i = 0; i < 100; i++) {
-      try {
-        await request('status');
-      } catch {
-        serviceStoppedForUpdate.current = true;
-        setConnected(false);
-        return true;
+    stopping.current = true;
+    try {
+      const result = await request('stop', {
+        sessions: fresh.sessions.map((s) => s.id),
+        ...(onlyIfIdle && fresh.features?.includes('idleStop') ? { onlyIfIdle: true } : {}),
+      });
+      if (result.stopping === false) {
+        const next = await refresh();
+        if (hasWork(next) || next.storage) return false;
+        throw new Error('Lascoria is still finishing earlier work. Try again in a moment.');
       }
-      await new Promise((r) => setTimeout(r, 200));
+      for (let i = 0; i < 100; i++) {
+        try {
+          await request('status');
+        } catch {
+          serviceStoppedForUpdate.current = true;
+          setConnected(false);
+          return true;
+        }
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      throw new Error('The background service did not stop; try again in a moment');
+    } finally {
+      stopping.current = false;
     }
-    throw new Error('The background service did not stop; try again in a moment');
   }
   // R3 handoff: move the background service to this app's version, then reconnect.
   async function restartService(onlyIfIdle = false) {

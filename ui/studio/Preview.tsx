@@ -55,6 +55,7 @@ export default function Preview({
   const [width, height] = sizes[mode];
   const [image, show] = useState<Frame>();
   const [overlay, place] = useState('');
+  const frameId = useRef(0);
   const [before, pin] = useState<Frame>();
   const [value, divide] = useState(50);
   const [error, fail] = useState('');
@@ -90,10 +91,10 @@ export default function Preview({
       stop(active.current);
     };
   }, []);
-  async function read(point?: number[], reload = false, resize = mode) {
+  async function read(point?: number[], reload = false, resize = mode, checkText?: string) {
     if (pending.current) {
       if (point || reload || resize !== mode)
-        queued.current = () => void read(point, reload, resize);
+        queued.current = () => void read(point, reload, resize, checkText);
       return;
     }
     pending.current = true;
@@ -112,7 +113,7 @@ export default function Preview({
             height: h,
             point,
             reload: !!handle && reload,
-            expected: reload ? expected.trim() : undefined,
+            expected: checkText,
             stop: false,
           },
         });
@@ -128,6 +129,7 @@ export default function Preview({
       }
       active.current = frame.handle;
       remember(address);
+      frameId.current++;
       place('');
       show(frame);
       size(resize);
@@ -150,7 +152,7 @@ export default function Preview({
       }
       if (reload && image) {
         const prior = image.issues;
-        if (expected.trim()) {
+        if (checkText) {
           report(
             frame.check === true
               ? 'Expected text found on reload.'
@@ -342,7 +344,13 @@ export default function Preview({
           {rect && (
             <details className="studio-asset-picker">
               <summary>Try project assets</summary>
-              <Assets scope={scope} place={place} writable={writable} sources={sources} />
+              <Assets
+                key={frameId.current}
+                scope={scope}
+                place={place}
+                writable={writable}
+                sources={sources}
+              />
             </details>
           )}
           {image.element && (
@@ -379,7 +387,7 @@ export default function Preview({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!waiting && expected.trim()) void read(undefined, true);
+                if (!waiting && expected.trim()) void read(undefined, true, mode, expected.trim());
               }}
             >
               <input

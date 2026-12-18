@@ -32,6 +32,17 @@ test(
       }
       requests++;
       res.setHeader('Content-Type', 'text/html');
+      // A high-entropy canvas exceeds the frame budget at quality 70.
+      if (requests === 3)
+        return res.end(`<body style="margin:0"><canvas width="1280" height="800"></canvas><script>
+        const ctx=document.querySelector('canvas').getContext('2d'), data=ctx.createImageData(1280,800);
+        let seed=13;
+        for(let n=0;n<data.data.length;n+=4){
+          seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+          data.data[n]=seed>>>24;data.data[n+1]=(seed>>>16)&255;data.data[n+2]=(seed>>>8)&255;data.data[n+3]=255;
+        }
+        ctx.putImageData(data,0,0);
+      </script>`);
       res.end(
         '<body style="margin:0"><button data-source="app.ts:1" style="width:100%;height:100%" onclick="console.error(1)">Welcome</button><script>console.error("private fixture")</script>',
       );
@@ -68,6 +79,8 @@ test(
     assert.equal(absent.check, false);
     assert.equal(absent.issues.length, 1);
     assert.equal(requests, 2);
+    const dense = await query({ width: 1280, height: 800, reload: true });
+    assert.ok(dense.image.length > 100000 && dense.image.length <= 460000);
     child.stdin.end();
     await once(child, 'exit');
   },

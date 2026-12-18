@@ -134,6 +134,14 @@ export default function Studio({ session, target, close, append, draft }: Props)
     selections = useRef(new Map<string, string>());
   const latest = useRef({ docs, active, scope });
   latest.current = { docs, active, scope };
+  // A recovered session invalidates edit holds. Keep the draft and require
+  // a fresh revision check before re-enabling the editor.
+  const generation = useRef(session.generation);
+  useEffect(() => {
+    if (generation.current === session.generation) return;
+    generation.current = session.generation;
+    setDocs((old) => old.map((d) => (d.lease ? { ...d, lease: undefined } : d)));
+  }, [session.generation]);
   const mounted = useRef(false);
   const gate = useRef(false);
   const epoch = useRef(0);
@@ -188,6 +196,7 @@ export default function Studio({ session, target, close, append, draft }: Props)
         if (handBack) await release(d);
         else await release(d).catch(() => {});
       }
+      if (!handBack) dialog.current?.close();
       next();
     });
   }
@@ -366,7 +375,7 @@ export default function Studio({ session, target, close, append, draft }: Props)
       path: doc.path,
       revision: doc.revision,
     });
-    if (!mounted.current) {
+    if (!mounted.current || latest.current.scope !== scope) {
       await edit(scope, 'release', { lease });
       return;
     }
@@ -439,12 +448,17 @@ export default function Studio({ session, target, close, append, draft }: Props)
         else if (connections) connect(false);
         else if (preview) viewPage(false);
         else if (terminal) toggle(false);
-        else if (ask) setAsk(false);
         else if (picking && doc) pick(false);
+        else if (ask) setAsk(false);
         else if (focus) setFocus(false);
         else exit();
       }}
       onKeyDown={(e) => {
+        if ((e.ctrlKey || e.metaKey) && ['j', 'k'].includes(e.key.toLowerCase())) {
+          e.stopPropagation();
+          if (leaving) e.preventDefault();
+          return;
+        }
         if (leaving) return;
         if ((e.ctrlKey || e.metaKey) && e.key === '`') {
           e.preventDefault();
@@ -489,7 +503,6 @@ export default function Studio({ session, target, close, append, draft }: Props)
           }
           requestAnimationFrame(() => views.current.get(doc?.path)?.focus());
         }
-        if (e.key === 'k' || e.key === 'j') e.stopPropagation();
       }}
     >
       <header className="studio-bar">
@@ -902,7 +915,7 @@ export default function Studio({ session, target, close, append, draft }: Props)
             }}
           />
         )}
-      {!memory && !focus && ask && doc && (
+      {!memory && !focus && !picking && ask && doc && (
         <section className="studio-ask">
           <label>
             {selection

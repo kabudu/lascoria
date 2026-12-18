@@ -297,6 +297,7 @@ dialog.studio[open] {
   flex: 1;
 }
 .studio-xterm {
+  border: 1px solid var(--line);
   background: #181a29;
   padding: 12px;
   border-radius: 10px;
@@ -344,6 +345,15 @@ dialog.studio[open] {
   flex: 1;
   min-width: min(165px, 100%);
   padding: 8px;
+}
+.studio-preview label:has(input[type='range']) {
+  display: grid;
+  gap: 8px;
+}
+.studio-preview input[type='range'] {
+  width: 100%;
+  padding: 0;
+  accent-color: var(--accent);
 }
 .studio-preview .studio-frame {
   padding: 0;
@@ -533,7 +543,10 @@ dialog.studio[open] {
 
 .studio-assets video {
   width: 100%;
-  max-height: 240px;
+  height: min(240px, 40dvh);
+  scroll-margin-block: 14px;
+  border-radius: 10px;
+  background: #181a29;
 }
 .studio-assets :is(select, input) {
   flex: 1;
@@ -869,6 +882,11 @@ dialog.studio[open] {
 
 .studio-preview-scale {
   justify-content: space-between;
+}
+.studio-run .studio-resources.quiet,
+.studio-submit .studio-review-context.quiet,
+.studio-preview-scale button.quiet {
+  border-color: var(--line);
 }
 .studio-preview-scale button.quiet {
   color: var(--accent);

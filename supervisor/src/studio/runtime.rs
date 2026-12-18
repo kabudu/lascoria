@@ -16,6 +16,8 @@ use uuid::Uuid;
 
 const KEEP: usize = 128 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(90);
+// A shutdown must also wait for terminals already removed by idle cleanup.
+static DRAIN: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
 static PROCESSES: Mutex<Vec<Runtime>> = Mutex::new(Vec::new());
 #[derive(Default)]
 struct Tail {
@@ -53,7 +55,8 @@ impl Tail {
 struct Runtime {
     id: Uuid,
     owner: Value,
-    child: Box<dyn Child + Send + Sync>,
+    pid: Option<u32>,
+    child: Option<Box<dyn Child + Send + Sync>>,
     master: Box<dyn MasterPty + Send>,
     tx: mpsc::SyncSender<Vec<u8>>,
     output: Arc<Mutex<Tail>>,
@@ -64,9 +67,11 @@ struct Runtime {
 }
 impl Drop for Runtime {
     fn drop(&mut self) {
-        if self.exit.is_none() {
+        if self.exit.is_none()
+            && let Some(child) = &mut self.child
+        {
             #[cfg(unix)]
-            if let Some(pid) = self.child.process_id().filter(|p| *p > 1) {
+            if let Some(pid) = self.pid.filter(|p| *p > 1) {
                 // portable-pty creates a fresh session. Only signal groups still
                 // attached to this owned session, never a pid from the renderer.
                 let pid = pid as libc::pid_t;
@@ -83,8 +88,8 @@ impl Drop for Runtime {
                     }
                 }
             }
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+            let _ = child.kill();
+            let _ = child.wait();
         }
     }
 }
@@ -93,22 +98,31 @@ fn pool() -> Result<std::sync::MutexGuard<'static, Vec<Runtime>>> {
         .lock()
         .map_err(|_| anyhow::anyhow!("Terminal service unavailable"))
 }
-pub fn stop_all() {
-    if let Ok(mut held) = pool() {
-        let old = std::mem::take(&mut *held);
-        drop(held);
-        drop(old);
-    }
-}
-pub fn stop_session(id: &str) {
-    if let Ok(mut held) = pool() {
-        let mut old = vec![];
-        while let Some(i) = held.iter().position(|x| x.owner["sessionId"] == id) {
-            old.push(held.swap_remove(i));
+pub async fn stop_all() {
+    let _drain = DRAIN.write().await;
+    let _ = tokio::task::spawn_blocking(|| {
+        if let Ok(mut held) = pool() {
+            let old = std::mem::take(&mut *held);
+            drop(held);
+            drop(old);
         }
-        drop(held);
-        drop(old);
-    }
+    })
+    .await;
+}
+pub async fn stop_session(id: &str) {
+    let _drain = DRAIN.write().await;
+    let id = id.to_owned();
+    let _ = tokio::task::spawn_blocking(move || {
+        if let Ok(mut held) = pool() {
+            let mut old = vec![];
+            while let Some(i) = held.iter().position(|x| x.owner["sessionId"] == id) {
+                old.push(held.swap_remove(i));
+            }
+            drop(held);
+            drop(old);
+        }
+    })
+    .await;
 }
 fn owner(p: &Value) -> Result<Value> {
     let task = p["task"]
@@ -248,7 +262,8 @@ fn start(p: &Value, folder: &Path, owner: Value, script: Option<String>) -> Resu
     let runtime = Runtime {
         id,
         owner,
-        child,
+        pid: child.process_id(),
+        child: Some(child),
         master: pair.master,
         tx,
         output,
@@ -304,6 +319,7 @@ fn start(p: &Value, folder: &Path, owner: Value, script: Option<String>) -> Resu
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(5)).await;
+            let cleanup = DRAIN.read().await;
             let Ok(mut held) = pool() else { return };
             let Some(i) = held.iter().position(|x| x.id == id) else {
                 return;
@@ -311,7 +327,10 @@ fn start(p: &Value, folder: &Path, owner: Value, script: Option<String>) -> Resu
             if held[i].touched.elapsed() > TIMEOUT {
                 let old = held.swap_remove(i);
                 drop(held);
-                tokio::task::spawn_blocking(move || drop(old));
+                tokio::task::spawn_blocking(move || {
+                    drop(old);
+                    drop(cleanup);
+                });
                 return;
             }
         }
@@ -320,6 +339,7 @@ fn start(p: &Value, folder: &Path, owner: Value, script: Option<String>) -> Resu
 }
 
 pub async fn handle(db: &SharedDb, p: &Value) -> Result<Value> {
+    let _active = DRAIN.read().await;
     let owner = owner(p)?;
     let action = p["action"].as_str().context("Choose a terminal action")?;
     let matches = |x: &Runtime| x.owner == owner && p["handle"] == x.id.to_string();
@@ -344,7 +364,7 @@ pub async fn handle(db: &SharedDb, p: &Value) -> Result<Value> {
         let pid = pool()?
             .iter()
             .find(|x| matches(x) && x.exit.is_none())
-            .and_then(|x| x.child.process_id())
+            .and_then(|x| x.pid)
             .context("Process stopped")?;
         let stats = tokio::task::spawn_blocking(move || super::processes::resources(pid)).await??;
         ensure!(
@@ -375,8 +395,8 @@ pub async fn handle(db: &SharedDb, p: &Value) -> Result<Value> {
         } else {
             None
         };
-        writable(db, &row, p)?;
         let permit = super::ADMISSION.lock().await;
+        writable(db, &row, p)?;
         super::check_others(db, &super::canonical(folder))?;
         let p = p.clone();
         let folder = folder.to_path_buf();
@@ -387,13 +407,53 @@ pub async fn handle(db: &SharedDb, p: &Value) -> Result<Value> {
     if action == "input" {
         writable(db, &row, p)?;
     }
+    // Do not reap the session leader until its remaining jobs have been stopped.
+    // Ownership of the unreaped child pins its PID throughout the blocking cleanup.
+    #[cfg(unix)]
+    if action == "read" {
+        let exited = {
+            let mut held = pool()?;
+            let run = held
+                .iter_mut()
+                .find(|x| matches(x))
+                .context("This terminal has closed")?;
+            if let Some(pid) = run.pid.filter(|p| *p > 1)
+                && run.child.is_some()
+                && super::processes::exited(pid)?
+            {
+                run.child.take().map(|child| (pid, child))
+            } else {
+                None
+            }
+        };
+        if let Some((pid, mut child)) = exited {
+            let status = tokio::task::spawn_blocking(move || {
+                super::processes::terminate_session(pid as libc::pid_t);
+                child.wait().map(|s| s.exit_code())
+            })
+            .await;
+            let mut held = pool()?;
+            if let Some(i) = held.iter().position(&matches) {
+                match status {
+                    Ok(Ok(code)) => held[i].exit = Some(code),
+                    _ => {
+                        held.swap_remove(i);
+                        bail!("This terminal has closed");
+                    }
+                }
+            }
+        }
+    }
     let mut held = pool()?;
     let run = held
         .iter_mut()
         .find(|r| matches(r))
         .context("This terminal has closed")?;
-    if run.exit.is_none() {
-        run.exit = run.child.try_wait()?.map(|s| s.exit_code())
+    #[cfg(windows)]
+    if run.exit.is_none()
+        && let Some(child) = &mut run.child
+    {
+        run.exit = child.try_wait()?.map(|s| s.exit_code())
     }
     run.touched = Instant::now();
     match action {
@@ -403,7 +463,7 @@ pub async fn handle(db: &SharedDb, p: &Value) -> Result<Value> {
                 .lock()
                 .map_err(|_| anyhow::anyhow!("Terminal unavailable"))?
                 .read(p["cursor"].as_u64().unwrap_or(0));
-            v["pid"] = json!(run.child.process_id());
+            v["pid"] = json!(run.pid);
             v["exit"] = json!(run.exit);
             Ok(v)
         }

@@ -721,8 +721,10 @@ test(
       (s) => s.sessions.find((x) => x.id === sessionId)?.state.permissions?.current,
     );
     const { generation } = state.sessions.find((x) => x.id === sessionId);
-    const path = 'app.ts',
+    const path = 'src/nested/app.ts',
       file = join(repos.app, path);
+    await mkdir(join(repos.app, 'src/nested'), { recursive: true });
+    await writeFile(file, 'initial');
     const op = (action, params = {}) =>
       request(directory, 'studio/edit', { sessionId, generation, path, action, ...params });
     const snapshot = await op('open');
@@ -759,8 +761,56 @@ test(
     await writeFile(file, 'other edit');
     await assert.rejects(save(saved.revision, 'stale'), /changed/);
     assert.equal(await readFile(file, 'utf8'), 'other edit');
-    await op('release', { lease });
-    await assert.rejects(op('renew', { lease }));
+    const terminal = await request(directory, 'studio/runtime', {
+      sessionId,
+      generation,
+      task: 'reset',
+      action: 'start',
+      confirmed: true,
+    });
+    // A recovered host must not leave a stale edit hold on this file.
+    await request(directory, 'resume', { sessionId }, 'studio-recover');
+    const resumed = await until(status, (s) =>
+      s.sessions.some(
+        (x) => x.id === sessionId && x.generation > generation && x.state.permissions?.current,
+      ),
+    );
+    await assert.rejects(
+      request(directory, 'studio/runtime', {
+        sessionId,
+        generation,
+        task: 'reset',
+        action: 'stop',
+        handle: terminal.handle,
+      }),
+      /closed/,
+    );
+    const nextGeneration = resumed.sessions.find((x) => x.id === sessionId).generation;
+    await assert.rejects(op('renew', { lease, generation: nextGeneration }));
+    const latest = await op('open', { generation: nextGeneration });
+    const fresh = await op('claim', { generation: nextGeneration, revision: latest.revision });
+    await op('release', fresh);
+    const peer = resumed.sessions.find((x) => x.id === other.sessionId);
+    const peerEdit = {
+      sessionId: other.sessionId,
+      generation: peer.generation,
+      path,
+      action: 'claim',
+      revision: latest.revision,
+    };
+    await request(directory, 'studio/edit', peerEdit);
+    await request(
+      directory,
+      'session/archive',
+      { sessionId: other.sessionId },
+      'studio-archive-peer',
+    );
+    const afterArchive = await op('claim', {
+      generation: nextGeneration,
+      revision: latest.revision,
+    });
+    await op('release', afterArchive);
+    await assert.rejects(op('renew', { ...fresh, generation: nextGeneration }));
     const result = await request(
       directory,
       'turn',
@@ -800,7 +850,18 @@ test(
     const { handle } = await op('start', { confirmed: true });
     try {
       await assert.rejects(op('read', { task: 'different', handle }));
-      await op('resize', { handle, cols: 88, rows: 20 });
+      const [search, frame] = await Promise.all([
+        request(directory, 'studio/recall', {
+          sessionId,
+          generation,
+          query: 'shared',
+          focus: 'shared.ts',
+        }),
+        op('read', { handle }),
+        op('resize', { handle, cols: 88, rows: 20 }),
+      ]);
+      assert.ok(search.results.some((hit) => hit.path === 'shared.ts'));
+      assert.equal(frame.exit, null);
       assert.ok((await op('resources', { handle })).processes >= 1);
       await op('input', {
         handle,
@@ -827,6 +888,34 @@ test(
       await op('stop', { handle });
     }
     await assert.rejects(op('read', { handle }));
+    if (process.platform !== 'win32') {
+      // The leader exits before Stop. Its background job ignores HUP and TERM.
+      const shell = await op('start', { confirmed: true });
+      try {
+        await op('input', {
+          ...shell,
+          input: "(trap '' HUP TERM; exec sleep 30) & echo $! > bg.pid; sleep 0.2; exit\r",
+        });
+        const pid = await until(
+          async () => Number(await readFile(join(repos.app, 'bg.pid'), 'utf8')),
+          (n) => n > 1,
+        );
+        await until(
+          () => op('read', shell),
+          (r) => r.exit !== null,
+        );
+        await until(async () => {
+          try {
+            process.kill(pid, 0);
+            return false;
+          } catch (e) {
+            return e.code === 'ESRCH';
+          }
+        }, Boolean);
+      } finally {
+        await op('stop', shell);
+      }
+    }
     const run = await op('start', { script: 'dev:app', confirmed: true, revision });
     try {
       const end = await until(
@@ -871,12 +960,13 @@ test(
     );
     const { generation } = state.sessions.find((x) => x.id === sessionId);
     const path = 'generated_images/boat.png',
-      destination = 'public/ship.png';
+      destination = 'public/images/ship.png';
     const png = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD0cAAAAASUVORK5CYII=',
       'base64',
     );
-    for (const d of ['generated_images', 'public']) await mkdir(join(repos.app, d));
+    for (const d of ['generated_images', 'public', 'public/images'])
+      await mkdir(join(repos.app, d));
     await writeFile(join(repos.app, path), png);
     const { digest } = await request(directory, 'creative/assets', {
       sessionId,

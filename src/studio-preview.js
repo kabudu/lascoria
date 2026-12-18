@@ -111,11 +111,16 @@ export async function studioPreview({
       check = typeof result?.value === 'boolean' ? result.value : null;
       if ((await targetPage()) !== page) throw Error('The preview changed address.');
     }
-    const { data } = await send(
-      'Page.captureScreenshot',
-      { format: 'jpeg', quality: 70, captureBeyondViewport: false },
-      4000,
-    );
+    const capture = (quality) =>
+      send(
+        'Page.captureScreenshot',
+        { format: 'jpeg', quality, captureBeyondViewport: false },
+        4000,
+      );
+    let { data } = await capture(70);
+    if (data.length > 460000 && (await targetPage()) === page) {
+      ({ data } = await capture(30));
+    }
     if (data.length > 460000 || (await targetPage()) !== page)
       throw Error('Cannot capture this preview.');
     process.stdout.write(

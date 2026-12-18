@@ -15,7 +15,7 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
         sessions: [
           {
             id: 's',
-            workspace: '/demo',
+            workspace: innerWidth === 1440 ? 'C:\\Demo' : '/demo',
             displayName: 'Paper harbour',
             generation: 1,
             lifecycle: 'connected',
@@ -108,14 +108,27 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
             if (a.params.action === 'scripts')
               return { revision: 'one', scripts: [{ name: 'dev', command: 'vite' }] };
             if (a.params.action === 'start') return { handle: 'shell' };
-            if (a.params.action === 'read')
+            if (a.params.action === 'read') {
+              if (innerWidth === 1440 && !(window as any).failedRead) {
+                (window as any).failedRead = true;
+                throw Error('Session request queue full');
+              }
               return {
-                data: a.params.cursor ? '' : btoa('Listening on http://localhost:3300/\r\n'),
+                data: a.params.cursor
+                  ? ''
+                  : btoa(
+                      'Listening on http://localhost:3300/\r\n' +
+                        (innerWidth === 1440 ? 'c:\\demo\\' : '') +
+                        'src\\Welcome.tsx:2\r\n',
+                    ),
                 pid: 88,
                 retained: 38,
                 cursor: 38,
                 exit: null,
               };
+            }
+            if (a.params.action === 'stop' && innerWidth === 1440)
+              throw Error('This terminal has closed');
             return {};
           }
           if (a?.operation === 'studio/recall')
@@ -141,6 +154,13 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
             };
           if (a?.operation === 'creative/assets') {
             const asset = { path: 'images/one.png', digest: '123', mime: 'image/png', revision: 1 };
+            if (a.params.path === 'images/clip.mp4')
+              return {
+                ...asset,
+                path: a.params.path,
+                mime: 'video/mp4',
+                data: btoa('synthetic clip'),
+              };
             if (a.params.action === 'preview')
               return {
                 ...asset,
@@ -148,7 +168,7 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
                 data: document.createElement('canvas').toDataURL().split(',')[1],
               };
             return {
-              paths: [asset.path, 'images/two.png'],
+              paths: [asset.path, 'images/two.png', 'images/clip.mp4'],
               history: [
                 {
                   asset,
@@ -212,6 +232,7 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
     if (width === 1440) {
       await view.getByText('Suggested edit from Muse · Review').click();
       await view.getByLabel('Replacement').fill('Welcome again');
+      await capture('proposal');
       await button('Apply to editor').click();
       await expect(code).toContainText('Welcome again');
       await page.keyboard.press('ControlOrMeta+z');
@@ -224,9 +245,18 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End');
     await page.keyboard.type('// Sample');
     await expect(button('Save')).toBeEnabled();
+    if (width === 720) {
+      await button('Ask Muse').click();
+      await capture('ask-dirty');
+      await expect(view.locator('.studio-ask textarea')).toBeInViewport({ ratio: 0.99 });
+      await button('Ask Muse').click();
+    }
     await page.keyboard.press('Escape');
     await expect(button('Keep editing')).toBeFocused();
     await capture('discard');
+    await page.keyboard.press('Control+k');
+    await expect(button('Keep editing')).toBeFocused();
+    await expect(page.getByRole('dialog', { name: 'Command palette' })).toHaveCount(0);
     await page.keyboard.press('Tab');
     await expect(button('Discard and close')).toBeFocused();
     await button('Keep editing').click();
@@ -251,6 +281,8 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
       await page.keyboard.press('Enter');
       await page.keyboard.type('const sample = Math.ab');
       await button('Inspect code').click();
+      await expect(button('abs')).toBeVisible();
+      await capture('inspect');
       await button('abs').click();
       await expect(code).toContainText('Math.abs');
       await button('Save').click();
@@ -278,6 +310,7 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
     }
     await button('Impact').click();
     await expect(button('Test · welcome.test.ts:5')).toBeVisible();
+    await capture('impact');
     await button('Close impact').click();
     await button('Find a file').click();
     await button('Open beside src/harbour.css').click();
@@ -309,6 +342,12 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
     await expect(button('Preview localhost:3300')).toBeInViewport({ ratio: 0.99 });
     await checkEnd(view.locator('.studio-run'), 'run-end');
     await capture('run');
+    await expect(button('src/Welcome.tsx:2')).toBeVisible();
+    if (width === 1440) {
+      await button('Stop').click();
+      await expect(button('Run script')).toBeVisible();
+      await button('Run script').click();
+    }
     await button('Preview localhost:3300').click();
     await button('Open preview').click();
     await expect(view.getByAltText('Current local preview')).toBeVisible();
@@ -321,6 +360,7 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
     await button('Compare changes').click();
     await view.getByRole('slider').press('ArrowRight');
     await expect(view.getByRole('slider')).toHaveValue('51');
+    await capture('comparison');
     await button('End comparison').click();
     await button('Inspect element at pointer or centre').click();
     await expect(button('Open src/Welcome.tsx:2')).toBeVisible();
@@ -329,7 +369,21 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
     if ([1440, 820, 390, 720].includes(width)) {
       await view.getByText('Try project assets').click();
       const select = view.getByLabel('Preview asset');
+      await select.selectOption('images/clip.mp4');
+      await expect(view.locator('video')).toHaveAttribute('src', /^blob:/);
+      await expect(view.locator('video')).toBeInViewport({ ratio: 0.99 });
+      const clip = await view.locator('video').getAttribute('src');
       await select.selectOption('images/two.png');
+      expect(
+        await page.evaluate(
+          async (src) =>
+            fetch(src!).then(
+              () => true,
+              () => false,
+            ),
+          clip,
+        ),
+      ).toBe(false);
       await expect(view.getByAltText('Asset placement preview')).toBeVisible();
       await expect(button('Insert copy')).toHaveCount(0);
       await select.selectOption('images/one.png');
@@ -350,6 +404,9 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
     await view.getByLabel('Expected page text').fill('Paper harbour');
     await button('Reload and check').click();
     await expect(view.getByText('Expected text found on reload.')).toBeVisible();
+    await view.getByText('Check for text on reload').click();
+    await button('Recheck').click();
+    await expect(view.getByText('No earlier error to check')).toBeVisible();
     if (width === 820) {
       await view.getByText('Ask Muse about this view').click();
       await view.getByLabel('Investigation request').fill('Check this view');
@@ -414,6 +471,11 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
       expect(Math.abs(field!.y + field!.height - action!.y - action!.height)).toBeLessThan(2);
     }
     await capture('ask');
+    await page.keyboard.press('Control+p');
+    await expect(find).toBeVisible();
+    await expect(view.locator('.studio-ask')).toBeHidden();
+    await button('Find a file').click();
+    await expect(view.locator('.studio-ask textarea')).toHaveValue('Check the fallback colour');
     await checkEnd(view.locator('.studio-ask'), 'ask-end');
     await button('Add to draft').click();
     await expect(view).not.toBeVisible();

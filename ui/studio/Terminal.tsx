@@ -61,7 +61,11 @@ export default function Terminal({ scope, task, folder, visible, open, preview }
   }, [visible, current]);
   async function stop() {
     if (!current) return;
-    await call('stop', { handle: current.handle });
+    try {
+      await call('stop', { handle: current.handle });
+    } catch (e) {
+      if (!String(e).includes('This terminal has closed')) throw e;
+    }
     held.delete(key);
     sample('');
     show(undefined);
@@ -102,6 +106,7 @@ export default function Terminal({ scope, task, folder, visible, open, preview }
       timer: number | undefined,
       cursor = 0,
       tail = '',
+      failures = 0,
       pending = Promise.resolve();
     const term = new Console({
       disableStdin: false,
@@ -132,10 +137,20 @@ export default function Terminal({ scope, task, folder, visible, open, preview }
         .catch(report);
     });
     const decoder = new TextDecoder();
+    const root = folder.replaceAll('\\', '/').replace(/\/$/, '') + '/';
+    // Escape metacharacters in project names. Only drive and UNC paths ignore case.
+    const prefix = new RegExp(
+      root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+      /^(?:[a-z]:|\/\/)/i.test(root) ? 'gi' : 'g',
+    );
     async function poll() {
       try {
         const frame = await call<Log>('read', { cursor, handle });
         if (!live) return;
+        if (failures) {
+          failures = 0;
+          fail('');
+        }
         if (frame.lost) term.writeln('[Earlier output expired]');
         const bytes = Uint8Array.from(atob(frame.data), (s) => s.charCodeAt(0));
         if (bytes.length) {
@@ -147,8 +162,8 @@ export default function Terminal({ scope, task, folder, visible, open, preview }
           link(Array.from(new Set(urls)).slice(-3));
           const paths =
             tail
-              .split(folder.replaceAll('\\', '/') + '/')
-              .join(' ')
+              .replaceAll('\\', '/')
+              .replace(prefix, ' ')
               .match(/(?:^|[\s(])([\w.-]+(?:\/[\w.-]+)*\.[a-z]+:\d{1,7})(?=[:)\s]|$)/gm) ?? [];
           trace(Array.from(new Set(paths.map((s) => s.replace(/^[\s(]/, '')))).slice(-4));
         }
@@ -161,10 +176,19 @@ export default function Terminal({ scope, task, folder, visible, open, preview }
           );
       } catch (e) {
         if (live) {
-          report(e);
-          held.delete(key);
-          show(undefined);
-          update(undefined);
+          if (String(e).includes('This terminal has closed')) {
+            held.delete(key);
+            show(undefined);
+            update(undefined);
+            sample('');
+            link([]);
+            trace([]);
+            report(e);
+          } else {
+            // A read failure says nothing about the process. Keep Stop available.
+            if (++failures === 3) report(e);
+            timer = window.setTimeout(poll, Math.min(5000, 250 * 2 ** Math.min(failures, 5)));
+          }
         }
       }
     }
@@ -187,7 +211,7 @@ export default function Terminal({ scope, task, folder, visible, open, preview }
             </small>
             {log?.exit == null && (
               <button
-                className="quiet"
+                className="quiet studio-resources"
                 onClick={() =>
                   void call<{ residentBytes: number; processes: number; cpuMillis: number }>(
                     'resources',

@@ -33,6 +33,10 @@ fn leases() -> Result<std::sync::MutexGuard<'static, Vec<Lease>>> {
     held.retain(|l| l.expires > Instant::now());
     Ok(held)
 }
+pub fn release_session(id: &str) -> Result<()> {
+    leases()?.retain(|lease| lease.session != id);
+    Ok(())
+}
 fn canonical(path: &std::path::Path) -> PathBuf {
     let resolved = path.canonicalize().unwrap_or_else(|_| path.to_owned());
     if cfg!(any(windows, target_os = "macos")) {
@@ -59,12 +63,56 @@ pub fn check_turn(row: &Value) -> Result<()> {
     for l in leases()?.iter() {
         ensure!(
             row["id"] != l.session && !overlaps(row, &l.file),
-            "Finish editing in Living Studio before starting Muse in this folder"
+            "Finish editing in Living Studio before changing this folder"
         );
     }
     Ok(())
 }
+// Reserve only the affected folder during Git operations. Do not hold the
+// global admission lock across a hook, merge, or worktree removal. The
+// supervisor's work permits bound the number of simultaneous reservations.
+static CHANGES: Mutex<Vec<(Uuid, PathBuf)>> = Mutex::new(Vec::new());
+pub struct Change(Uuid);
+impl Drop for Change {
+    fn drop(&mut self) {
+        if let Ok(mut active) = CHANGES.lock() {
+            active.retain(|(id, _)| *id != self.0);
+        }
+    }
+}
+pub fn reserve_change(row: &Value) -> Result<Change> {
+    let mut roots = vec![canonical(
+        row["workspace"]
+            .as_str()
+            .context("Select a folder")?
+            .as_ref(),
+    )];
+    for folder in std::iter::once(&row["managedWorkspace"]).chain(
+        [&row["managedWorkspaces"], &row["projectContext"]["folders"]]
+            .into_iter()
+            .filter_map(Value::as_array)
+            .flatten(),
+    ) {
+        if let Some(path) = folder["path"].as_str() {
+            roots.push(canonical(path.as_ref()));
+        }
+    }
+    let id = Uuid::new_v4();
+    CHANGES
+        .lock()
+        .map_err(|_| anyhow::anyhow!("Workspace unavailable"))?
+        .extend(roots.into_iter().map(|root| (id, root)));
+    Ok(Change(id))
+}
 fn check_others(db: &SharedDb, file: &std::path::Path) -> Result<()> {
+    ensure!(
+        !CHANGES
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Workspace unavailable"))?
+            .iter()
+            .any(|(_, root)| file.starts_with(root) || root.starts_with(file)),
+        "Another session is changing this folder. Wait for it to finish"
+    );
     let rows = {
         let guard = db
             .lock()
@@ -133,7 +181,7 @@ pub async fn handle(db: &SharedDb, p: &Value) -> Result<Value> {
     let folder = PathBuf::from(row["workspace"].as_str().context("Missing folder")?);
     let path = p["path"].as_str().context("Select a file")?.to_owned();
     files::validate(&path)?;
-    let file = canonical(&folder.join(&path));
+    let file = canonical(&files::joined(&folder, &path));
     let matches = |l: &Lease| {
         l.session == id
             && l.file == file
@@ -217,14 +265,16 @@ pub async fn handle(db: &SharedDb, p: &Value) -> Result<Value> {
         "open" => Ok(json!({"text":snapshot.text,"revision":snapshot.revision})),
         "check" => Ok(json!({"revision":snapshot.revision})),
         _ => {
-            writable(db, &row, p)?;
             ensure!(
                 p["revision"] == snapshot.revision,
                 "File changed. Review the new version before editing"
             );
             let _admission = ADMISSION.lock().await;
+            writable(db, &row, p)?;
             check_others(db, &file)?;
             let mut held = leases()?;
+            // The scope was just revalidated. A previous project revision cannot renew.
+            held.retain(|l| l.session != id || l.revision == p["projectRevision"]);
             ensure!(
                 held.len() < 16 && !held.iter().any(|l| l.file == file),
                 "Another editor has control of this file"
@@ -242,5 +292,29 @@ pub async fn handle(db: &SharedDb, p: &Value) -> Result<Value> {
             });
             Ok(json!({"lease":key.to_string()}))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reserves_secondary_folders_until_change_finishes() -> Result<()> {
+        let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let secondary = root.join("second");
+        let change = reserve_change(
+            &json!({"workspace":root.join("first"),"managedWorkspaces":[{"path":secondary}]}),
+        )?;
+        let held = || {
+            CHANGES
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(_, path)| path == &canonical(&secondary))
+        };
+        assert!(held());
+        drop(change);
+        assert!(!held());
+        Ok(())
     }
 }

@@ -99,6 +99,9 @@ class DiscoveryTimeout extends Error {}
 function browserPipe(process, onEvent) {
   const socket = process.stdio[3];
   const pending = new Map();
+  // A dense JPEG can exceed the normal pipe limit before Studio can retry
+  // at lower quality. Only our outstanding capture replies get extra room.
+  const captures = new Set();
   let nextId = 0;
   let buffer = '';
   let failed = false;
@@ -122,7 +125,9 @@ function browserPipe(process, onEvent) {
       let end;
       while ((end = buffer.indexOf('\0')) !== -1) {
         try {
+          if (end > 1536 * 1024) return close();
           const message = JSON.parse(buffer.slice(0, end));
+          if (end > 512 * 1024 && !captures.has(message.id)) return close();
           if (message.id) pending.get(message.id)?.(message);
           else onEvent(message);
         } catch {
@@ -131,7 +136,7 @@ function browserPipe(process, onEvent) {
         }
         buffer = buffer.slice(end + 1);
       }
-      if (buffer.length > 512 * 1024) close();
+      if (buffer.length > (captures.size ? 1536 : 512) * 1024) close();
     });
   return (method, params = {}, sessionId, timeout = 1800) =>
     new Promise((resolve, reject) => {
@@ -141,10 +146,12 @@ function browserPipe(process, onEvent) {
         return reject(new Error('The preview browser exceeded its request budget.'));
       }
       const id = ++nextId;
+      if (method === 'Page.captureScreenshot') captures.add(id);
       const timer = setTimeout(() => finish({ timedOut: true }), timeout);
       function finish(message) {
         clearTimeout(timer);
         pending.delete(id);
+        captures.delete(id);
         if (message.timedOut && method === 'Target.getTargets')
           reject(new DiscoveryTimeout('The preview browser timed out during Target.getTargets.'));
         else if (message.timedOut)

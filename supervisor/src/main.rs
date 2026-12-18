@@ -115,6 +115,7 @@ use worker::{Broker, SharedDb, Worker};
 struct Lane {
     actor: Arc<tokio::sync::Mutex<Actor>>,
     admission: Arc<Semaphore>,
+    terminal: Arc<tokio::sync::Mutex<()>>,
     tail: Arc<Mutex<Option<oneshot::Receiver<()>>>>,
 }
 impl Lane {
@@ -122,6 +123,7 @@ impl Lane {
         Self {
             actor: Arc::new(tokio::sync::Mutex::new(actor)),
             admission: Arc::new(Semaphore::new(4)),
+            terminal: Arc::new(tokio::sync::Mutex::new(())),
             tail: Arc::new(Mutex::new(None)),
         }
     }
@@ -172,6 +174,10 @@ impl Actor {
         row["state"]["current"] = json!(false);
         row["state"]["relayToolsAvailable"] = json!(false);
         self.save(row)?;
+        if generation > 1 {
+            studio::runtime::stop_session(&id).await;
+        }
+        studio::release_session(&id)?;
         let worker = Worker::spawn(
             &self.node,
             &self.script,
@@ -495,9 +501,6 @@ impl Actor {
         }
         let mut params = request.get("params").cloned().unwrap_or_else(|| json!({}));
         ensure!(params.is_object(), "Params must be an object");
-        if operation == "studio/recall" {
-            return architecture::recall(&self.db, &params).await;
-        }
         if operation == "studio/insert" {
             return studio::assets::insert(&self.db, &params).await;
         }
@@ -865,19 +868,29 @@ impl Actor {
             } else {
                 None
             };
-            let admission = if operation == "workspace/run" {
+            let admission = if matches!(
+                operation,
+                "workspace/run"
+                    | "workspace/commit"
+                    | "workspace/discard"
+                    | "workspace/baseApply"
+                    | "workspace/baseAbort"
+                    | "workspace/baseFinish"
+            ) {
                 let lock = studio::ADMISSION.lock().await;
                 studio::check_turn(&row)?;
                 Some(lock)
             } else {
                 None
             };
+            let _change = if admission.is_some() {
+                Some(studio::reserve_change(&row)?)
+            } else {
+                None
+            };
+            drop(admission);
             if let Some(previous) = workspace::begin(&self.db, id, operation, &params, session)? {
                 return Ok(previous);
-            }
-            drop(admission);
-            if matches!(operation, "workspace/discard" | "session/archive") {
-                studio::runtime::stop_session(session);
             }
             if operation == "workspace/baseApply" {
                 let result = base_update::apply(&self.db, &row, &params, id).await;
@@ -920,6 +933,8 @@ impl Actor {
                 // Validate the exact content before stopping the worker, then check again before removal.
                 workspace::confirm_discard(&row, &params).await?;
             }
+            studio::runtime::stop_session(session).await;
+            studio::release_session(session)?;
             if let Some(mut worker) = self.workers.remove(session) {
                 worker.stop().await;
             }
@@ -2051,6 +2066,7 @@ async fn supervisor_main() -> Result<()> {
     }
     // Includes work whose IPC client has disconnected. No unbounded detached tasks.
     let work_permits = Arc::new(Semaphore::new(16));
+    let searches = Arc::new(Semaphore::new(1));
     let mut tasks = JoinSet::new();
     let mut in_flight = std::collections::HashSet::new();
     let term = lascoria_runtime::platform::terminate_signal();
@@ -2138,7 +2154,7 @@ async fn supervisor_main() -> Result<()> {
                             if let Ok(Some(id)) = done { in_flight.remove(&id); }
                         }
                         account_ready.store(false, std::sync::atomic::Ordering::SeqCst);
-                        studio::runtime::stop_all();
+                        studio::runtime::stop_all().await;
                         let actors: Vec<_> = lanes.lock().unwrap().values().cloned().collect();
                         let mut stopping = JoinSet::new();
                         for lane in actors { stopping.spawn(async move { lane.actor.lock().await.stop().await; }); }
@@ -2198,6 +2214,47 @@ async fn supervisor_main() -> Result<()> {
                     };
                     lane
                 } else { global.clone() };
+                // Read-only searches verify generation and notebook state after ranking.
+                // Keep slow scans out of the terminal/input queue, but drain them for logout.
+                if call.request["operation"] == "studio/recall" {
+                    let db = db.clone();
+                    let slot = searches.clone().try_acquire_owned();
+                    tasks.spawn(async move {
+                        let _permit = permit;
+                        let result = match slot {
+                            Ok(_slot) => timeout(Duration::from_secs(15), architecture::recall(&db, &call.request["params"])).await
+                                .unwrap_or_else(|_| Err(anyhow::anyhow!("Search timed out. Try again."))),
+                            Err(_) => Err(anyhow::anyhow!("Another search is running. Try again in a moment.")),
+                        };
+                        let _ = call.response.send(result);
+                        id
+                    });
+                    continue;
+                }
+                // Keep control of an existing shell while a host or Git operation is busy.
+                // Launch, save, release and insertion stay ordered with session mutations.
+                let action = call.request["params"]["action"].as_str();
+                let terminal = call.request["operation"] == "studio/runtime"
+                    && matches!(action, Some("read" | "input" | "stop" | "resize" | "resources"));
+                let reading = call.request["operation"] == "studio/edit" && matches!(action, Some("open" | "check"));
+                if terminal || reading {
+                    let db = db.clone();
+                    tasks.spawn(async move {
+                        let _permit = permit;
+                        let params = &call.request["params"];
+                        let result = if terminal {
+                            let _io = lane.terminal.lock().await;
+                            if call.response.is_closed() { return id; }
+                            studio::runtime::handle(&db, params).await
+                        } else {
+                            timeout(Duration::from_secs(12),studio::handle(&db, params)).await
+                                .unwrap_or_else(|_|Err(anyhow::anyhow!("File read timed out")))
+                        };
+                        let _ = call.response.send(result);
+                        id
+                    });
+                    continue;
+                }
                 let Ok(lane_permit) = lane.admission.clone().try_acquire_owned() else {
                     if let Some(id) = &id { in_flight.remove(id); }
                     let _ = call.response.send(Err(anyhow::anyhow!("Session request queue full")));
@@ -2254,7 +2311,7 @@ async fn supervisor_main() -> Result<()> {
             eprintln!("Drain session task: {error}");
         }
     }
-    studio::runtime::stop_all();
+    studio::runtime::stop_all().await;
     let actors: Vec<_> = lanes.lock().unwrap().values().cloned().collect();
     for lane in actors {
         lane.actor.lock().await.stop().await;

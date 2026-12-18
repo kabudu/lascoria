@@ -456,6 +456,7 @@ for (const width of [1440, 640, 1024, 480]) {
     const studio = page.getByRole('dialog', { name: 'Living Studio' });
     await expect(studio.getByText('Line 4', { exact: true })).toBeVisible();
     await studio.getByRole('button', { name: /Back/ }).click();
+    await expect(page.getByRole('button', { name: 'Open line 4 in Studio' })).toBeFocused();
     await page.getByRole('button', { name: 'Trace ui/session.tsx:4' }).click();
     await expect(page.getByRole('button', { name: /Trace .*999|Trace .*escape/ })).toHaveCount(0);
     await page.getByText('Muse references · 1').click();

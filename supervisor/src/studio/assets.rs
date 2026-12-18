@@ -54,7 +54,7 @@ pub async fn insert(db: &SharedDb, p: &Value) -> Result<Value> {
         }
         let mut out = directory.open_with(&temp, &options)?.into_std();
         let result = (|| -> Result<Value> {
-            let expected = root.join(&folder).join(&temp);
+            let expected = files::joined(&root, &folder).join(&temp);
             ensure!(
                 lascoria_runtime::platform::opened_path(&out)? == expected,
                 "Choose an unlinked directory"

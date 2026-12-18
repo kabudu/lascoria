@@ -1,4 +1,5 @@
-import { useEffect, useId, useState } from 'react';
+import { useVideoUrl } from '../useVideoUrl';
+import { useEffect, useId, useState, useRef } from 'react';
 import type { Scope } from './document';
 import { request } from '../api';
 
@@ -9,6 +10,7 @@ type Job = { state?: string; id?: string; path?: string; brief?: string };
 type Props = { scope: Scope; place: (url: string) => void; writable: boolean; sources: string[] };
 export default function Assets({ scope, place, writable, sources }: Props) {
   const destinationId = useId();
+  const player = useRef<HTMLVideoElement>(null);
   const [list, show] = useState<Inventory>();
   const [job, receipt] = useState<Job>();
   const [asset, select] = useState<Asset>();
@@ -16,6 +18,16 @@ export default function Assets({ scope, place, writable, sources }: Props) {
   const [error, fail] = useState('');
   const [message, report] = useState('');
   const [busy, wait] = useState(false);
+  const video = useVideoUrl(asset, () => fail('Could not open this video.'));
+  useEffect(() => {
+    if (!video || !player.current) return;
+    const panel = player.current.closest('.studio-assets');
+    const preview = panel?.closest('.studio-preview');
+    const target =
+      panel && preview && panel.clientHeight <= preview.clientHeight ? panel : player.current;
+    target.scrollIntoView({ block: 'nearest' });
+  }, [video]);
+  const sequence = useRef(0);
   const latest = list?.history[0];
   const choice = latest?.action === 'approve' ? latest : undefined;
   const approvedAt = typeof choice?.at === 'number' && choice.at > 0 ? new Date(choice.at) : null;
@@ -25,6 +37,7 @@ export default function Assets({ scope, place, writable, sources }: Props) {
     choice?.asset.path === asset.path &&
     list?.revision === asset.revision;
   async function load() {
+    const id = ++sequence.current;
     wait(true);
     fail('');
     select(undefined);
@@ -32,15 +45,18 @@ export default function Assets({ scope, place, writable, sources }: Props) {
     report('');
     try {
       const inventory = await request<Inventory>('creative/assets', { ...scope, action: 'list' });
+      if (id !== sequence.current) return;
       show(inventory);
-      receipt(await request<Job>('creative/job', { ...scope, action: 'status' }));
+      const job = await request<Job>('creative/job', { ...scope, action: 'status' });
+      if (id === sequence.current) receipt(job);
     } catch (e) {
-      fail(String(e));
+      if (id === sequence.current) fail(String(e));
     } finally {
-      wait(false);
+      if (id === sequence.current) wait(false);
     }
   }
   async function preview(path: string) {
+    const id = ++sequence.current;
     wait(true);
     fail('');
     report('');
@@ -48,13 +64,14 @@ export default function Assets({ scope, place, writable, sources }: Props) {
     place('');
     try {
       const a = await request<Asset>('creative/assets', { ...scope, action: 'preview', path });
+      if (id !== sequence.current) return;
       select(a);
       to('public/' + path.split('/').pop());
       if (a.mime.startsWith('image/')) place('data:' + a.mime + ';base64,' + a.data);
     } catch (e) {
-      fail(String(e));
+      if (id === sequence.current) fail(String(e));
     } finally {
-      wait(false);
+      if (id === sequence.current) wait(false);
     }
   }
   async function insert() {
@@ -79,6 +96,9 @@ export default function Assets({ scope, place, writable, sources }: Props) {
   }
   useEffect(() => {
     void load();
+    return () => {
+      sequence.current++;
+    };
   }, []);
   const options = Array.from(
     new Set([...(choice ? [choice.asset.path] : []), ...(list?.paths ?? [])]),
@@ -122,9 +142,13 @@ export default function Assets({ scope, place, writable, sources }: Props) {
             <small>Preview only. Choose another image to compare.</small>
           ) : (
             <video
+              ref={player}
               controls
+              playsInline
               preload="metadata"
-              src={'data:' + asset.mime + ';base64,' + asset.data}
+              src={video || undefined}
+              aria-label={asset.path}
+              onError={() => fail('Could not play this video.')}
             />
           )}
           {!approved && missing && <small>No reference to this filename in the open files.</small>}

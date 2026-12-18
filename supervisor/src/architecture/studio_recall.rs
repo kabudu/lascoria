@@ -47,9 +47,12 @@ fn references(root: &Path, map: &Value, query: &str, focus: &str) -> Result<Scan
                 .is_some_and(|ls| ls.iter().any(|l| l["path"] == focus))
         {
             if impact.len() < 20 {
-                let test = path
-                    .split(['/', '.', '_', '-'])
-                    .any(|s| matches!(s, "test" | "tests" | "spec" | "specs"));
+                let test = path.split(['/', '.', '_', '-']).any(|s| {
+                    matches!(
+                        s.to_ascii_lowercase().as_str(),
+                        "test" | "tests" | "spec" | "specs"
+                    )
+                });
                 impact.push(json!({"path":path,"test":test}));
             } else {
                 partial = true;
@@ -179,7 +182,7 @@ pub async fn recall(db: &SharedDb, p: &Value) -> Result<Value> {
              'turnId',json_extract(item,'$.turnId'),
              'text',CASE WHEN json_extract(item,'$.kind') IN ('userMessage','agentMessage')
                 AND coalesce(json_extract(item,'$.sourceSessionId'),?1)=?1
-                THEN substr(json_extract(item,'$.text'),1,4096) END
+                THEN substr(coalesce(json_extract(item,'$.text'),json_extract(item,'$.displayText')),1,4096) END
            )) FROM recent",
                 rusqlite::params![session, p["generation"].as_i64()],
                 |r| r.get(0),

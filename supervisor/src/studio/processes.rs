@@ -47,9 +47,33 @@ pub fn resources(pid: u32) -> Result<Value> {
     Ok(json!({"processes":members.len(),"residentBytes":memory,"cpuMillis":cpu}))
 }
 #[cfg(unix)]
+pub fn exited(pid: u32) -> std::io::Result<bool> {
+    // SAFETY: siginfo_t is a C output buffer. A zero si_pid means no state
+    // change under WNOHANG. WNOWAIT leaves the owned child waitable.
+    unsafe {
+        let mut info: libc::siginfo_t = std::mem::zeroed();
+        if libc::waitid(
+            libc::P_PID,
+            pid as libc::id_t,
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        ) < 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(info.si_pid() == pid as libc::pid_t)
+    }
+}
+
+#[cfg(unix)]
 pub fn terminate_session(pid: libc::pid_t) {
     // Also cover background jobs in separate process groups. Verify the session
     // immediately before signalling and only while our initial child is unreaped.
+    // SAFETY: the caller owns the unreaped leader. Prevent respawns before
+    // scanning for jobs in its session. Its PID stays pinned until wait().
+    unsafe {
+        libc::kill(pid, libc::SIGKILL);
+    }
     let s = snapshot();
     for id in s.processes().keys() {
         let other = id.as_u32() as libc::pid_t;
@@ -63,6 +87,7 @@ pub fn terminate_session(pid: libc::pid_t) {
         }
     }
     std::thread::sleep(std::time::Duration::from_millis(80));
+    let s = snapshot();
     for id in s.processes().keys() {
         let other = id.as_u32() as libc::pid_t;
         if other > 1 && other != pid {
