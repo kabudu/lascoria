@@ -126,7 +126,8 @@ dialog.creative-dialog {
   color: var(--accent);
   background: none;
   border: none;
-  padding: 4px 0;
+  min-height: 36px;
+  padding: 6px 10px;
 }
 .creative-options[data-compact='true'] :is(img, video) {
   aspect-ratio: 9/16;
@@ -148,6 +149,9 @@ dialog.creative-dialog {
   margin-right: auto;
 }
 @media (max-width: 600px) {
+  .creative-row:has(.creative-frame) span {
+    flex-basis: 100%;
+  }
   .creative {
     gap: 14px;
   }
@@ -179,7 +183,7 @@ dialog.creative-dialog {
   margin-bottom: 14px;
 }
 .creative-options[data-compact='true'] .creative-option :is(video, img) {
-  width: min(100%, 16vh);
+  width: min(100%, clamp(180px, 24vh, 260px));
   height: auto;
   aspect-ratio: 9 / 16;
   object-fit: cover;
