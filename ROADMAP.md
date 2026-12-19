@@ -2,7 +2,7 @@
 
 Updated 18 December 2026. The source and binary releases are public. The [release-readiness backlog](docs/release-readiness.md) tracks implementation and acceptance.
 
-## Living Studio (v0.15.0 in development)
+## Living Studio (v0.15.0)
 
 Move from a task to its source, local preview and terminal. Bring selected project knowledge back to Muse in a focused draft. See the [implementation and acceptance plan](docs/living-studio.md).
 

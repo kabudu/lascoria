@@ -4,7 +4,8 @@ Updated 8 November 2026, after v0.3.0. This is the consolidated product/release 
 
 ## Living Studio
 
-- [ ] Complete the [v0.15.0 acceptance checklist](living-studio.md), native verification, security and resource review and final CI.
+- [x] Prepare v0.15.0 manifests, changelog and [release notes](releases/v0.15.0.md). Track signed builds and public updater verification in the release PR.
+- [x] Complete the [v0.15.0 acceptance checklist](living-studio.md), native verification, security and resource review and final CI.
 
 ## Creative Workspace
 
