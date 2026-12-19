@@ -49,6 +49,10 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
         "workspace/commit",
         "workspace/discard",
         "workspace/delivery",
+        "studio/edit",
+        "studio/runtime",
+        "studio/insert",
+        "studio/recall",
         "creative/assets",
         "creative/job",
         "architecture/read",
@@ -270,7 +274,7 @@ async fn supervisor_request(operation: String, params: Value, id: String) -> Res
         return Err("Approve the click using the linked Browser card".into());
     }
     if operation.starts_with("computer/") {
-        return Err("Use the native Computer Use controls".into());
+        return Err("Open Computer Use in Lascoria".into());
     }
     if matches!(
         operation.as_str(),
@@ -320,6 +324,8 @@ async fn save_browser_screenshot(
 }
 #[tauri::command]
 async fn connect_supervisor(app: tauri::AppHandle) -> Result<Value, String> {
+    static CONNECT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _connecting = CONNECT.lock().await;
     match request("status", json!({}), "desktop-connect".into()).await {
         Ok(status) => return Ok(status),
         // A running supervisor bound to another copy of the app: starting a second one cannot help.
@@ -334,7 +340,7 @@ async fn connect_supervisor(app: tauri::AppHandle) -> Result<Value, String> {
         .join("runtime");
     let binary = resources.join(lascoria_runtime::executable("constellation-supervisor"));
     if !binary.is_file() {
-        return Err("Installed Lascoria runtime is missing. Reinstall Lascoria or rebuild the runtime bundle.".into());
+        return Err("Some app files are missing. Reinstall Lascoria.".into());
     }
     let mut cmd = std::process::Command::new(binary);
     // Binds supervisor control to this executable (security finding F1).
@@ -384,7 +390,7 @@ async fn connect_supervisor(app: tauri::AppHandle) -> Result<Value, String> {
         .unwrap_or(0);
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("Could not start the installed supervisor: {e}"))?;
+        .map_err(|e| format!("Lascoria couldn’t start your workspace: {e}"))?;
     std::thread::spawn(move || {
         let _ = child.wait();
     });
@@ -712,6 +718,7 @@ fn main() {
             computer_use::computer_use_stop,
             computer_use::computer_use_focus,
             browser_companion::browser_preview_enabled,
+            browser_companion::studio::studio_frame,
             browser_companion::browser_preview_set_enabled,
             browser_companion::browser_tab_begin,
             browser_companion::browser_tab_observe,

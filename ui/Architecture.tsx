@@ -15,6 +15,7 @@ import type { OverlapScan } from './TaskHandoffs';
 import { ArchitectureHistory, CheckState, type Snapshot } from './ArchitectureHistory';
 import { ArchitectureReferences } from './ArchitectureReferences';
 type Props = {
+  studio?: (path: string, folder?: string, line?: number) => void;
   living?: boolean;
   initialFolder?: string;
   editorError?: string;
@@ -74,6 +75,7 @@ export function Architecture(props: Props) {
 }
 
 function MapView({
+  studio,
   living,
   turn,
   session,
@@ -481,7 +483,13 @@ function MapView({
             {living && (
               <ImpactPreview nodes={nodes} selected={selected} trace={trace} partial={partial} />
             )}
-            <ArchitectureReferences turn={turn} session={session} nodes={nodes} trace={trace} />
+            <ArchitectureReferences
+              studio={studio && ((path, line) => studio(path, folder, line))}
+              turn={turn}
+              session={session}
+              nodes={nodes}
+              trace={trace}
+            />
             {!!tests.length && (
               <details className="arch-references">
                 <summary>Related tests · {tests.length}</summary>
@@ -498,10 +506,13 @@ function MapView({
             )}
             {selected.map((path) => (
               <div key={path} className="arch-selected-file">
+                {studio && <button onClick={() => studio(path, folder)}>Open in Studio</button>}
                 {nodes.find((n) => n.path === path)?.digest ? (
                   <button onClick={() => inspect(path)}>Read {path}</button>
                 ) : (
-                  <button onClick={() => open(path, folder)}>Open {path} ↗</button>
+                  <>
+                    <button onClick={() => open(path, folder)}>Open {path} ↗</button>
+                  </>
                 )}
                 {nodes.find((n) => n.path === path)?.digest && (
                   <button

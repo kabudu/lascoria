@@ -79,7 +79,7 @@ export function Account({
       )}
       {account?.logoutPending && (
         <div role="alert">
-          <p>You are signed out locally. Stopping the account host still needs confirmation.</p>
+          <p>You’re signed out on this device. Lascoria couldn’t confirm that Muse stopped.</p>
           <button disabled={busy} onClick={() => void perform('account/logout')}>
             Finish signing out
           </button>
@@ -216,9 +216,9 @@ export function Account({
         )}
       </details>
       <p className="hint">
-        Changing sign-in mode stops Muse hosts. Conversations and interrupted turns are retained;
-        uncertain commands are never replayed. Closing the window keeps the supervisor running. Meta
-        may still require you to reconnect if access expires or is revoked.
+        Changing how you sign in pauses your work and keeps your conversations. Lascoria won’t
+        repeat a command if its outcome is unclear. Meta may ask you to sign in again if your access
+        changes.
       </p>
       {(account?.authenticated || account?.mode !== 'loggedOut') && account?.managed && (
         <button disabled={busy} onClick={() => setConfirm('logout')}>

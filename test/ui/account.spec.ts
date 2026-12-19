@@ -70,7 +70,7 @@ test('account onboarding through native Rust bridge: key, subscription priority,
     await page.goto('/');
     await expect(page.getByRole('dialog')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Your Muse connection' })).toBeVisible();
-    await expect(page.getByText('Checking your Muse runtime…')).toBeVisible();
+    await expect(page.getByText('Checking Muse Code…')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Install Muse', exact: true })).toHaveCount(0);
     finishRuntime({ ready: true, version: '1.4.10', path: '/fixture/muse' });
     await expect(page.getByText('Muse 1.4.10 · ready')).toBeVisible();

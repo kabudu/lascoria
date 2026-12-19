@@ -15,7 +15,9 @@ use tokio::sync::Semaphore;
 
 mod history;
 mod knowledge;
+mod studio_recall;
 pub(crate) use knowledge::knowledge;
+pub(crate) use studio_recall::recall;
 mod source;
 pub(crate) use source::source;
 // One active scan and one waiting request for a folder or revision switch.

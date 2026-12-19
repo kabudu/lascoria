@@ -110,7 +110,7 @@ export function ComposerImages({
   /** Ready attachment IDs in order, and whether sending must wait (preparing or too many). */
   onChange: (ready: string[], blocked: boolean) => void;
   /** Files pasted or dropped onto the composer by the parent form. */
-  addRequest?: { files: File[]; at: number };
+  addRequest?: { files: File[]; at: number; studio?: boolean };
   onAdded?: (at: number) => void;
 }) {
   const [items, setItems] = useState<Staged[]>([]);
@@ -148,7 +148,8 @@ export function ComposerImages({
     onChange(ready, items.some((i) => i.status === 'preparing') || Boolean(excess()));
   }, [items, limits]);
   useEffect(() => {
-    if (addRequest?.files.length && addRequest.at >= mountedAt.current) {
+    // Studio can open the target session composer as part of its explicit handoff.
+    if (addRequest?.files.length && (addRequest.studio || addRequest.at >= mountedAt.current)) {
       const added = addRequest;
       void add(added.files).finally(() => onAdded?.(added.at));
     }

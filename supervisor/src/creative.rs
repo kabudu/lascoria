@@ -16,7 +16,7 @@ const FOLDERS: [&str; 2] = ["generated_images", "generated_videos"];
 const MAX_BYTES: u64 = 12 * 1024 * 1024;
 static READERS: Semaphore = Semaphore::const_new(2);
 
-fn valid(folder: &str, name: &str) -> bool {
+pub(crate) fn valid(folder: &str, name: &str) -> bool {
     if name.len() > 150
         || name.starts_with('.')
         || !name
@@ -97,7 +97,7 @@ fn inventory(root: &Path) -> Result<Value> {
     Ok(json!({"paths":entries,"partial":partial}))
 }
 
-fn inspect(root: &Path, p: &Value) -> Result<(Value, Vec<u8>)> {
+pub(crate) fn inspect(root: &Path, p: &Value) -> Result<(Value, Vec<u8>)> {
     let path = p["path"].as_str().context("Choose an asset")?;
     let (folder, name) = path.split_once('/').context("Choose an output file")?;
     ensure!(valid(folder, name), "Unsupported media path");
@@ -151,7 +151,7 @@ fn inspect(root: &Path, p: &Value) -> Result<(Value, Vec<u8>)> {
 }
 
 // Each folder owns its review budget. Revisions still invalidate prior decisions.
-fn scope_key(prefix: &str, p: &Value) -> Result<String> {
+pub(crate) fn scope_key(prefix: &str, p: &Value) -> Result<String> {
     let session = p["sessionId"].as_str().context("Choose a session")?;
     let folder = p["folderId"].as_str().unwrap_or_default();
     Ok(format!(

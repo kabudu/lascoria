@@ -1,5 +1,6 @@
 //! Ephemeral browser preview transport. Only the desktop can create a link.
 //! Its dedicated preview helper can publish pixels and deliver one approved action.
+pub(crate) mod studio;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{
     Method, Request, Response, StatusCode,

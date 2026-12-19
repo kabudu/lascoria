@@ -288,9 +288,7 @@ export function ComputerWindowCard({
               {trustError && <p role="alert">{trustError}</p>}
             </>
           ) : (
-            <p className="setting-help">
-              This session’s Muse host has not made workspace tools available.
-            </p>
+            <p className="setting-help">Workspace tools are unavailable in this session.</p>
           )}
         </div>
       )}

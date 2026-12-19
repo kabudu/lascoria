@@ -54,10 +54,10 @@ export function MuseSetup({ onReady }: { onReady: (ready: boolean) => void }) {
   if (!runtime)
     return (
       <section className="runtime-setup" aria-label="Muse setup" aria-busy={!error}>
-        <p role="status">{error || 'Checking your Muse runtime…'}</p>
+        <p role="status">{error || 'Checking Muse Code…'}</p>
         {error && (
           <button disabled={busy} onClick={() => void action('runtime_status')}>
-            Retry runtime check
+            Check again
           </button>
         )}
       </section>
@@ -66,10 +66,7 @@ export function MuseSetup({ onReady }: { onReady: (ready: boolean) => void }) {
     return (
       <details className="runtime-ready">
         <summary>Muse {runtime.version} · ready</summary>
-        <p className="hint">
-          Compatible native runtime verified. Muse is separate from your account and Lascoria
-          updates.
-        </p>
+        <p className="hint">Muse Code is installed and compatible with Lascoria.</p>
         <code>{runtime.path}</code>
       </details>
     );
@@ -89,7 +86,7 @@ export function MuseSetup({ onReady }: { onReady: (ready: boolean) => void }) {
           ? 'Setting up Muse Code'
           : runtime?.state === 'incompatible'
             ? 'Muse needs a compatible version'
-            : 'Connect the Muse runtime'}
+            : 'Set up Muse Code'}
       </h3>
       <p>
         {runtime?.message ??
@@ -143,10 +140,9 @@ export function MuseSetup({ onReady }: { onReady: (ready: boolean) => void }) {
           {confirm && (
             <div className="account-confirm runtime-confirm" aria-label="Confirm Muse installation">
               <p>
-                Download {runtime.required ? `Muse ${runtime.required}` : 'Muse'} from Meta, verify
-                its checksum and protocol, and install it in Lascoria’s private runtime directory.
-                The download is approximately 350–500 MB. Existing installations will not be
-                replaced. No model request or paid trial is sent.
+                Download {runtime.required ? `Muse ${runtime.required}` : 'Muse'} from Meta.
+                Lascoria checks the download and installs a private copy without replacing your
+                existing installation. The download is about 350–500 MB.
               </p>
               <div className="account-actions">
                 <button onClick={() => setConfirm(false)}>Cancel</button>
@@ -169,7 +165,7 @@ export function MuseSetup({ onReady }: { onReady: (ready: boolean) => void }) {
               id="muse-path"
               value={path}
               onChange={(e) => setPath(e.target.value)}
-              placeholder="Path to the native Muse executable"
+              placeholder="Path to Muse Code"
             />
             <button
               disabled={busy || !path.trim()}

@@ -145,10 +145,11 @@ impl Db {
         let mut statement = self.0.prepare_cached(
             "SELECT id FROM sessions WHERE json_extract(value,'$.lifecycle')='interrupted'
               AND json_extract(value,'$.durability')='durable'
-              AND coalesce(json_extract(value,'$.attempts'),0)<2 ORDER BY id",
+              AND coalesce(json_extract(value,'$.attempts'),0)<2
+              AND coalesce(json_extract(value,'$.retryAfter'),0)<=?1 ORDER BY id",
         )?;
         Ok(statement
-            .query_map([], |row| row.get(0))?
+            .query_map([now_ms() as i64], |row| row.get(0))?
             .collect::<rusqlite::Result<_>>()?)
     }
 
@@ -329,7 +330,26 @@ impl Db {
         if row["generation"] != generation || row["lifecycle"] == "archived" {
             return Ok(());
         }
-        reason["atMillis"] = json!(now_ms());
+        let now = now_ms();
+        reason["atMillis"] = json!(now);
+        if reason["kind"] == "supervisorRestart" {
+            row["attempts"] = json!(0);
+            row["retryAfter"] = json!(0);
+            row["recentReconnects"] = json!([]);
+        }
+        if row["durability"] == "durable" {
+            // Keep raw transport events in diagnostics. Only a lost unit of
+            // work or an exhausted retry budget should request attention.
+            reason["transportOnly"] = json!(true);
+            if row["state"]["current"] == true {
+                reason["activeTurnId"] = row["state"]["activeTurnId"].clone();
+                reason["pendingDecision"] = json!(
+                    ["userInputs", "approvals"]
+                        .iter()
+                        .any(|k| row["state"][*k].as_array().is_some_and(|a| !a.is_empty()))
+                );
+            }
+        }
         if let Some(shutdown) = row["state"].get("shutdown") {
             reason["shutdown"] = shutdown.clone();
         }
@@ -344,11 +364,17 @@ impl Db {
         }
         row["lifecycle"] = json!("interrupted");
         row["state"]["current"] = json!(false);
-        let history = row["interruptions"].as_array_mut().unwrap();
+        if !row["interruptions"].is_array() {
+            row["interruptions"] = json!([]);
+        }
+        let history = row["interruptions"]
+            .as_array_mut()
+            .expect("initialized interruption array");
         history.push(reason);
         if history.len() > 20 {
             history.remove(0);
         }
+        let tx = self.0.unchecked_transaction()?;
         self.put("sessions", id, &row)?;
         for mut command in self.commands_matching(
             "json_extract(value,'$.sessionId')=?1 AND json_extract(value,'$.status') IN ('sending','accepted')",
@@ -357,6 +383,7 @@ impl Db {
             command["status"] = json!("outcomeUnknown");
             self.put("commands", command["id"].as_str().unwrap(), &command)?;
         }
+        tx.commit()?;
         Ok(())
     }
     pub fn state(

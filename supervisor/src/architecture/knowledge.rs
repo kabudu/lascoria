@@ -12,7 +12,7 @@ fn text(p: &Value, field: &str, max: usize) -> Result<Option<String>> {
     crate::projects::note_text(p.get(field), max, field)
 }
 
-fn rank(key: &str, entries: &[Value], query: String) -> Result<Vec<Value>> {
+pub(super) fn rank(key: &str, entries: &[Value], query: String) -> Result<Vec<Value>> {
     let scope = MemoryScope {
         tenant_id: "local".into(),
         namespace: key.into(),
@@ -51,7 +51,13 @@ fn rank(key: &str, entries: &[Value], query: String) -> Result<Vec<Value>> {
             created_at_unix_ms: stamp,
             updated_at_unix_ms: stamp,
             expires_at_unix_ms: e["expires"].as_u64(),
-            importance_score: if pinned { 1.0 } else { 0.5 },
+            importance_score: if pinned {
+                1.0
+            } else if e["transient"] == true {
+                0.25
+            } else {
+                0.5
+            },
             summary: None,
             source_id: None,
             metadata: Default::default(),
@@ -69,7 +75,7 @@ fn rank(key: &str, entries: &[Value], query: String) -> Result<Vec<Value>> {
         &RecallQuery {
             scope,
             query_text: query,
-            max_items: 64,
+            max_items: records.len().max(1),
             token_budget: None,
             filters: Default::default(),
             include_explanation: true,
@@ -399,6 +405,23 @@ pub(crate) fn knowledge(db: &Db, p: &Value) -> Result<Value> {
     book["bytes"] = json!(bytes);
     book["entries"] = json!(entries);
     Ok(book)
+}
+
+pub(super) fn recall_scope(db: &Db, p: &Value) -> Result<Value> {
+    let notebook = load(db, p)?;
+    ensure!(
+        [&notebook.policy, &notebook.peer]
+            .iter()
+            .all(|settings| !disabled(settings, "recall") && !disabled(settings, "suggestions")),
+        "Recall or suggestions are off in Settings"
+    );
+    let mut row = notebook.row;
+    row["recallVersion"] = json!([
+        notebook.book["revision"],
+        notebook.policy["revision"],
+        notebook.peer["revision"]
+    ]);
+    Ok(row)
 }
 
 #[cfg(test)]

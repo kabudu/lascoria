@@ -41,6 +41,7 @@ export interface SessionRow {
   durability?: string;
   continuedFrom?: string;
   recoveryError?: string;
+  attempts?: number;
   interruptions: Json[];
   state: {
     current: boolean;

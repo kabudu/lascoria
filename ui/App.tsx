@@ -60,7 +60,7 @@ import { InitialModelOptions, SessionSettings } from './SessionSettings';
 import { ProjectMission } from './ProjectMission';
 import { Permissions, PermissionProfileField } from './Permissions';
 import { permissionSummary } from './permissionPresentation';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { recordTiming, timingSnapshot } from './diagnostics';
 import { useCanvasGestures } from './useCanvasGestures';
 import { useConstellation } from './useConstellation';
@@ -97,6 +97,7 @@ import {
   groupHidden,
   nextAttention,
   attentionOrder,
+  restoring,
 } from './model';
 import type {
   Status,
@@ -156,7 +157,10 @@ function attachedLabel(attachments: { mediaType?: string }[]) {
   return `${n} ${noun}${n === 1 ? '' : 's'} attached`;
 }
 
+import type { StudioTarget } from './studio/Studio';
+const Studio = lazy(() => import('./studio/Studio'));
 export function App() {
+  const [studio, setStudio] = useState<StudioTarget>();
   const [status, setStatus] = useState<Status>(empty),
     [prefs, setPrefs] = useState<Prefs>({
       theme: 'light',
@@ -436,7 +440,12 @@ export function App() {
   // Images staged for each session's next task, and a remount key after they are sent.
   const [images, setImages] = useState<Record<string, { ready: string[]; preparing: boolean }>>({});
   const [imageEpoch, setImageEpoch] = useState<Record<string, number>>({});
-  const [imageDrop, setImageDrop] = useState<{ files: File[]; at: number; sessionId: string }>();
+  const [imageDrop, setImageDrop] = useState<{
+    files: File[];
+    at: number;
+    sessionId: string;
+    studio?: boolean;
+  }>();
   useEffect(() => {
     // Files dropped outside the composer must not navigate the app window to the file.
     const block = (event: DragEvent) => {
@@ -607,6 +616,9 @@ export function App() {
     visibleSessions.find((s) => s.id === prefs.sessionId) ??
     visibleSessions.find((s) => s.lifecycle !== 'archived') ??
     visibleSessions[0];
+  useEffect(() => {
+    if (studio && studio.sessionId !== session?.id) setStudio(undefined);
+  }, [studio, session?.id]);
   useEffect(() => {
     if (
       !creativeRun ||
@@ -987,12 +999,29 @@ export function App() {
       alive = false;
     };
   }, [candidate?.id, session?.id]);
-  const available = connected && !!session?.state.current && session.lifecycle === 'connected';
+  const [transportLost, setTransportLost] = useState(false);
+  const [outage, setOutage] = useState(false);
+  const paused = useRef(false);
+  const [stopped, setStopped] = useState(false);
+  const available =
+    serviceReady &&
+    !transportLost &&
+    connected &&
+    !!session?.state.current &&
+    session.lifecycle === 'connected';
   function acceptStatus(value: StatusReply, order: number) {
     if ('unchanged' in value) return;
     const current = snapshotVersion.current?.split(':');
     const next = value.version?.split(':');
-    if (current && next && current[0] === next[0] && BigInt(next[1]) < BigInt(current[1])) return;
+    if (
+      current &&
+      next &&
+      current[0] === next[0] &&
+      /^\d+$/.test(current[1]) &&
+      /^\d+$/.test(next[1]) &&
+      BigInt(next[1]) < BigInt(current[1])
+    )
+      return;
     if ((!current || !next || current[0] !== next[0]) && order < snapshotAccepted.current) return;
     snapshotAccepted.current = Math.max(snapshotAccepted.current, order);
     snapshotVersion.current = value.version;
@@ -1006,17 +1035,20 @@ export function App() {
     return value;
   }
   const serviceStoppedForUpdate = useRef(false);
-  async function boot() {
+  const stopping = useRef(false);
+  const [pollVersion, restartPolling] = useState(0);
+  const bootError = useRef('');
+  async function boot(quiet = false) {
     try {
       const order = ++snapshotRequest.current;
       acceptStatus(await connect(), order);
       serviceStoppedForUpdate.current = false;
-      setConnected(true);
       const saved = await request('presentation/get');
-      revision.current = saved.revision;
       if (dirty.current) {
         throw new Error('Unsaved layout retained. Save it before reconnecting.');
       }
+      setConnected(true);
+      revision.current = saved.revision;
       latestPrefs.current = {
         theme: 'light',
         view: 'map',
@@ -1025,49 +1057,106 @@ export function App() {
       };
       setPrefs(latestPrefs.current);
       loaded.current = true;
+      paused.current = false;
+      setStopped(false);
+      setTransportLost(false);
+      setOutage(false);
       setServiceReady(true);
       setError('');
       return true;
     } catch (e) {
-      setError(String(e));
+      bootError.current = String(e);
+      if (!quiet) setError(String(e));
       setConnected(false);
       setServiceReady(false);
       return false;
     }
   }
   useEffect(() => {
-    void boot();
-    let cancelled = false;
+    let cancelled = false,
+      failures = 0;
     let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
+    const suspended = () =>
+      cancelled ||
+      stopping.current ||
+      paused.current ||
+      handoverPending.current ||
+      serviceStoppedForUpdate.current;
+    async function poll() {
       try {
-        if (!cancelled) {
-          const order = ++snapshotRequest.current;
-          const value = await request<StatusReply>(
-            'status',
-            snapshotVersion.current ? { since: snapshotVersion.current } : {},
-          );
-          if (!cancelled) {
-            acceptStatus(value, order);
-            setConnected(true);
-            setError((previous) => (previous.startsWith('Disconnected:') ? '' : previous));
-          }
+        if (suspended()) {
+          failures = 0;
+          return;
         }
-      } catch (e) {
-        if (!cancelled) {
+        if (!loaded.current) {
+          if (!(await boot(true))) throw new Error('Startup unavailable');
+          failures = 0;
+          return;
+        }
+        const order = ++snapshotRequest.current;
+        // Read-only reconciliation. Never resubmit a turn or an approval.
+        const value =
+          failures >= 2
+            ? await connect()
+            : await request<StatusReply>(
+                'status',
+                snapshotVersion.current ? { since: snapshotVersion.current } : {},
+              );
+        if (suspended()) return;
+        acceptStatus(value, order);
+        failures = 0;
+        setConnected(true);
+        setTransportLost(false);
+        setOutage(false);
+      } catch {
+        if (suspended()) return;
+        setTransportLost(true);
+        if (++failures >= 4) {
+          if (!loaded.current) setError(bootError.current);
           setConnected(false);
-          setError(`Disconnected: ${String(e)}`);
+          setOutage(true);
         }
       } finally {
-        if (!cancelled) timer = setTimeout(poll, 1000);
+        if (!cancelled)
+          timer = setTimeout(
+            poll,
+            failures === 1
+              ? 250
+              : failures === 2
+                ? 550
+                : failures >= 4
+                  ? Math.min(30000, 3000 * 2 ** Math.min(4, failures - 4))
+                  : 1000,
+          );
       }
-    };
-    timer = setTimeout(poll, 1000);
+    }
+    void poll();
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, []);
+  }, [pollVersion]);
+  async function reconnect() {
+    if (stopping.current || handoverPending.current) return;
+    if (!loaded.current) {
+      if (await boot()) restartPolling((n) => n + 1);
+      return;
+    }
+    try {
+      const order = ++snapshotRequest.current;
+      acceptStatus(await connect(), order);
+      serviceStoppedForUpdate.current = false;
+      paused.current = false;
+      setStopped(false);
+      setConnected(true);
+      setTransportLost(false);
+      setOutage(false);
+      restartPolling((n) => n + 1);
+    } catch {
+      setConnected(false);
+      setOutage(true);
+    }
+  }
   const trail = useRef<{ past: Place[]; future: Place[] }>({ past: [], future: [] });
   function currentPlace() {
     if (!session || session.lifecycle === 'archived' || session.workspaceDiscarded) return;
@@ -1244,7 +1333,17 @@ export function App() {
   // Pausing names every registered session from a fresh snapshot; a changed set is refused.
   async function pauseAll() {
     const fresh = await request<Status>('status');
-    await request('stop', { sessions: fresh.sessions.map((s) => s.id) });
+    paused.current = true;
+    try {
+      await request('stop', { sessions: fresh.sessions.map((s) => s.id) });
+      setConnected(false);
+      setStopped(true);
+      setOutage(false);
+    } catch (e) {
+      paused.current = false;
+      setStopped(false);
+      throw e;
+    }
   }
   // R3: pause work and wait until the background service has exited.
   async function pauseAndStopService(onlyIfIdle = false) {
@@ -1254,26 +1353,31 @@ export function App() {
     // Recheck after saving, not just the snapshot that scheduled this handover.
     const fresh = await refresh();
     if (onlyIfIdle && (hasWork(fresh) || fresh.storage)) return false;
-    const result = await request('stop', {
-      sessions: fresh.sessions.map((s) => s.id),
-      ...(onlyIfIdle && fresh.features?.includes('idleStop') ? { onlyIfIdle: true } : {}),
-    });
-    if (result.stopping === false) {
-      const next = await refresh();
-      if (hasWork(next) || next.storage) return false;
-      throw new Error('Lascoria is still finishing earlier work. Try again in a moment.');
-    }
-    for (let i = 0; i < 100; i++) {
-      try {
-        await request('status');
-      } catch {
-        serviceStoppedForUpdate.current = true;
-        setConnected(false);
-        return true;
+    stopping.current = true;
+    try {
+      const result = await request('stop', {
+        sessions: fresh.sessions.map((s) => s.id),
+        ...(onlyIfIdle && fresh.features?.includes('idleStop') ? { onlyIfIdle: true } : {}),
+      });
+      if (result.stopping === false) {
+        const next = await refresh();
+        if (hasWork(next) || next.storage) return false;
+        throw new Error('Lascoria is still finishing earlier work. Try again in a moment.');
       }
-      await new Promise((r) => setTimeout(r, 200));
+      for (let i = 0; i < 100; i++) {
+        try {
+          await request('status');
+        } catch {
+          serviceStoppedForUpdate.current = true;
+          setConnected(false);
+          return true;
+        }
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      throw new Error('The background service did not stop; try again in a moment');
+    } finally {
+      stopping.current = false;
     }
-    throw new Error('The background service did not stop; try again in a moment');
   }
   // R3 handoff: move the background service to this app's version, then reconnect.
   async function restartService(onlyIfIdle = false) {
@@ -1461,6 +1565,19 @@ export function App() {
     }
   }, [modal]);
 
+  const openStudio =
+    session && session.lifecycle !== 'archived' && status.features?.includes('livingStudio')
+      ? (path?: string, folderId?: string, line?: number) => {
+          setStudio({
+            sessionId: session.id,
+            folderId,
+            path,
+            line,
+            task: task?.id ?? session.id,
+            title: (task && (prefs.labels?.[task.id] || task.label)) || sessionName(session),
+          });
+        }
+      : undefined;
   const [storageCleaning, setStorageCleaning] = useState(false);
   function appendToComposer(text: string) {
     if (!session) return;
@@ -1641,7 +1758,8 @@ export function App() {
       dispatched = true;
       const result = await request(operation, params, id);
       setNotice(outcomeNotice(operation, result.status));
-      if (operation !== 'stop') await refresh();
+      // An acknowledged command remains acknowledged if the next status read fails.
+      if (operation !== 'stop') await refresh().catch(() => setTransportLost(true));
       if (operation === 'turn' && result.result?.turnId && !params.browserCheck?.linkedTabId) {
         setRevealTarget(`${params.sessionId}:${result.result.turnId}`);
         updatePrefs({
@@ -2295,6 +2413,32 @@ export function App() {
   );
   return (
     <div className="shell">
+      {studio && session && session.id === studio.sessionId && (
+        <Suspense
+          fallback={
+            <div role="status" className="notice">
+              Opening Studio…
+            </div>
+          }
+        >
+          <Studio
+            target={studio}
+            draft={drafts[session.id] ?? ''}
+            session={session}
+            close={() => setStudio(undefined)}
+            append={(text, file) => {
+              appendToComposer(text);
+              if (file)
+                setImageDrop({
+                  files: [file],
+                  at: Date.now(),
+                  sessionId: session.id,
+                  studio: true,
+                });
+            }}
+          />
+        </Suspense>
+      )}
       <header className="topbar" ref={topbarRef}>
         <a className="wordmark" href="#workspace" aria-label="Lascoria workspace">
           <img className="brand-mark" src="/brand/lascoria-mark.svg" alt="" />
@@ -2401,9 +2545,11 @@ export function App() {
               {menuUsage ? `Weekly ${menuUsage.weeklyRemaining}% left` : 'Weekly usage unknown'}
             </button>
           )}
-          <span className={`connection ${connected ? 'live' : ''}`}>
-            {connected ? 'Background service connected' : 'Disconnected'}
-          </span>
+          {stopped && !connected && (
+            <button className="quiet" onClick={() => void reconnect()}>
+              Resume sessions
+            </button>
+          )}
           <button
             className="account-status"
             onClick={() => {
@@ -2550,7 +2696,7 @@ export function App() {
                 title={
                   status.features?.includes('diagnostics')
                     ? 'Local performance report'
-                    : 'Restart the supervisor to enable diagnostics'
+                    : 'Restart Lascoria to enable diagnostics'
                 }
                 onClick={async () => {
                   setDiagnosticReport('Loading diagnostics...');
@@ -2722,7 +2868,7 @@ export function App() {
                     {queue.some(isHistoricalInterruption) && (
                       <details className="attention-history">
                         <summary>
-                          Runtime history{' '}
+                          Past interruptions{' '}
                           <span>{queue.filter(isHistoricalInterruption).length}</span>
                         </summary>
                         {queue.filter(isHistoricalInterruption).map(renderAttention)}
@@ -2787,7 +2933,7 @@ export function App() {
                         <strong>{session.projectContext.name}</strong>
                         <p>
                           {session.projectContextReceipt?.status !== 'applied'
-                            ? 'Requested folders; native start not confirmed'
+                            ? 'Requested folders · Waiting for Muse to confirm'
                             : session.projectContextReceipt.appliedWith === 'turn'
                               ? 'Applied with a later task'
                               : 'Applied at session start'}{' '}
@@ -3030,7 +3176,7 @@ export function App() {
                       updatePrefs({ showRuntimeReminders: event.target.checked })
                     }
                   />
-                  <span>Runtime reminders</span>
+                  <span>Muse reminders</span>
                 </label>
                 <button
                   onClick={() =>
@@ -3047,10 +3193,20 @@ export function App() {
           </div>
         )}
         <div className="notification-stack" role="region" aria-label="Workspace notifications">
+          {outage && (
+            <div className="banner error" role="alert">
+              Lascoria couldn’t restore the workspace. Your draft is still here.
+              <button onClick={() => void reconnect()}>Try again</button>
+            </div>
+          )}
           {error && (
             <div className="banner error" role="alert">
               {error}
-              <button onClick={() => void boot()}>Reconnect</button>
+              {!connected && !outage ? (
+                <button onClick={() => void reconnect()}>Try again</button>
+              ) : (
+                <button onClick={() => setError('')}>Dismiss</button>
+              )}
             </div>
           )}
           {editorError && (
@@ -3176,17 +3332,23 @@ export function App() {
               </button>
             </div>
           )}
-          {session && !available && session.lifecycle !== 'archived' && (
-            <div className="banner error">
-              State is unavailable. Controls are disabled until recovery completes.
-              <button
-                disabled={busy}
-                onClick={() => void mutate('resume', { sessionId: session.id })}
-              >
-                Recover session
-              </button>
-            </div>
-          )}
+          {session &&
+            connected &&
+            !transportLost &&
+            serviceReady &&
+            !restoring(session) &&
+            !available &&
+            session.lifecycle !== 'archived' && (
+              <div className="banner error">
+                Lascoria couldn’t restore this session. Review its last activity before retrying.
+                <button
+                  disabled={busy}
+                  onClick={() => void mutate('resume', { sessionId: session.id })}
+                >
+                  Recover session
+                </button>
+              </div>
+            )}
         </div>
         {!session ? (
           <section className="empty-state">
@@ -3693,14 +3855,14 @@ export function App() {
                           <details className="inspection-note">
                             <summary>About inspection</summary>
                             <p className="muted">
-                              Inspection acknowledgement is presentation state. Verification and
-                              acceptance use evidence.
+                              Marking a task as inspected clears its reminder. Verify and accept the
+                              work separately.
                             </p>
                           </details>
                         </div>
                       )}
                     {task?.error && (
-                      <section className="revision-badge stale" aria-label="Native task failure">
+                      <section className="revision-badge stale" aria-label="Task failure">
                         <strong>{taskFailure(task.error).title}</strong>
                         <span>{taskFailure(task.error).action}</span>
                         <details>
@@ -3787,6 +3949,11 @@ export function App() {
                         (session.state.turns?.length ?? 0) > 0
                       }
                     />
+                  )}
+                  {openStudio && (
+                    <button type="button" className="creative-entry" onClick={() => openStudio()}>
+                      Open Studio
+                    </button>
                   )}
                   {status.features?.includes('creativeWorkspace') && (
                     <button
@@ -3993,6 +4160,7 @@ export function App() {
                         commands={status.commands}
                         busy={busy}
                         mutate={mutate}
+                        studio={openStudio}
                         openInEditor={(path, folderId) =>
                           void openInEditor(session, path, folderId)
                         }
@@ -4016,13 +4184,12 @@ export function App() {
                       <>
                         {task?.nativeChild && (
                           <section className="decision">
-                            <h3>Native workflow child</h3>
-                            <pre>{text(task.nativeChild)}</pre>
-                            <p className="muted">
-                              The runtime supplies this child's identity, attempt, outcome and
-                              result reference. It does not supply a child-session transcript ID on
-                              this workflow envelope.
-                            </p>
+                            <h3>Workflow step</h3>
+                            <details>
+                              <summary>Step details</summary>
+                              <pre>{text(task.nativeChild)}</pre>
+                            </details>
+                            <p className="muted">This step has no separate transcript.</p>
                           </section>
                         )}
                         <DecisionPanels
@@ -4098,10 +4265,7 @@ export function App() {
                           >
                             <header>
                               <strong>
-                                {item.tool ??
-                                  itemLabels[item.kind] ??
-                                  item.kind ??
-                                  'Native activity'}
+                                {item.tool ?? itemLabels[item.kind] ?? item.kind ?? 'Activity'}
                               </strong>
                               <small>
                                 {item.status === 'completed'
@@ -4163,16 +4327,13 @@ export function App() {
                               <pre>
                                 {text(
                                   session.state.itemProvenance?.[item.itemId] ??
-                                    'Source cursor and event range unavailable',
+                                    'No additional message details available',
                                 )}
                               </pre>
                             </details>
                             {item.kind === 'workflow' && item.finalSummary && (
-                              <section
-                                className="revision-badge"
-                                aria-label="Native workflow outcome"
-                              >
-                                <strong>Native workflow outcome</strong>
+                              <section className="revision-badge" aria-label="Workflow result">
+                                <strong>Workflow result</strong>
                                 <pre>{workflowSummary(item.finalSummary)}</pre>
                                 <small>
                                   This is a returned summary, not independently verified evidence.
@@ -4267,7 +4428,13 @@ export function App() {
                         {artifact ? (
                           <>
                             <RevisionBadge artifact={artifact} fresh={fresh} />
-                            <DiffView key={artifact.id} patch={artifact.patch} />
+                            <DiffView
+                              key={artifact.id}
+                              patch={artifact.patch}
+                              studio={
+                                openStudio && ((path) => openStudio(path, artifact.folder?.id))
+                              }
+                            />
                             {status.features?.includes('decisionAssistance') && (
                               <DecisionReview
                                 key={`decision-${artifact.id}-${decisionRevision}`}
@@ -4297,7 +4464,7 @@ export function App() {
                             <p className="muted">
                               {task?.browserCheck
                                 ? 'Use this check’s observed result. Verify separately that the preview serves the saved revision.'
-                                : 'Records below are user attestations tied to a native source item.'}
+                                : 'Each record links your assessment to an item in the transcript.'}
                             </p>
                             {status.features?.includes('browserEvidence') &&
                               task?.browserCheck?.artifactId === artifact.id &&
@@ -4556,7 +4723,7 @@ export function App() {
                   )}
                   <div className="command-area">
                     <details>
-                      <summary>Runtime and interruption history</summary>
+                      <summary>Session history and interruptions</summary>
                       <pre>
                         {text({
                           generation: session.generation,
@@ -5365,9 +5532,9 @@ export function App() {
         {modal === 'diagnostics' && (
           <>
             <p className="muted">
-              Bounded process-local timings. Navigation measures React commit, not display paint.
-              IPC includes transport and queue time. SDK RSS excludes Muse; sessions sharing a
-              process ID share that memory.
+              Navigation timings stop when the interface updates, before it appears on screen.
+              Request times include queueing. Memory figures exclude Muse itself. Count each process
+              only once across sessions.
             </p>
             <label>
               Diagnostic report
@@ -5506,7 +5673,7 @@ export function App() {
                 <p className="muted">
                   {status.features?.includes('taskWorkspaces')
                     ? 'The isolated task starts from committed files. Existing uncommitted changes stay in the original checkout.'
-                    : 'This supervisor does not support isolated tasks. Restart it to enable them; this session will use the existing checkout directly.'}
+                    : 'Isolated tasks are unavailable. This session will use your current working folder.'}
                 </p>
                 <label htmlFor="session-model">Model</label>
                 <select
@@ -5519,8 +5686,7 @@ export function App() {
                 </select>
                 {!status.features?.includes('modelSelection') && (
                   <p className="muted">
-                    This supervisor predates model selection. Restart it to enable explicit model
-                    choices; existing sessions keep their routes.
+                    Model selection is unavailable. This session will use the default model.
                   </p>
                 )}
                 {status.features?.includes('sessionPermissions') && (
@@ -5549,10 +5715,8 @@ export function App() {
                   />
                 </label>
                 <p className="muted">
-                  The default follows Muse's catalog. Explicit models require provider access;
-                  failures remain visible. Model selection applies to this new session. Muse
-                  controls tool permissions. Closing this window leaves the supervisor and sessions
-                  running.
+                  This choice applies to the new session only. Choose a model included in your plan
+                  or leave it to Muse.
                 </p>
               </div>
               <div className="start-session-actions">
@@ -5678,6 +5842,7 @@ export function App() {
         )}
         {modal === 'architecture' && session && (
           <Architecture
+            studio={openStudio}
             living={status.features?.includes('livingWorkspace')}
             initialFolder={mapFolder}
             editorError={editorError}
@@ -5762,6 +5927,16 @@ export function App() {
               history={trail.current}
               travel={travel}
             />
+            {openStudio && (
+              <button
+                onClick={() => {
+                  dismissDialog();
+                  openStudio();
+                }}
+              >
+                Living Studio
+              </button>
+            )}
             {session && status.features?.includes('creativeWorkspace') && (
               <button onClick={() => setModal('creative')}>Creative Workspace</button>
             )}
@@ -5862,7 +6037,7 @@ function StoredOutput({
   }
   return (
     <details>
-      <summary>Stored {item.patchRef ? 'native patch' : 'full output'}</summary>
+      <summary>Stored {item.patchRef ? 'original patch' : 'full output'}</summary>
       <p className="muted">
         {ref.mediaType} · {ref.byteLen} bytes
       </p>
@@ -5883,7 +6058,7 @@ function StoredOutput({
     </details>
   );
 }
-function DiffView({ patch }: { patch: string }) {
+function DiffView({ patch, studio }: { patch: string; studio?: (path: string) => void }) {
   const [page, setPage] = useState(0);
   const lines = patch.split('\n');
   const size = 200;
@@ -5917,6 +6092,9 @@ function DiffView({ patch }: { patch: string }) {
               >
                 <i>{page * size + index + 1}</i>
                 {line}
+                {studio && line.startsWith('+++ b/') && (
+                  <button onClick={() => studio(line.slice(6))}>Open current file in Studio</button>
+                )}
                 {'\n'}
               </span>
             ))
@@ -6230,7 +6408,7 @@ function EvidenceForm({
         </select>
       </label>
       <label>
-        Native source item
+        Transcript item
         <select name="source" required>
           {sources.map((i) => (
             <option key={i.itemId} value={i.itemId}>

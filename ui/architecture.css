@@ -31,7 +31,8 @@ dialog.architecture-dialog {
 .arch-grid > aside {
   max-height: 50vh;
   overflow: auto;
-  padding: 8px;
+  padding: 8px 8px 18px;
+  scroll-padding-bottom: 18px;
 }
 .arch-grid aside {
   background: var(--bg);

@@ -1,3 +1,4 @@
+import { checkEnd } from './panel-spacing';
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
@@ -74,6 +75,8 @@ test('archive stays in the Sessions header and archived selections obey the list
       .locator('.panel-heading')
       .getByRole('button', { name: 'Archive selected session…', exact: true }),
   ).toBeVisible();
+  await checkEnd(panel.locator('.panel-content'), 'sessions-end');
+  await checkEnd(page.locator('.inspector-window .panel-content'), 'inspector-end');
   const before = await archive.boundingBox();
   await panel.locator('.panel-content').evaluate((el) => {
     el.scrollTop = el.scrollHeight;

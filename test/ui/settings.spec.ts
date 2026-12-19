@@ -1,3 +1,4 @@
+import { checkEnd } from './panel-spacing';
 import { test, expect } from '@playwright/test';
 
 // One Settings dialog: grouped sections, search, keyboard movement, and D2 editor hand-off that
@@ -93,6 +94,7 @@ test('settings are grouped and searchable, and Open in editor uses the chosen ed
   await expect(
     dialog.getByRole('heading', { name: 'Desktop notifications', level: 3 }),
   ).toBeVisible();
+  await checkEnd(dialog.locator('.settings-section'), 'settings-end');
   await search.fill('zzz');
   await expect(nav.getByText('No settings match.')).toBeVisible();
   await search.fill('');

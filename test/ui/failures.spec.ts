@@ -1,6 +1,38 @@
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect } from '@playwright/test';
 
+test('manual reconnect cancels the pending outage delay and resumes status reads', async ({
+  page,
+}) => {
+  let reads = 0;
+  let offline = false;
+  const status = { pid: 1, version: 'a', sessions: [], commands: [], features: [] };
+  await page.exposeFunction('recoveryBridge', async (command: string, args: any) => {
+    if (command === 'connect_supervisor' || args?.operation === 'status') {
+      if (offline) throw Error('Temporary outage');
+      if (args?.operation === 'status') reads++;
+      return status;
+    }
+    if (args?.operation === 'presentation/get') return { revision: 0, value: {} };
+    return {};
+  });
+  await page.addInitScript(() => {
+    (window as any).__TAURI_INTERNALS__ = {
+      invoke: (command: string, args: any) => (window as any).recoveryBridge(command, args),
+    };
+  });
+  await page.goto('/');
+  await expect.poll(() => reads).toBeGreaterThan(0);
+  offline = true;
+  const banner = page.getByRole('alert').filter({ hasText: 'restore the workspace' });
+  await expect(banner).toBeVisible({ timeout: 9000 });
+  offline = false;
+  const before = reads;
+  await banner.getByRole('button', { name: 'Try again' }).click();
+  await expect(banner).toHaveCount(0);
+  await expect.poll(() => reads, { timeout: 1800 }).toBeGreaterThan(before);
+});
+
 // R7/R13: a failed task says what happened and what to do, with Muse's own wording kept
 // under Details rather than as the headline.
 test('a task that could not reach the model says to check the connection', async ({ page }) => {
@@ -65,7 +97,7 @@ test('a task that could not reach the model says to check the connection', async
     };
   });
   await page.goto('/');
-  const failure = page.getByRole('region', { name: 'Native task failure' });
+  const failure = page.getByRole('region', { name: 'Task failure' });
   await expect(failure.getByText('Muse could not reach the model')).toBeVisible();
   await expect(failure).toContainText('Check your internet connection');
   await expect(failure.getByText(/transport error/)).toBeHidden();

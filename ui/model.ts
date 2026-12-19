@@ -1,5 +1,12 @@
 import type { NotificationListener } from '@muse-code/sdk';
 import type { SessionRow, Task, Prefs, Status } from './types';
+export function restoring(s: SessionRow) {
+  return (
+    s.lifecycle === 'starting' ||
+    s.lifecycle === 'recovering' ||
+    (s.lifecycle === 'interrupted' && s.durability === 'durable' && (s.attempts ?? 0) < 2)
+  );
+}
 export function desktopToolApproval(
   value: Status['sessions'][number]['state']['approvals'][number],
 ) {
@@ -100,6 +107,20 @@ export function attention(status: Status, prefs: Prefs) {
     const target = (turnId?: string) => nodes.find((t) => t.turnId === turnId)?.id ?? nodes[0]?.id;
     return [
       ...(session.interruptions ?? [])
+        .filter((i) => {
+          if (!i.transportOnly) return true;
+          if (!session.state.current || restoring(session)) return false;
+          if (
+            i.pendingDecision &&
+            !session.state.approvals?.length &&
+            !session.state.userInputs?.length
+          )
+            return true;
+          if (!i.activeTurnId || session.state.activeTurnId === i.activeTurnId) return false;
+          return !session.state.turns?.some(
+            (t) => t.turnId === i.activeTurnId && t.terminal === 'completed',
+          );
+        })
         .filter(
           (i) =>
             !prefs.acknowledgedInterruptions?.includes(
@@ -112,9 +133,15 @@ export function attention(status: Status, prefs: Prefs) {
           target: target(),
           kind: 'interruption',
           historical: true,
-          label: 'Runtime interruption: ' + i.kind,
+          label: i.transportOnly
+            ? 'Review interrupted work'
+            : i.kind === 'crash'
+              ? 'Session stopped unexpectedly'
+              : i.kind === 'supervisorRestart'
+                ? 'Work paused during a restart'
+                : 'Session interrupted',
         })),
-      ...(!session.state.current || session.lifecycle === 'interrupted'
+      ...(!restoring(session) && (!session.state.current || session.lifecycle === 'interrupted')
         ? [
             {
               id: `${session.id}:offline`,
@@ -707,7 +734,7 @@ export function skillRequest(
         ? `Muse is loading it${from}`
         : `Muse reported that loading it ended as ${String(read.status)}`
     : !context.reported
-      ? 'This Muse host does not report skill loading'
+      ? 'Muse hasn’t reported which skills were used'
       : !context.settled
         ? 'Not reported as loaded yet'
         : 'Muse did not report loading it; that does not show whether it ran';
@@ -730,7 +757,7 @@ export function taskFailure(
     return {
       title: 'Command access was denied',
       action:
-        'Check Session permissions and the native error details. Approving a command does not grant missing sandbox capabilities. Do not switch runtimes or runners to hide the denial.',
+        'Review the permission error and check which folders or tools this task needs. Approving a command cannot override sandbox restrictions.',
     };
   const transport =
     /transport error|error sending request|connection (refused|reset)|timed out|dns/i.test(
@@ -910,7 +937,7 @@ const attentionRank: Record<string, number> = {
 
 /**
  * Attention in the order to handle it: decisions and questions that block Muse first, then
- * failures, interruptions and completed work to inspect. Runtime history is not included.
+ * failures, interruptions and completed work to inspect. Past interruptions is not included.
  */
 export function attentionOrder<T extends AttentionItem>(queue: T[]) {
   return (

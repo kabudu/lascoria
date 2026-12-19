@@ -63,7 +63,7 @@ impl Dedicated {
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
-            .context("Start Node SDK worker")?;
+            .context("Could not start Muse")?;
         let stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
         let mut stderr_pipe = child.stderr.take().unwrap();
@@ -155,9 +155,9 @@ impl Dedicated {
                 worker.ready = ready;
                 Ok(worker)
             }
-            outcome => {
+            _ => {
                 worker.stop().await;
-                bail!("SDK worker handshake failed: {outcome:?}");
+                bail!("Lascoria couldn’t connect to Muse. Check your Muse Code installation");
             }
         }
     }
@@ -193,7 +193,7 @@ impl Dedicated {
             Ok(result) => result,
             Err(_) => {
                 self.stop().await;
-                bail!("SDK worker timed out; outcome unknown");
+                bail!("Muse timed out. Check the session before repeating this action");
             }
         }
     }

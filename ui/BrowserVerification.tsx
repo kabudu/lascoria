@@ -196,8 +196,8 @@ export function BrowserVerification({
         <>
           {unavailable ? (
             <p>
-              This Muse host does not offer Computer Use for this session. You can open the preview
-              yourself and record the result against a saved revision.
+              Computer Use is unavailable in this session. You can open the preview yourself and
+              record the result against a saved revision.
             </p>
           ) : manualPreview ? (
             <p>Open the preview yourself and record the result against a saved revision.</p>

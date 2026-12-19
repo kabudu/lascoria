@@ -30,6 +30,7 @@ mod search;
 mod session_names;
 mod staging;
 mod storage_cleanup;
+mod studio;
 mod support;
 mod unsaved;
 mod usage;
@@ -39,6 +40,7 @@ mod workspace;
 /// Capabilities this supervisor offers the desktop app, reported in every status snapshot.
 const FEATURES: &[&str] = &[
     "architecture",
+    "livingStudio",
     "creativeWorkspace",
     "livingWorkspace",
     "storageCleanup",
@@ -113,6 +115,7 @@ use worker::{Broker, SharedDb, Worker};
 struct Lane {
     actor: Arc<tokio::sync::Mutex<Actor>>,
     admission: Arc<Semaphore>,
+    terminal: Arc<tokio::sync::Mutex<()>>,
     tail: Arc<Mutex<Option<oneshot::Receiver<()>>>>,
 }
 impl Lane {
@@ -120,6 +123,7 @@ impl Lane {
         Self {
             actor: Arc::new(tokio::sync::Mutex::new(actor)),
             admission: Arc::new(Semaphore::new(4)),
+            terminal: Arc::new(tokio::sync::Mutex::new(())),
             tail: Arc::new(Mutex::new(None)),
         }
     }
@@ -148,7 +152,12 @@ impl Actor {
             .unwrap()
             .put("sessions", row["id"].as_str().unwrap(), row)
     }
-    async fn launch(&mut self, row: &mut Value, trust_workspace: bool) -> Result<()> {
+    async fn launch(
+        &mut self,
+        row: &mut Value,
+        trust_workspace: bool,
+        computer_use: bool,
+    ) -> Result<()> {
         projects::check_session(row).await?;
         let id = row["id"].as_str().unwrap().to_string();
         // Persist the intended budget, then retain interruption facts written during old-worker drain.
@@ -165,6 +174,10 @@ impl Actor {
         row["state"]["current"] = json!(false);
         row["state"]["relayToolsAvailable"] = json!(false);
         self.save(row)?;
+        if generation > 1 {
+            studio::runtime::stop_session(&id).await;
+        }
+        studio::release_session(&id)?;
         let worker = Worker::spawn(
             &self.node,
             &self.script,
@@ -174,10 +187,11 @@ impl Actor {
             &self.broker,
             worker::HostOptions {
                 trust_workspace,
-                computer_use: cfg!(target_os = "macos") && row["browserComputerUseEnabled"] == true,
+                computer_use: cfg!(target_os = "macos") && computer_use,
             },
         )
-        .await?;
+        .await
+        .inspect_err(|_| relay_identity::revoke(&id, generation))?;
         {
             let db = self.db.lock().unwrap();
             *row = db
@@ -249,8 +263,14 @@ impl Actor {
         session: &str,
         wire: Option<Value>,
     ) -> Result<Value> {
+        let admission = if operation == "turn" {
+            Some(studio::ADMISSION.lock().await)
+        } else {
+            None
+        };
         if operation == "turn" {
             let row = self.row(session)?;
+            studio::check_turn(&row)?;
             if row["state"]["relayWorkspaceTrusted"] == true {
                 workspace::check_trusted_root(&row)?;
             }
@@ -271,10 +291,11 @@ impl Actor {
             db.journal_admits()?;
             db.put("commands", id, &command)?; // synchronous=FULL: durable before dispatch
         }
+        drop(admission);
         let worker = self
             .workers
             .get_mut(session)
-            .context("SDK worker unavailable")?;
+            .context("Muse is unavailable for this session")?;
         let response = worker
             .call(json!({"id":wire_id,"commandId":wire_id,"operation":operation,"params":wire.unwrap_or(params)}))
             .await;
@@ -353,6 +374,7 @@ impl Actor {
         row["lifecycle"] = json!("interrupted");
         row["state"]["current"] = json!(false);
         row["recoveryError"] = json!(error.to_string());
+        row["retryAfter"] = json!(db::now_ms() + 1500);
         db.put("sessions", session, &row)
     }
     async fn recover(
@@ -370,57 +392,84 @@ impl Actor {
             row["attempts"].as_u64().unwrap_or(0) < 2,
             "Recovery retry limit reached; explicit resume required"
         );
-        if let Some(enabled) = request
+        let computer_use = request
             .as_ref()
             .and_then(|(_, params)| params["computerUse"].as_bool())
-        {
-            row["browserComputerUseEnabled"] = json!(enabled);
+            .unwrap_or(row["browserComputerUseEnabled"] == true);
+        // Revocation must survive even a failed resume. Enabling takes effect
+        // durably only once the new host confirms its current projection.
+        if !computer_use {
+            row["browserComputerUseEnabled"] = json!(false);
         }
+        let now = db::now_ms() as u64;
+        let mut times: Vec<u64> = row["recentReconnects"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_u64)
+            .filter(|t| *t <= now && now - *t < 60_000)
+            .take(4)
+            .collect();
+        if request.is_some() {
+            times.clear();
+        }
+        if times.len() >= 4 {
+            row["attempts"] = json!(2);
+            self.save(&row)?;
+            bail!("The session keeps stopping. Check Muse before trying again");
+        }
+        times.push(now);
+        row["recentReconnects"] = json!(times);
         row["attempts"] = json!(row["attempts"].as_u64().unwrap_or(0) + 1);
-        self.launch(&mut row, trust_workspace).await?;
-        if row["durability"] != "durable" {
-            if let Some(mut worker) = self.workers.remove(id) {
-                worker.stop().await;
+        // Charge failures that happen before a replacement worker even starts.
+        self.save(&row)?;
+        let result = async {
+            self.launch(&mut row, trust_workspace, computer_use).await?;
+            if row["durability"] != "durable" {
+                bail!("Replacement host is not durable");
             }
-            bail!("Replacement host is not durable");
+            let (recovery_id, params) = request
+                .map(|(request_id, params)| (request_id.to_owned(), params))
+                .unwrap_or_else(|| {
+                    (
+                        format!("recovery_{}", Uuid::new_v4()),
+                        json!({"sessionId":id}),
+                    )
+                });
+            let command = self
+                .dispatch(&recovery_id, "resume", params, id, None)
+                .await?;
+            if command["status"] == "rejected" || command["status"] == "outcomeUnknown" {
+                bail!("Resume failed: {}", command["error"]);
+            }
+            let current = {
+                let db = self.db.lock().unwrap();
+                let mut row = db
+                    .get("sessions", id)?
+                    .context("Recovery session disappeared")?;
+                let current = row["state"]["current"] == true;
+                if current {
+                    row["lifecycle"] = json!("connected");
+                    row["browserComputerUseEnabled"] = json!(computer_use);
+                    row["recoveryError"] = Value::Null;
+                    row["retryAfter"] = json!(0);
+                    row["attempts"] = json!(0);
+                    db.put("sessions", id, &row)?;
+                }
+                current
+            };
+            if !current {
+                bail!("Recovery did not converge to current state");
+            }
+            Ok(command)
         }
-        let (recovery_id, params) = request
-            .map(|(request_id, params)| (request_id.to_owned(), params))
-            .unwrap_or_else(|| {
-                (
-                    format!("recovery_{}", Uuid::new_v4()),
-                    json!({"sessionId":id}),
-                )
-            });
-        let command = self
-            .dispatch(&recovery_id, "resume", params, id, None)
-            .await?;
-        if command["status"] == "rejected" || command["status"] == "outcomeUnknown" {
-            if let Some(mut worker) = self.workers.remove(id) {
-                worker.stop().await;
-            }
-            bail!("Resume failed: {}", command["error"]);
+        .await;
+        if result.is_err()
+            && let Some(mut worker) = self.workers.remove(id)
+        {
+            worker.stop().await;
         }
-        let current = {
-            let db = self.db.lock().unwrap();
-            let mut row = db
-                .get("sessions", id)?
-                .context("Recovery session disappeared")?;
-            let current = row["state"]["current"] == true;
-            if current {
-                row["lifecycle"] = json!("connected");
-                row["recoveryError"] = Value::Null;
-                db.put("sessions", id, &row)?;
-            }
-            current
-        };
-        if !current {
-            if let Some(mut worker) = self.workers.remove(id) {
-                worker.stop().await;
-            }
-            bail!("Recovery did not converge to current state");
-        }
-        Ok(command)
+        result
     }
     async fn recovery_tick(&mut self) -> Result<()> {
         let Some(target) = self.target.as_deref() else {
@@ -433,11 +482,7 @@ impl Actor {
         {
             let id = row["id"].as_str().unwrap();
             if let Err(error) = self.recover(id, None, false).await {
-                let mut row = self.row(id)?;
-                row["lifecycle"] = json!("interrupted");
-                row["recoveryError"] = json!(error.to_string());
-                row["state"]["current"] = json!(false);
-                self.save(&row)?;
+                self.record_recovery_failure(id, &error)?;
             }
         }
         Ok(())
@@ -456,6 +501,15 @@ impl Actor {
         }
         let mut params = request.get("params").cloned().unwrap_or_else(|| json!({}));
         ensure!(params.is_object(), "Params must be an object");
+        if operation == "studio/insert" {
+            return studio::assets::insert(&self.db, &params).await;
+        }
+        if operation == "studio/runtime" {
+            return studio::runtime::handle(&self.db, &params).await;
+        }
+        if operation == "studio/edit" {
+            return studio::handle(&self.db, &params).await;
+        }
         let mut alternative_base = None;
         let mut alternative_check = false;
         if operation.starts_with("mission/") {
@@ -814,6 +868,27 @@ impl Actor {
             } else {
                 None
             };
+            let admission = if matches!(
+                operation,
+                "workspace/run"
+                    | "workspace/commit"
+                    | "workspace/discard"
+                    | "workspace/baseApply"
+                    | "workspace/baseAbort"
+                    | "workspace/baseFinish"
+            ) {
+                let lock = studio::ADMISSION.lock().await;
+                studio::check_turn(&row)?;
+                Some(lock)
+            } else {
+                None
+            };
+            let _change = if admission.is_some() {
+                Some(studio::reserve_change(&row)?)
+            } else {
+                None
+            };
+            drop(admission);
             if let Some(previous) = workspace::begin(&self.db, id, operation, &params, session)? {
                 return Ok(previous);
             }
@@ -858,6 +933,8 @@ impl Actor {
                 // Validate the exact content before stopping the worker, then check again before removal.
                 workspace::confirm_discard(&row, &params).await?;
             }
+            studio::runtime::stop_session(session).await;
+            studio::release_session(session)?;
             if let Some(mut worker) = self.workers.remove(session) {
                 worker.stop().await;
             }
@@ -1181,7 +1258,7 @@ impl Actor {
                 row["projectContextReceipt"] = json!({"requestId":id,"status":"requested"});
             }
             self.save(&row)?;
-            if let Err(error) = self.launch(&mut row, false).await {
+            if let Err(error) = self.launch(&mut row, false, false).await {
                 row["lifecycle"] = json!("failed");
                 row["recoveryError"] = json!(error.to_string());
                 self.save(&row)?;
@@ -1481,7 +1558,7 @@ impl Actor {
             let worker = self
                 .workers
                 .get_mut(session)
-                .context("SDK worker unavailable")?;
+                .context("Muse is unavailable for this session")?;
             let id = Uuid::now_v7().to_string();
             let response = worker
                 .call(json!({"id":id,"commandId":id,"operation":"mediaUpload","params":{"sessionId":session,"path":video["path"],"sha256":video["sha256"],"bytes":bytes,"mediaType":video["mediaType"],"uploadId":video["uploadId"],"chunkIndex":index,"chunkCount":count,"chunkBytes":attachments::VIDEO_CHUNK_BYTES}}))
@@ -1561,6 +1638,9 @@ async fn connection(
             peer_class,
             request["operation"].as_str().context("Operation required")?,
         )?;
+        if request["operation"].as_str().is_some_and(|op| op.starts_with("studio/")) {
+            ensure!(!enforced || peer_class == peer::Peer::Desktop, "Studio requires the desktop app");
+        }
         if peer_class == peer::Peer::RelayHelper && enforced {
             // Every helper operation names the helper's own session (relay_mcp sets it from
             // argv); bind that session to the Muse host Lascoria started for it.
@@ -1812,7 +1892,7 @@ async fn connection(
                 delivered: delivered_rx,
                 enqueued: Instant::now(),
             })
-            .context("Supervisor request queue full")?;
+            .context("Lascoria is busy. Try again in a moment")?;
         timeout(Duration::from_secs(60), rx).await??
     }
     .await;
@@ -1835,6 +1915,9 @@ async fn connection(
 }
 
 fn main() -> Result<()> {
+    // A terminal helper must never write to the desktop startup report.
+    #[cfg(windows)]
+    lascoria_runtime::process::workspace_helper()?;
     let args: Vec<_> = std::env::args().collect();
     if args.get(1).is_some_and(|arg| arg == "--relay-mcp") {
         ensure!(
@@ -1869,8 +1952,6 @@ fn main() -> Result<()> {
 
 #[tokio::main]
 async fn supervisor_main() -> Result<()> {
-    #[cfg(windows)]
-    lascoria_runtime::process::workspace_helper()?;
     let directory = lascoria_runtime::state_dir();
     lascoria_runtime::platform::private_dir(&directory)?;
     let lock = lascoria_runtime::platform::private_file(&directory.join("owner.lock"), false)?;
@@ -1913,8 +1994,6 @@ async fn supervisor_main() -> Result<()> {
                 continue;
             }
             let id = row["id"].as_str().unwrap().to_string();
-            row["attempts"] = json!(0);
-            db.put("sessions", &id, &row)?;
             db.interrupt(
                 &id,
                 row["generation"].as_u64().unwrap(),
@@ -1987,11 +2066,13 @@ async fn supervisor_main() -> Result<()> {
     }
     // Includes work whose IPC client has disconnected. No unbounded detached tasks.
     let work_permits = Arc::new(Semaphore::new(16));
+    let searches = Arc::new(Semaphore::new(1));
     let mut tasks = JoinSet::new();
     let mut in_flight = std::collections::HashSet::new();
     let term = lascoria_runtime::platform::terminate_signal();
     tokio::pin!(term);
     let mut tick = interval(Duration::from_secs(1));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     println!("{}", json!({"pid":std::process::id(),"socket":socket_path}));
     let metrics = Arc::new(Mutex::new(metrics::Metrics::new()));
     let accept_metrics = metrics.clone();
@@ -2035,7 +2116,10 @@ async fn supervisor_main() -> Result<()> {
             _ = tick.tick() => {
                 if !account_ready.load(std::sync::atomic::Ordering::SeqCst) { continue; }
                 let candidates: Vec<_> = {
-                    let ids = db.lock().unwrap().recoverable_session_ids()?;
+                    let Ok(ids) = db.lock().unwrap().recoverable_session_ids() else {
+                        // A failed maintenance read must not tear down healthy hosts.
+                        continue;
+                    };
                     let lanes = lanes.lock().unwrap();
                     ids.iter().filter_map(|id| lanes.get(id).cloned()).collect()
                 };
@@ -2070,6 +2154,7 @@ async fn supervisor_main() -> Result<()> {
                             if let Ok(Some(id)) = done { in_flight.remove(&id); }
                         }
                         account_ready.store(false, std::sync::atomic::Ordering::SeqCst);
+                        studio::runtime::stop_all().await;
                         let actors: Vec<_> = lanes.lock().unwrap().values().cloned().collect();
                         let mut stopping = JoinSet::new();
                         for lane in actors { stopping.spawn(async move { lane.actor.lock().await.stop().await; }); }
@@ -2110,11 +2195,11 @@ async fn supervisor_main() -> Result<()> {
                     continue;
                 }
                 let Ok(permit) = work_permits.clone().try_acquire_owned() else {
-                    let _ = call.response.send(Err(anyhow::anyhow!("Supervisor work limit reached")));
+                    let _ = call.response.send(Err(anyhow::anyhow!("Lascoria is busy. Try again in a moment")));
                     continue;
                 };
                 if tasks.len() >= 16 {
-                    let _ = call.response.send(Err(anyhow::anyhow!("Supervisor work limit reached")));
+                    let _ = call.response.send(Err(anyhow::anyhow!("Lascoria is busy. Try again in a moment")));
                     continue;
                 }
                 if let Some(id) = &id { in_flight.insert(id.clone()); }
@@ -2129,6 +2214,47 @@ async fn supervisor_main() -> Result<()> {
                     };
                     lane
                 } else { global.clone() };
+                // Read-only searches verify generation and notebook state after ranking.
+                // Keep slow scans out of the terminal/input queue, but drain them for logout.
+                if call.request["operation"] == "studio/recall" {
+                    let db = db.clone();
+                    let slot = searches.clone().try_acquire_owned();
+                    tasks.spawn(async move {
+                        let _permit = permit;
+                        let result = match slot {
+                            Ok(_slot) => timeout(Duration::from_secs(15), architecture::recall(&db, &call.request["params"])).await
+                                .unwrap_or_else(|_| Err(anyhow::anyhow!("Search timed out. Try again."))),
+                            Err(_) => Err(anyhow::anyhow!("Another search is running. Try again in a moment.")),
+                        };
+                        let _ = call.response.send(result);
+                        id
+                    });
+                    continue;
+                }
+                // Keep control of an existing shell while a host or Git operation is busy.
+                // Launch, save, release and insertion stay ordered with session mutations.
+                let action = call.request["params"]["action"].as_str();
+                let terminal = call.request["operation"] == "studio/runtime"
+                    && matches!(action, Some("read" | "input" | "stop" | "resize" | "resources"));
+                let reading = call.request["operation"] == "studio/edit" && matches!(action, Some("open" | "check"));
+                if terminal || reading {
+                    let db = db.clone();
+                    tasks.spawn(async move {
+                        let _permit = permit;
+                        let params = &call.request["params"];
+                        let result = if terminal {
+                            let _io = lane.terminal.lock().await;
+                            if call.response.is_closed() { return id; }
+                            studio::runtime::handle(&db, params).await
+                        } else {
+                            timeout(Duration::from_secs(12),studio::handle(&db, params)).await
+                                .unwrap_or_else(|_|Err(anyhow::anyhow!("File read timed out")))
+                        };
+                        let _ = call.response.send(result);
+                        id
+                    });
+                    continue;
+                }
                 let Ok(lane_permit) = lane.admission.clone().try_acquire_owned() else {
                     if let Some(id) = &id { in_flight.remove(id); }
                     let _ = call.response.send(Err(anyhow::anyhow!("Session request queue full")));
@@ -2185,6 +2311,7 @@ async fn supervisor_main() -> Result<()> {
             eprintln!("Drain session task: {error}");
         }
     }
+    studio::runtime::stop_all().await;
     let actors: Vec<_> = lanes.lock().unwrap().values().cloned().collect();
     for lane in actors {
         lane.actor.lock().await.stop().await;

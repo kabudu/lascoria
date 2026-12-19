@@ -1,3 +1,4 @@
+import { checkEnd } from './panel-spacing';
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 for (const width of [1440, 480, 850]) {
@@ -130,6 +131,7 @@ for (const width of [1440, 480, 850]) {
     await expect(view.getByText('Waits for Accounts API')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Close dialog' })).toBeInViewport({ ratio: 1 });
     await expect(view.locator('.ov-next')).toBeInViewport({ ratio: 1 });
+    await checkEnd(page.locator('.overview-dialog .overview'), 'overview-end');
     await page.screenshot({ path: info.outputPath('overview.png') });
     expect(
       await page.locator('.overview-dialog').evaluate((el) => el.scrollWidth - el.clientWidth),

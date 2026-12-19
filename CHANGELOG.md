@@ -4,6 +4,10 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+- Open Studio from a task to edit files, run local scripts, inspect a preview and compare changes.
+- Search across source, project decisions and recent messages. Review the exact context to include in a Muse draft.
+- Recover background connections quietly and keep interrupted work visible.
+
 ## 0.14.0 - 2026-12-18
 
 - Create images and short videos with a Muse subscription, animate a still or continue a clip.

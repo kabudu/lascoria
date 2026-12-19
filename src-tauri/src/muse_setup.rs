@@ -71,29 +71,29 @@ async fn output(mut command: Command, seconds: u64) -> Result<Vec<u8>, String> {
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|_| "Could not launch the runtime")?;
+        .map_err(|_| "Could not start the check")?;
     let mut stdout = child.stdout.take().unwrap().take(8193);
     timeout(Duration::from_secs(seconds), async {
         let mut bytes = Vec::new();
         stdout
             .read_to_end(&mut bytes)
             .await
-            .map_err(|_| "Could not read runtime version")?;
+            .map_err(|_| "Could not read the result")?;
         if bytes.len() > 8192 {
-            return Err("Runtime response exceeds its limit");
+            return Err("The result was too large");
         }
         if !child
             .wait()
             .await
-            .map_err(|_| "Could not reap runtime")?
+            .map_err(|_| "Could not confirm that the check finished")?
             .success()
         {
-            return Err("Runtime compatibility check failed");
+            return Err("The check failed");
         }
         Ok(bytes)
     })
     .await
-    .map_err(|_| "Runtime check timed out".to_string())?
+    .map_err(|_| "The check timed out".to_string())?
     .map_err(str::to_owned)
 }
 async fn probe(app: &tauri::AppHandle, path: &Path) -> Result<(), String> {
@@ -129,7 +129,7 @@ async fn probe(app: &tauri::AppHandle, path: &Path) -> Result<(), String> {
         .env_remove("META_API_KEY")
         .env_remove("MUSE_AUTH_PATH");
     output(check, 20).await.map_err(|e| {
-        format!("Muse protocol check: {e}. Check your system security notifications and retry")
+        format!("Muse compatibility check: {e}. Check your system security notifications and retry")
     })?;
     Ok(())
 }
@@ -157,7 +157,7 @@ async fn persist(path: &Path, managed: bool) -> Result<(), String> {
     }
     .await;
     let _ = tokio::fs::remove_file(staging).await;
-    result.map_err(|_| "Could not save runtime choice".to_owned())
+    result.map_err(|_| "Could not save the Muse Code location".to_owned())
 }
 #[tauri::command]
 pub async fn runtime_status(
@@ -231,7 +231,7 @@ pub async fn runtime_select(
         return Err("Choose an absolute Muse executable path".into());
     }
     let path = native(PathBuf::from(path))
-        .ok_or("Choose a native Muse executable, not an installer or shell script")?;
+        .ok_or("Choose the Muse Code program itself. Installers and scripts won’t work here")?;
     probe(&app, &path).await?;
     persist(&path, false).await?;
     Ok(

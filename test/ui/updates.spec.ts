@@ -44,10 +44,12 @@ test('updates are checked, downloaded and installed only on request, with a safe
     lastError: null,
   };
   let stopped = false;
+  let restartsDuringInstall = 0;
   let downloads = 0;
   let installs = 0;
   await page.exposeFunction('updatesBridge', async (command: string, args: any) => {
     if (command === 'connect_supervisor') {
+      if (stopped) restartsDuringInstall++;
       stopped = false;
       return status;
     }
@@ -97,6 +99,8 @@ test('updates are checked, downloaded and installed only on request, with a safe
           : status;
       case 'stop':
         stopped = true;
+        // A slow stop acknowledgement spans two failed polls and the automatic retry.
+        await new Promise((resolve) => setTimeout(resolve, 2200));
         return { stopping: true, sessions: ['session-a'] };
       case 'presentation/get':
         return { revision: 0, value: { sessionId: 'session-a', updates: { automatic: false } } };
@@ -159,6 +163,7 @@ test('updates are checked, downloaded and installed only on request, with a safe
   await panel.getByRole('button', { name: 'Install and restart…' }).click();
   await confirm.getByRole('button', { name: 'Pause work, install and restart' }).click();
   await expect.poll(() => installs).toBe(2);
+  expect(restartsDuringInstall).toBe(0);
   expect(calls.filter((call) => call === 'stop')).toHaveLength(1);
   expect(calls.indexOf('presentation/save')).toBeLessThan(calls.indexOf('stop'));
   // Work was paused and the service stopped before installing.

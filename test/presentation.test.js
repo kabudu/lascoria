@@ -70,7 +70,7 @@ test('recovered interruptions remain in attention until acknowledged without cha
   };
   const status = { sessions: [row], commands: [], pid: 1 };
   const entry = attention(status, {}).find((entry) => entry.kind === 'interruption');
-  assert.equal(entry.label, 'Runtime interruption: crash');
+  assert.equal(entry.label, 'Session stopped unexpectedly');
   assert.equal(entry.historical, true);
   const offline = attention(
     { ...status, sessions: [{ ...row, state: { ...row.state, current: false } }] },
@@ -586,7 +586,7 @@ test('a requested skill is shown apart from what Muse reported about loading it'
   );
   assert.equal(
     skillRequest(ask, [], { reported: false, settled: true }).observed,
-    'This Muse host does not report skill loading',
+    'Muse hasn’t reported which skills were used',
   );
   // Missing native turn identities must not associate unrelated historical items.
   assert.equal(

@@ -10,8 +10,8 @@ dialog.overview-dialog[open] {
 .overview-dialog .overview {
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 5px;
-  margin: -5px;
+  padding: 8px 8px 18px;
+  margin: -8px;
   scroll-padding: 10px;
 }
 .overview,

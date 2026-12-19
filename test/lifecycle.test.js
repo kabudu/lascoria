@@ -254,7 +254,12 @@ test(
         (exit) => exit.kind === 'crash' && exit.exitSignal === 'SIGKILL',
       ),
     );
-    assert.ok(state.commands.some((c) => c.id === 'crash-turn'));
+    assert.equal(
+      state.sessions[0].attempts,
+      0,
+      'a successful recovery clears the consecutive failure count',
+    );
+    assert.equal(state.commands.filter((c) => c.id === 'crash-turn').length, 1);
     const before = state.sessions[0].state.items;
     await exit(daemon);
     daemon = boot();

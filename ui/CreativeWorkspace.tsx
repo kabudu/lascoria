@@ -1,3 +1,4 @@
+import { useVideoUrl } from './useVideoUrl';
 import { useMemo, useEffect, useRef, useState } from 'react';
 import { request } from './api';
 import type { SessionRow } from './types';
@@ -44,33 +45,7 @@ function Media({ asset, ready }: { asset: Preview; ready: (ok: boolean) => void 
     [asset],
   );
   const [clip, setClip] = useState('MP4');
-  const [url, setUrl] = useState('');
-  useEffect(() => {
-    if (!asset.mime.startsWith('video/')) return;
-    let closed = false;
-    let src = '';
-    async function decode() {
-      const parts: BlobPart[] = [];
-      for (let offset = 0; offset < asset.data.length; offset += 262144) {
-        if (closed) return;
-        const base = atob(asset.data.slice(offset, offset + 262144));
-        const bytes = new Uint8Array(base.length);
-        for (let i = 0; i < base.length; i++) bytes[i] = base.charCodeAt(i);
-        parts.push(bytes);
-        if (offset % 1048576 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
-      }
-      if (closed) return;
-      src = URL.createObjectURL(new Blob(parts, { type: asset.mime }));
-      setUrl(src);
-    }
-    void decode().catch(() => {
-      if (!closed) ready(false);
-    });
-    return () => {
-      closed = true;
-      if (src) URL.revokeObjectURL(src);
-    };
-  }, [asset]);
+  const url = useVideoUrl(asset, () => ready(false));
   return (
     <>
       {asset.mime.startsWith('video/') ? (
