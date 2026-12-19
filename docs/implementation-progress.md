@@ -2,7 +2,7 @@
 
 Started 15 October 2026 from `2253fd4`; reconciled 4 November after v0.1.9. Scope, acceptance criteria and the current status summary are in [release readiness](release-readiness.md#status-summary-4-november). **Implemented** and **verified** are separate; whole release gates stay unchecked until every acceptance item has evidence. The source has been public since 21 October and versioned binaries since v0.1.2; a published release does not close an open gate. Dated sections below record the state on their date.
 
-## Living Studio, v0.15.0 in development
+## Living Studio, v0.15.0
 
 The [running checklist](living-studio.md) covers task-focused editing, local previews, supervised terminals, creative assets, transparent recovery and opt-in Mnemara context. Controlled tests run separately from live acceptance.
 
