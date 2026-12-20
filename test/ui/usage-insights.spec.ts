@@ -76,7 +76,7 @@ test('explore usage, select custom dates, inspect outcomes and manage retention'
   };
   let rows = Array.from({ length: 63 }, (_, i) =>
     ['model', 'tool', 'task', 'image', 'video', 'approval', 'retry', 'delegate'].map((kind, j) => ({
-      at: day(now, -i - 1) + 43200000 + j,
+      at: day(now, -i - 1) + (kind === 'model' ? 300000 : 43200000) + j,
       kind,
       session: 's' + (1 + (i % 3)),
       project: i % 3 === 2 ? null : 'proj',
@@ -157,23 +157,53 @@ test('explore usage, select custom dates, inspect outcomes and manage retention'
     ['light', 1280],
     ['dark', 820],
     ['light', 390],
+    ['dark', 390],
+    ['light', 820],
+    ['dark', 1280],
   ] as const) {
     await page.setViewportSize({ width, height: 900 });
     await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
-    await shot('overview-' + width);
+    const size = width + '-' + theme;
+    await shot('overview-' + size);
     await click('Last 30 days');
     await expect(dialog.locator('.u-calendar')).toBeVisible();
-    await shot('calendar-' + width);
+    await shot('calendar-' + size);
     await page.keyboard.press('Escape');
     await expect(dialog.locator('.u-calendar')).toBeHidden();
     await click('Efficiency');
-    await shot('efficiency-' + width);
+    await shot('efficiency-' + size);
+    await expect(dialog.locator('.u-heat button')).toHaveCount(30);
+    await expect(dialog.locator('.u-heat button').last()).toHaveText(
+      String(new Date(now).getDate()),
+    );
     await click('Explore');
-    await shot('map-' + width);
+    await shot('map-' + size);
     await click('History');
-    await shot('history-' + width);
+    await shot('history-' + size);
+    await dialog.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect(dialog).not.toHaveAttribute('data-more', '');
+    await expect(dialog.locator('footer button')).toBeInViewport({ ratio: 1 });
+    expect(
+      await dialog.evaluate(
+        (el) =>
+          el.getBoundingClientRect().bottom -
+          el.querySelector('footer')!.getBoundingClientRect().bottom,
+      ),
+    ).toBeGreaterThan(24);
+    await shot('footer-' + size);
+    await dialog.evaluate((el) => (el.scrollTop = 0));
     await click('Overview');
   }
+  await click('Efficiency');
+  const cells = dialog.locator('.u-heat button');
+  await expect(dialog.locator('.u-heat button[tabindex="0"]')).toHaveCount(1);
+  await cells.first().press('ArrowDown');
+  await expect(cells.nth(7)).toBeFocused();
+  await cells.nth(7).press('End');
+  await expect(cells.last()).toBeFocused();
+  await click('Overview');
+  await dialog.locator('.u-bars button').first().press('ArrowRight');
+  await expect(dialog.locator('.u-bars button').nth(1)).toBeFocused();
   await page.setViewportSize({ width: 1300, height: 980 });
   expect((await new AxeBuilder({ page }).include('.u-dialog').analyze()).violations).toEqual([]);
   await click('Last 30 days');
@@ -206,6 +236,18 @@ test('explore usage, select custom dates, inspect outcomes and manage retention'
   await expect(dialog).toBeHidden();
   await page.getByRole('button', { name: 'Open command palette' }).click();
   await page.getByText('/insights · Usage insights').click();
+  await click('Last 30 days');
+  await click('Yesterday');
+  await click('Apply dates');
+  await dialog.locator('.u-bars button').first().click();
+  await click('Overview');
+  await expect(dialog.getByLabel('Group by').locator('option')).toHaveCount(1);
+  await click('Media');
+  await click('Explore');
+  await expect(dialog.locator('.u-map')).toHaveCount(0);
+  await expect(dialog.getByText(/No media recorded/)).toBeVisible();
+  await click('‹ Back');
+  await click('‹ Back');
   await click('Tools');
   await expect(dialog.locator('.u-total')).toHaveText('29');
   await click('Media');

@@ -309,7 +309,7 @@ pub async fn export_usage(
         .dialog()
         .file()
         .set_parent(&window)
-        .set_title("Save usage insights")
+        .set_title("Save usage insights as a new file")
         .set_file_name(format!("lascoria-usage.{format}"))
         .add_filter("Usage insights", &[format.as_str()])
         .save_file(move |selection| {
@@ -323,19 +323,14 @@ pub async fn export_usage(
         return Ok(false);
     };
     let path = file.into_path().map_err(|_| "Choose a local file.")?;
-    if path.extension().and_then(|x| x.to_str()) != Some(format.as_str()) {
+    if !path
+        .extension()
+        .is_some_and(|x| x.eq_ignore_ascii_case(format.as_str()))
+    {
         return Err(format!("Choose a .{format} file."));
     }
     tokio::task::spawn_blocking(move || {
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options
-            .open(&path)
+        let mut file = lascoria_runtime::platform::create_private_export(&path)
             .map_err(|_| "Choose a new file name in a writable folder.")?;
         file.write_all(contents.as_bytes())
             .and_then(|()| file.sync_all())

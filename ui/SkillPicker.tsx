@@ -188,7 +188,7 @@ export function SkillPicker({
         {matches.length > 100 && <p>Type more to narrow {matches.length} skills.</p>}
         {shadowed.map((skill) => (
           <p className="hint" key={skill.selector}>
-            The {skill.source} skill /{skill.selector} is not shown: typing /{skill.selector} opens
+            The {skill.source} skill /{skill.selector} is not shown: typing /{skill.selector} opens{' '}
             {skill.selector === 'usage' ? 'Account & usage' : 'Usage insights'} instead, so that
             shortcut cannot invoke it.
           </p>

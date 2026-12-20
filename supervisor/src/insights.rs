@@ -19,6 +19,7 @@ use std::{
 const HISTORY: i64 = 100_000;
 const BATCH: usize = 64;
 
+#[derive(Clone)]
 struct Call {
     activity: String,
     label: Option<String>,
@@ -213,7 +214,7 @@ fn open(directory: &Path) -> Result<Connection> {
     // Reopening an existing store must not rewrite the database header. In
     // particular, a cold cleanup should need only the deletion transaction.
     if app == 0x4c534931 && db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? == 2 {
-        return Ok(db);
+        return prepare_tally(db);
     }
     db.execute_batch(
         "BEGIN;
@@ -234,7 +235,26 @@ fn open(directory: &Path) -> Result<Connection> {
         INSERT INTO prefs VALUES(0,0,0,1);
         PRAGMA user_version=2; COMMIT;",
     )?;
+    prepare_tally(db)
+}
+
+// The recorder is the only writer. Lazily initialise the count on the
+// first insert. A single update per bulk delete preserves fast clears.
+fn prepare_tally(db: Connection) -> Result<Connection> {
+    db.execute_batch(
+        "CREATE TEMP TABLE tally(n INTEGER);
+        INSERT INTO tally VALUES(NULL);
+        CREATE TEMP TRIGGER added AFTER INSERT ON main.calls BEGIN UPDATE tally SET n=n+1; END;",
+    )?;
     Ok(db)
+}
+
+fn delete_rows(db: &Connection, sql: &str, params: impl rusqlite::Params) -> Result<()> {
+    let removed = db.execute(sql, params)?;
+    if removed > 0 {
+        db.execute("UPDATE temp.tally SET n=n-?", [i64::try_from(removed)?])?;
+    }
+    Ok(())
 }
 
 fn save(db: &mut Connection, calls: &[Call]) -> Result<()> {
@@ -245,6 +265,10 @@ fn save(db: &mut Connection, calls: &[Call]) -> Result<()> {
         return Ok(());
     }
     {
+        tx.execute(
+            "UPDATE temp.tally SET n=(SELECT count(*) FROM calls) WHERE n IS NULL",
+            [],
+        )?;
         let mut stmt = tx.prepare_cached(
             "INSERT INTO calls VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(identity) DO UPDATE SET
             revision=excluded.revision,status=excluded.status,duration_ms=coalesce(excluded.duration_ms,calls.duration_ms)
@@ -273,12 +297,20 @@ fn save(db: &mut Connection, calls: &[Call]) -> Result<()> {
             ])?;
         }
     }
-    // Rowids are append-only here. Never scan the table to count it on every write.
-    tx.execute(
-        "DELETE FROM calls WHERE rowid <= (SELECT max(rowid) FROM calls) - ?1",
-        [HISTORY],
-    )?;
+    enforce_limit(&tx, HISTORY)?;
     tx.commit()?;
+    Ok(())
+}
+
+fn enforce_limit(db: &Connection, limit: i64) -> Result<()> {
+    let count: i64 = db.query_row("SELECT n FROM temp.tally", [], |row| row.get(0))?;
+    if count > limit {
+        delete_rows(
+            db,
+            "DELETE FROM calls WHERE rowid IN (SELECT rowid FROM calls ORDER BY rowid LIMIT ?)",
+            [count - limit],
+        )?;
+    }
     Ok(())
 }
 
@@ -296,7 +328,7 @@ fn trim(db: &Connection) -> Result<(bool, i64)> {
         now() - days * 86_400_000
     };
     if cutoff > 0 {
-        db.execute("DELETE FROM calls WHERE observed_ms<?", [cutoff])?;
+        delete_rows(db, "DELETE FROM calls WHERE observed_ms<?", [cutoff])?;
     }
     Ok((paused, floor.max(cutoff)))
 }
@@ -305,7 +337,7 @@ fn history(db: &mut Connection, p: &Value, lost: &AtomicU64) -> Result<Value> {
     let tx = db.transaction()?;
     match p["action"].as_str() {
         Some("clear") if p["confirmed"] == true => {
-            tx.execute("DELETE FROM calls", [])?;
+            delete_rows(&tx, "DELETE FROM calls", [])?;
             tx.execute("UPDATE prefs SET epoch=epoch+1,floor=?", [now() + 1])?;
         }
         Some("resume") => {
@@ -330,9 +362,10 @@ fn history(db: &mut Connection, p: &Value, lost: &AtomicU64) -> Result<Value> {
         _ => anyhow::bail!("Check the usage history action"),
     }
     let (paused, _) = trim(&tx)?;
-    let (days, epoch): (i64, i64) = tx.query_row("SELECT days,epoch FROM prefs", [], |r| {
-        Ok((r.get(0)?, r.get(1)?))
-    })?;
+    let (days, epoch, floor): (i64, i64, i64) =
+        tx.query_row("SELECT days,epoch,floor FROM prefs", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
     ensure!(
         p["epoch"].is_null() || p["epoch"] == epoch,
         "Usage history changed. Refresh."
@@ -345,20 +378,45 @@ fn history(db: &mut Connection, p: &Value, lost: &AtomicU64) -> Result<Value> {
     // SQLite produces one typed JSON document per bounded page. Carry the
     // document as text across both IPC hops so neither native process needs
     // to allocate and parse a JSON tree for every counter on every call.
-    // Insertion order prevents re-sorting the time index on each page.
-    let mut stmt = tx.prepare_cached(
+    // Preserve descending rowid cursors for older clients. New clients page
+    // by time with rowid breaking ties. A removed cursor requires a refresh.
+    let by_time = p["byTime"] == true;
+    let upper = if by_time && before != i64::MAX {
+        tx.query_row(
+            "SELECT observed_ms FROM calls WHERE rowid=?",
+            [before],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()?
+        .ok_or_else(|| anyhow::anyhow!("Usage history changed. Refresh."))?
+    } else {
+        until
+    };
+    // Only one upper bound so SQLite seeks to the cursor on every page.
+    let (cursor, end) = if by_time && upper >= until {
+        (i64::MIN, until)
+    } else {
+        (before, upper)
+    };
+    let source = if by_time {
+        "SELECT rowid AS id,* FROM calls INDEXED BY by_time
+            WHERE observed_ms>=?2 AND (observed_ms,rowid)<(?3,?1)
+            ORDER BY observed_ms DESC,rowid DESC LIMIT 512"
+    } else {
+        "SELECT rowid AS id,* FROM calls NOT INDEXED
+            WHERE rowid<?1 AND observed_ms>=?2 AND observed_ms<?3
+            ORDER BY rowid DESC LIMIT 512"
+    };
+    let mut stmt = tx.prepare_cached(&format!(
         "SELECT json_group_array(json_object(
            'at',observed_ms,'session',session,'project',project,'turn',turn,
            'kind',activity,'label',label,'status',status,'model',model,
            'serving',serving_model,'effort',effort,'prompt',prompt,'output',output,
            'read',cache_read,'write',cache_write,'reasoning',reasoning,'duration',duration_ms
-         )), CASE WHEN count(*)=512 THEN min(id) END
-         FROM (SELECT rowid AS id,* FROM calls NOT INDEXED
-               WHERE rowid<? AND observed_ms>=? AND observed_ms<?
-               ORDER BY rowid DESC LIMIT 512)",
-    )?;
+         )), json_extract(json_group_array(id),'$[511]') FROM ({source})"
+    ))?;
     let (records, next): (String, Option<i64>) =
-        stmt.query_row(params![before, from, until], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        stmt.query_row(params![cursor, from, end], |r| Ok((r.get(0)?, r.get(1)?)))?;
     drop(stmt);
     tx.commit()?;
     if p["action"] == "clear" {
@@ -366,7 +424,7 @@ fn history(db: &mut Connection, p: &Value, lost: &AtomicU64) -> Result<Value> {
     }
 
     Ok(
-        json!({"records":records,"before":next,"epoch":epoch,"days":days,"paused":paused,"first":first,"lost":lost.load(Ordering::Relaxed)}),
+        json!({"records":records,"floor":floor,"before":next,"epoch":epoch,"days":days,"paused":paused,"first":first,"lost":lost.load(Ordering::Relaxed)}),
     )
 }
 
@@ -385,16 +443,26 @@ pub fn request(db: &crate::worker::SharedDb, p: Value) -> Result<Value> {
 enum Work {
     Query(Value, SyncSender<Result<Value>>),
     Observe(Box<Call>),
-    Forget(Vec<String>, SyncSender<bool>),
+    Forget(Vec<String>, SyncSender<()>, SyncSender<bool>),
 }
 
-fn forget_rows(connection: &mut Connection, sessions: &[String]) -> Result<()> {
+fn forget_rows(
+    connection: &mut Connection,
+    sessions: &[String],
+    ready: Option<&SyncSender<()>>,
+) -> Result<()> {
     let tx = connection.transaction()?;
-    tx.execute(
+    delete_rows(
+        &tx,
         "DELETE FROM calls WHERE session IN (SELECT value FROM json_each(?1))",
         [serde_json::to_string(sessions)?],
     )?;
     tx.execute("UPDATE prefs SET epoch=epoch+1", [])?;
+    // A timed-out request must never perform a delayed deletion. The zero
+    // capacity channel only succeeds while the archive caller is waiting.
+    if let Some(ready) = ready {
+        ready.send(())?;
+    }
     tx.commit()?;
     Ok(())
 }
@@ -403,6 +471,16 @@ pub struct Recorder {
     lost: Arc<AtomicU64>,
     sender: Option<SyncSender<Work>>,
     writer: Option<thread::JoinHandle<()>>,
+}
+
+// A rolled-back observation batch must not prevent a queued recovery action.
+fn flush(db: &mut Connection, batch: &mut Vec<Call>, lost: &AtomicU64) -> Result<()> {
+    let result = save(db, batch);
+    if result.is_err() {
+        lost.fetch_add(batch.len() as u64, Ordering::Relaxed);
+    }
+    batch.clear();
+    result
 }
 
 impl Recorder {
@@ -444,14 +522,11 @@ impl Recorder {
                                 break;
                             }
                             Work::Observe(row) => batch.push(*row),
-                            Work::Forget(ids, reply) => {
-                                removal = Some((ids, reply));
+                            Work::Forget(ids, ready, reply) => {
+                                removal = Some((ids, ready, reply));
                                 break;
                             }
                         }
-                    }
-                    if let Some((ids, _)) = &removal {
-                        batch.retain(|row| !ids.contains(&row.session));
                     }
                     let result = (|| -> Result<()> {
                         if query.is_none()
@@ -459,27 +534,36 @@ impl Recorder {
                             && connection.is_none()
                             && !directory.join("insights.sqlite").try_exists()?
                         {
+                            if let Some((_, ready, _)) = &removal {
+                                ready.send(())?;
+                            }
                             return Ok(());
                         }
                         let db = match &mut connection {
                             Some(db) => db,
                             None => connection.insert(open(&directory)?),
                         };
-                        if !batch.is_empty() {
-                            save(db, &batch)?;
+                        if !batch.is_empty()
+                            && let Err(error) = flush(db, &mut batch, &drops)
+                            && (!db.is_autocommit() || (removal.is_none() && query.is_none()))
+                        {
+                            return Err(error);
                         }
-                        if let Some((ids, _)) = &removal {
-                            forget_rows(db, ids)?;
+                        if let Some((ids, ready, _)) = &removal {
+                            forget_rows(db, ids, Some(ready))?;
                         }
                         if let Some((p, reply)) = query.take() {
                             let _ = reply.try_send(history(db, &p, &drops));
                         }
                         Ok(())
                     })();
-                    if let Some((_, reply)) = removal {
+                    if let Some((_, _, reply)) = removal {
                         let _ = reply.try_send(result.is_ok());
                     }
-                    if result.is_err() {
+                    if let Err(error) = result {
+                        if let Some((_, reply)) = query {
+                            let _ = reply.try_send(Err(error));
+                        }
                         drops.fetch_add(batch.len() as u64, Ordering::Relaxed);
                         connection = None;
                         if !warned {
@@ -517,6 +601,17 @@ pub fn receipt(
     label: &str,
     status: &str,
 ) {
+    let key = id.to_string();
+    record_local(
+        db,
+        session,
+        &json!({"activity":"receipt","turn":turn.unwrap_or(&key),"observed":now(),"cursor":format!("{label}:{key}"),"prompt":0,"output":0,"total":0,"label":label,"status":status}),
+    );
+}
+
+/// Only for receipts authenticated by the supervisor. SDK observations
+/// always carry the worker generation that produced them.
+pub fn record_local(db: &Db, session: &str, observation: &Value) {
     if db.2.is_none() {
         return;
     }
@@ -530,13 +625,7 @@ pub fn receipt(
     else {
         return;
     };
-    let key = id.to_string();
-    record(
-        db,
-        session,
-        u64::from(generation),
-        &json!({"activity":"receipt","turn":turn.unwrap_or(&key),"observed":now(),"cursor":format!("{label}:{key}"),"prompt":0,"output":0,"total":0,"label":label,"status":status}),
-    );
+    record(db, session, u64::from(generation), observation);
 }
 
 pub fn record(db: &Db, session: &str, generation: u64, frame: &Value) {
@@ -550,15 +639,22 @@ pub fn record(db: &Db, session: &str, generation: u64, frame: &Value) {
 }
 
 /// Called only by explicit archived-session removal. Serialize it behind pending
-/// observations. If the writer is busy, leave the archived session selectable for retry.
+/// observations. Keep the journal lock across eligibility and deletion to
+/// exclude concurrent reactivation. Allow one 100 ms SQLite busy
+/// interval plus scheduling slack for preparation, leaving a busy archive available for retry.
 pub fn forget(db: &Db, ids: &[String]) -> Result<()> {
     let Some(tx) = db.2.as_ref().and_then(|r| r.sender.as_ref()) else {
         return Ok(());
     };
     let (reply, answer) = sync_channel(1);
+    let (ready, waiting) = sync_channel(0);
     ensure!(
-        tx.try_send(Work::Forget(ids.to_vec(), reply)).is_ok()
-            && answer.recv_timeout(Duration::from_secs(2)) == Ok(true),
+        tx.try_send(Work::Forget(ids.to_vec(), ready, reply))
+            .is_ok()
+            && waiting.recv_timeout(Duration::from_millis(150)).is_ok()
+            // Once commit is authorised, wait for its actual outcome. The
+            // writer never acquires the journal lock and SQLite bounds busy waits.
+            && answer.recv() == Ok(true),
         "Could not clear local usage history. Retry session cleanup."
     );
     Ok(())
@@ -688,6 +784,31 @@ mod tests {
     }
 
     #[test]
+    fn local_media_receipts_survive_host_replacement_without_accepting_stale_workers() -> Result<()>
+    {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&root)?;
+        let mut db = journal()?;
+        db.2 = Recorder::start(&root);
+        let mut media = json!({"cursor":"image1","turn":"image1","activity":"image","observed":now(),"prompt":0,"output":0,"total":0,"revision":1,"status":"inProgress"});
+        record(&db, "local", 2, &media);
+        db.put("sessions", "local", &json!({"generation":3}))?;
+        record(&db, "local", 2, &frame());
+        media["revision"] = json!(2);
+        media["status"] = json!("completed");
+        record_local(&db, "local", &media);
+        drop(db.2.take());
+        let mut conn = open(&root)?;
+        let page = history(&mut conn, &json!({"action":"read"}), &AtomicU64::default())?;
+        assert_eq!(rows(&page).as_array().unwrap().len(), 1);
+        assert_eq!(rows(&page)[0]["status"], "completed");
+        drop(conn);
+        std::fs::remove_file(root.join("insights.sqlite"))?;
+        std::fs::remove_dir(root)?;
+        Ok(())
+    }
+
+    #[test]
     fn full_queue_cannot_block_journal_updates() -> Result<()> {
         let mut db = journal()?;
         let (tx, rx) = sync_channel(1);
@@ -761,6 +882,54 @@ mod tests {
     }
 
     #[test]
+    fn capacity_survives_gaps_and_time_pages_are_stable() -> Result<()> {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&root)?;
+        let db = journal()?;
+        let mut conn = open(&root)?;
+        let lost = AtomicU64::default();
+        let mut event = frame();
+        let mut records = vec![];
+        for i in 0..520 {
+            event["cursor"] = json!(i.to_string());
+            event["observed"] = json!(1000 + i % 2);
+            records.push(call(&db, "local", 2, &event).unwrap());
+        }
+        save(&mut conn, &records)?;
+        delete_rows(&conn, "DELETE FROM calls WHERE rowid IN (2,5)", [])?;
+        enforce_limit(&conn, 518)?;
+        assert_eq!(
+            conn.query_row("SELECT min(rowid) FROM calls", [], |r| r.get::<_, i64>(0))?,
+            1
+        );
+        enforce_limit(&conn, 517)?;
+        let first = history(&mut conn, &json!({"action":"read","byTime":true}), &lost)?;
+        let tail = history(
+            &mut conn,
+            &json!({"action":"read","byTime":true,"before":first["before"]}),
+            &lost,
+        )?;
+        assert_eq!(rows(&first)[0]["at"], 1001);
+        assert_eq!(rows(&tail).as_array().unwrap().len(), 5);
+        assert_eq!(rows(&tail)[4]["at"], 1000);
+        assert_eq!(
+            rows(&history(
+                &mut conn,
+                &json!({"action":"read","byTime":true,"from":1001}),
+                &lost
+            )?)
+            .as_array()
+            .unwrap()
+            .len(),
+            259
+        );
+        drop(conn);
+        std::fs::remove_file(root.join("insights.sqlite"))?;
+        std::fs::remove_dir(root)?;
+        Ok(())
+    }
+
+    #[test]
     fn paging_handles_equal_timestamps_removal_and_storage_failures() -> Result<()> {
         let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir(&root)?;
@@ -780,7 +949,13 @@ mod tests {
         drop(locker);
         conn.execute_batch("PRAGMA max_page_count=6")?;
         assert!(save(&mut conn, &records).is_err());
-        conn.execute_batch("PRAGMA max_page_count=32768")?;
+        assert!(flush(&mut conn, &mut records.clone(), &lost).is_err());
+        assert_eq!(lost.load(Ordering::Relaxed), 530);
+        assert_eq!(
+            history(&mut conn, &json!({"action":"pause"}), &lost)?["paused"],
+            true
+        );
+        conn.execute_batch("UPDATE prefs SET paused=0; PRAGMA max_page_count=32768")?;
         save(&mut conn, &records)?;
         let first = history(&mut conn, &json!({"action":"read"}), &lost)?;
         assert_eq!(rows(&first).as_array().unwrap().len(), 512);
@@ -788,7 +963,17 @@ mod tests {
         let tail = history(&mut conn, &next, &lost)?;
         assert_eq!(rows(&tail).as_array().unwrap().len(), 18);
         assert!(tail["before"].is_null());
-        forget_rows(&mut conn, &["local".into()])?;
+        let (expired, receiver) = sync_channel(0);
+        drop(receiver);
+        assert!(forget_rows(&mut conn, &["local".into()], Some(&expired)).is_err());
+        assert_eq!(
+            rows(&history(&mut conn, &next, &lost)?)
+                .as_array()
+                .unwrap()
+                .len(),
+            18
+        );
+        forget_rows(&mut conn, &["local".into()], None)?;
         assert!(history(&mut conn, &next, &lost).is_err());
         drop(conn);
         std::fs::remove_file(root.join("insights.sqlite"))?;

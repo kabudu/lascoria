@@ -62,7 +62,7 @@ const taskLabel = (e: Entry) =>
   e.kind === 'receipt'
     ? (e.label ?? 'Check')
     : media(e)
-      ? 'Muse ' + e.kind + ' · ' + e.label
+      ? 'Muse ' + e.kind + (e.label ? ' · ' + e.label : '')
       : 'Task ' + e.turn.slice(0, 8);
 async function historyPage(params: Record<string, unknown>): Promise<HistoryPage> {
   const { records, ...page } = await request<Omit<HistoryPage, 'rows'> & { records: string }>(
@@ -88,6 +88,7 @@ function List({
   empty?: string;
 }) {
   const [limit, set] = useState(5);
+  useEffect(() => set(5), [title, items[0]?.[0]]);
   return (
     <section className="u-card">
       <h3>{title}</h3>
@@ -116,6 +117,23 @@ function List({
     </section>
   );
 }
+// Keep each chart a single tab stop. The data table also provides full-size
+// controls for periods too dense to pick precisely on a touch screen.
+function chartKeys(event: React.KeyboardEvent<HTMLButtonElement>, index: number, step: number) {
+  const buttons = event.currentTarget.parentElement?.querySelectorAll('button');
+  if (!buttons) return;
+  const target: Record<string, number> = {
+    ArrowLeft: index - 1,
+    ArrowRight: index + 1,
+    ArrowUp: index - step,
+    ArrowDown: index + step,
+    Home: 0,
+    End: buttons.length - 1,
+  };
+  if (!Object.hasOwn(target, event.key)) return;
+  event.preventDefault();
+  buttons[Math.min(buttons.length - 1, Math.max(0, target[event.key]))].focus();
+}
 function Timeline({
   rows,
   prior,
@@ -138,13 +156,15 @@ function Timeline({
   const span = Math.max(1, daysBetween(range.start, range.end));
   const [manual, set] = useState<Unit>();
   const units = (['Hour', 'Day', 'Week', 'Month'] as Unit[]).filter((u) =>
-    u === 'Hour'
-      ? span <= 3
-      : u === 'Day'
-        ? span <= 120
-        : u === 'Week'
-          ? span > 7 && span <= 730
-          : span > 28,
+    range.name === 'Hour'
+      ? u === 'Hour'
+      : u === 'Hour'
+        ? span <= 3
+        : u === 'Day'
+          ? span <= 120
+          : u === 'Week'
+            ? span > 7 && span <= 730
+            : span > 28,
   );
   const unit =
     manual && units.includes(manual)
@@ -160,9 +180,11 @@ function Timeline({
   const max = Math.max(1, ...values.map((v) => v.n)),
     sum = total(rows, metric),
     base = total(prior, metric);
+  const [focused, setFocused] = useState(0);
   const [index, setIndex] = useState<number>();
   const peak = values.findIndex((v) => v.n === max);
-  const selected = values[index ?? peak];
+  const highlighted = index != null && values[index] ? index : peak;
+  const selected = values[highlighted];
   const bucket = (i: number) => ({
     start: values[i].t,
     end: values[i + 1]?.t ?? range.end,
@@ -216,15 +238,20 @@ function Timeline({
       </div>
       <div className="u-row">
         <small>
-          {compare && range.name !== 'All history' && range.name !== 'Hour'
-            ? (sum >= base ? '+' : '') +
-              n(sum - base) +
-              (base ? ' (' + Math.round((100 * (sum - base)) / base) + '%)' : '') +
-              ' vs ' +
-              dateText(previous(range, now).start) +
-              ' onward' +
-              (range.end > now ? ' through this time' : '')
-            : 'Partial history · comparison unavailable'}
+          {range.name === 'All history' || range.name === 'Hour'
+            ? 'Observed on this device'
+            : compare
+              ? (sum >= base ? '+' : '') +
+                n(sum - base) +
+                (base ? ' (' + Math.round((100 * (sum - base)) / base) + '%)' : '') +
+                ' vs ' +
+                rangeText({
+                  ...previous(range, now),
+                  name: 'Custom',
+                  end: day(previous(range, now).end - 1, 1),
+                }) +
+                (range.end > now ? ' through this time' : '')
+              : 'Partial history · comparison unavailable'}
         </small>
         <select
           aria-label="Group by"
@@ -241,22 +268,41 @@ function Timeline({
       </div>
       {sum > 0 ? (
         <>
-          <div className="u-bars" onMouseLeave={() => setIndex(undefined)}>
-            {values.map((v, i) => (
-              <button
-                aria-label={full(i)}
-                key={v.t}
-                data-active={i === (index ?? peak)}
-                onMouseEnter={() => setIndex(i)}
-                onFocus={() => setIndex(i)}
-                onBlur={() => setIndex(undefined)}
-                onClick={() => drill(i)}
-              >
-                <i style={{ height: (100 * v.n) / max + '%' }}>
-                  <b style={{ height: (100 * v.output) / (v.n || 1) + '%' }} />
-                </i>
-              </button>
-            ))}
+          <div className="u-plot">
+            <div className="u-scale" aria-hidden="true">
+              {[max, ...(max > 1 ? [max / 2] : []), 0].map((v) => (
+                <small key={v}>
+                  {v.toLocaleString(undefined, { notation: 'compact', maximumFractionDigits: 1 })}
+                </small>
+              ))}
+            </div>
+            <div
+              className="u-bars"
+              role="group"
+              aria-label="Usage over time. Use arrow keys to explore."
+              onMouseLeave={() => setIndex(undefined)}
+            >
+              {values.map((v, i) => (
+                <button
+                  aria-label={full(i)}
+                  tabIndex={Math.min(focused, values.length - 1) === i ? 0 : -1}
+                  onKeyDown={(e) => chartKeys(e, i, 1)}
+                  key={v.t}
+                  data-active={i === highlighted}
+                  onMouseEnter={() => setIndex(i)}
+                  onFocus={() => {
+                    setFocused(i);
+                    setIndex(i);
+                  }}
+                  onBlur={() => setIndex(undefined)}
+                  onClick={() => drill(i)}
+                >
+                  <i style={{ minHeight: v.n ? 2 : 0, height: (100 * v.n) / max + '%' }}>
+                    <b style={{ height: (100 * v.output) / (v.n || 1) + '%' }} />
+                  </i>
+                </button>
+              ))}
+            </div>
           </div>
           <div className="u-row u-axis">
             <small>{unit === 'Hour' ? text(0) : dateText(range.start)}</small>
@@ -270,9 +316,9 @@ function Timeline({
             </small>
           </div>
           {selected && (
-            <button className="u-note" onClick={() => drill(index ?? peak)}>
+            <button className="u-note" onClick={() => drill(highlighted)}>
               {index == null ? 'Peak · ' : ''}
-              {full(index ?? peak)} ↗
+              {full(highlighted)} ↗
             </button>
           )}
           <details>
@@ -321,6 +367,7 @@ function Timeline({
 }
 
 function Efficiency({
+  first,
   model,
   rows,
   range,
@@ -330,7 +377,9 @@ function Efficiency({
   range: Range;
   select: (r: Range) => void;
   model: (id: string) => void;
+  first: number | null;
 }) {
+  const [focused, setFocused] = useState(0);
   const calls = rows.filter((r) => r.kind === 'model'),
     tools = rows.filter((r) => r.kind === 'tool'),
     completed = new Set(
@@ -354,7 +403,17 @@ function Efficiency({
     (e) => amount(e, 'Tokens'),
   )[0];
   const days = series(rows, range, 'Day', 'Tokens');
-  const max = days.reduce((m, v) => Math.max(m, v.n), 1);
+  const visibleDays = days.slice(-366);
+  const max = visibleDays.reduce((m, v) => Math.max(m, v.n), 0);
+  const describeDay = (v: (typeof visibleDays)[number]) =>
+    dateText(v.t) +
+    ' · ' +
+    (v.count
+      ? n(v.n) + ' tokens'
+      : first != null && day(v.t, 1) <= first
+        ? 'Before first observation'
+        : 'No reading');
+  const offset = (new Date(visibleDays[0]?.t ?? range.start).getDay() + 6) % 7;
   const facts = [
     ['Prompt', n(sum(calls, 'prompt'))],
     ['Output', n(sum(calls, 'output'))],
@@ -389,7 +448,7 @@ function Efficiency({
   ];
   return (
     <>
-      <section className="u-card">
+      <section className="u-card u-pattern">
         <h3>Daily patterns</h3>
         {peak && (
           <button
@@ -399,26 +458,38 @@ function Efficiency({
             Explore peak · {dateText(+peak[0])} · {n(peak[1])} tokens ↗
           </button>
         )}
-        <div className="u-heat">
-          {days.slice(-366).map((v) => (
+        <div className="u-heat" role="group" aria-label="Daily usage. Use arrow keys to explore.">
+          {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((d) => (
+            <small key={d} aria-hidden="true">
+              {d}
+            </small>
+          ))}
+          {visibleDays.map((v, i) => (
             <button
               key={v.t}
-              title={dateText(v.t) + ' · ' + (v.count ? n(v.n) + ' tokens' : 'No reading')}
-              aria-label={dateText(v.t) + ' · ' + (v.count ? n(v.n) + ' tokens' : 'No reading')}
+              title={describeDay(v)}
+              tabIndex={Math.min(focused, visibleDays.length - 1) === i ? 0 : -1}
+              onFocus={() => setFocused(i)}
+              onKeyDown={(e) => chartKeys(e, i, 7)}
+              aria-label={describeDay(v)}
               style={{
+                gridColumnStart: i === 0 ? offset + 1 : undefined,
                 background: v.count
                   ? 'color-mix(in srgb,var(--accent) ' +
-                    (14 + 86 * Math.sqrt(v.n / max)) +
+                    (v.n ? 8 + (24 * v.n) / max : 5) +
                     '%,var(--panel))'
                   : undefined,
               }}
-              onClick={() => select({ start: v.t, end: day(v.t, 1), name: 'Custom' })}
-            />
+              onClick={() => select({ start: day(v.t), end: day(v.t, 1), name: 'Custom' })}
+            >
+              {new Date(v.t).getDate()}
+              {v.n > 0 && <i aria-hidden="true" style={{ width: (90 * v.n) / max + '%' }} />}
+            </button>
           ))}
         </div>
         <small>
-          {days.length > 366 ? 'Last 366 days. ' : ''}Stronger colour indicates higher usage. Hollow
-          days have no readings.
+          {days.length > 366 ? 'Last 366 days. ' : ''}Longer bars show more tokens (0 to {n(max)}).
+          Outlined days have no readings.
         </small>
       </section>
       <div className="u-grid">
@@ -488,7 +559,7 @@ function Efficiency({
           title="Browser & window checks"
           items={rank(
             rows.filter((e) => e.kind === 'receipt'),
-            (e) => e.label + ' · ' + e.status,
+            (e) => (e.label ?? 'Check') + ' · ' + (e.status ?? 'Recorded'),
             () => 1,
           )}
         />
@@ -504,7 +575,12 @@ function Efficiency({
           title="Creative attempts"
           items={rank(
             rows.filter(media),
-            (e) => 'Muse ' + e.kind + ' · ' + e.label + ' · ' + e.status,
+            (e) =>
+              'Muse ' +
+              e.kind +
+              (e.label ? ' · ' + e.label : '') +
+              ' · ' +
+              (e.status ?? 'Recorded'),
             () => 1,
           )}
         />
@@ -535,6 +611,25 @@ export function UsageInsights({ sessions, name, nodes, initial, open, allowance 
   const [readCount, setReadCount] = useState(0);
   const generation = useRef(0);
   const top = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const body = top.current;
+    const dialog = body?.closest('dialog');
+    if (!body || !dialog) return;
+    const update = () =>
+      dialog.toggleAttribute(
+        'data-more',
+        dialog.scrollHeight - dialog.clientHeight - dialog.scrollTop > 2,
+      );
+    const resize = new ResizeObserver(update);
+    resize.observe(body);
+    resize.observe(dialog);
+    dialog.addEventListener('scroll', update, { passive: true });
+    return () => {
+      resize.disconnect();
+      dialog.removeEventListener('scroll', update);
+      dialog.removeAttribute('data-more');
+    };
+  }, []);
   const move = () => {
     top.current?.closest('dialog')?.scrollTo(0, 0);
     top.current?.focus({ preventScroll: true });
@@ -561,6 +656,7 @@ export function UsageInsights({ sessions, name, nodes, initial, open, allowance 
     try {
       const result = await historyPage({
         action,
+        byTime: true,
         days,
         confirmed: action === 'clear' || action === 'retention',
         ...bounds,
@@ -570,10 +666,15 @@ export function UsageInsights({ sessions, name, nodes, initial, open, allowance 
         const next = await historyPage({
           action: 'read',
           before: result.before,
+          byTime: true,
           epoch: result.epoch,
           ...bounds,
         });
-        if (next.before != null && next.before >= result.before) throw Error();
+        if (
+          (next.before != null && next.before === result.before) ||
+          result.rows.length + next.rows.length > 100000
+        )
+          throw Error();
         result.rows.push(...next.rows);
         result.before = next.before;
         if (id === generation.current && result.rows.length % 8192 === 0)
@@ -667,13 +768,13 @@ export function UsageInsights({ sessions, name, nodes, initial, open, allowance 
   );
   const groups = useMemo(() => {
     const weight = (r: Entry) => amount(r, metric);
-    const work = rank(rows, taskKey, weight);
+    const work = rank(rows, taskKey, weight).filter(([, v]) => v > 0);
     const representative = new Map(rows.map((e) => [taskKey(e), e]));
     return {
       work,
       representative,
       projects: rank(rows, projectKey, weight),
-      sessions: rank(rows, (e) => e.session, weight),
+      sessions: rank(rows, (e) => e.session, weight).filter(([, v]) => v > 0),
       tools: rank(
         rows.filter((e) => e.kind === 'tool'),
         (e) => e.label ?? 'Other tool',
@@ -773,7 +874,10 @@ export function UsageInsights({ sessions, name, nodes, initial, open, allowance 
       ? total(rows, 'Tokens')
       : undefined;
   const canCompare =
-    !!page?.first && page.first <= prev.start && !page.lost && !page.paused && prior.length > 0;
+    !!page?.first &&
+    Math.max(page.first, page.floor ?? 0) <= prev.start &&
+    !page.lost &&
+    !page.paused;
   async function download(format: string) {
     if (!page) return;
     setNotice('Preparing export…');
@@ -845,7 +949,14 @@ export function UsageInsights({ sessions, name, nodes, initial, open, allowance 
                     setScope(prev.scope);
                     setMetric(prev.metric);
                     setView(prev.view);
-                    void load('read', prev.range);
+                    showDetail(undefined);
+                    ask(undefined);
+                    if (
+                      prev.range.start !== period.start ||
+                      prev.range.end !== period.end ||
+                      prev.range.name !== period.name
+                    )
+                      void load('read', prev.range);
                     move();
                   }}
                 >
@@ -948,6 +1059,9 @@ export function UsageInsights({ sessions, name, nodes, initial, open, allowance 
                   ))}
                 </div>
               </div>
+              {!scope.task && rows.length > 0 && !groups.work.length && (
+                <small>No {metric.toLowerCase()} recorded. All activity is shown below.</small>
+              )}
               {!scope.task && groups.work.length > 0 && (
                 <>
                   <button
@@ -1080,7 +1194,7 @@ export function UsageInsights({ sessions, name, nodes, initial, open, allowance 
                           {e.kind === 'model'
                             ? (e.model ?? 'Model call')
                             : media(e)
-                              ? 'Muse ' + e.kind + ' · ' + e.label
+                              ? 'Muse ' + e.kind + (e.label ? ' · ' + e.label : '')
                               : (e.label ?? e.kind[0].toUpperCase() + e.kind.slice(1))}
                         </strong>
                         <small>
@@ -1133,6 +1247,7 @@ export function UsageInsights({ sessions, name, nodes, initial, open, allowance 
           )}
           {view === 'Efficiency' && (
             <Efficiency
+              first={page.first}
               model={(model) => select({ ...scope, model }, 'Explore', undefined, 'Tokens')}
               rows={rows}
               range={period}
@@ -1142,29 +1257,51 @@ export function UsageInsights({ sessions, name, nodes, initial, open, allowance 
           {view === 'History' && (
             <>
               <section className="u-card">
+                <h3>Export selection</h3>
+                <p>
+                  {n(rows.length)} observations with timestamps and local identifiers. Share only
+                  with people you trust.
+                </p>
+                <div className="u-wrap">
+                  {['CSV', 'JSON'].map((f) => (
+                    <button
+                      key={f}
+                      disabled={!rows.length}
+                      onClick={() => void download(f.toLowerCase())}
+                    >
+                      Save {f}
+                    </button>
+                  ))}
+                </div>
+              </section>
+              {notice && <div role="status">{notice}</div>}
+              <section className="u-card">
                 <h3>Local history</h3>
                 <p>
-                  Keep counts, timestamps and activity categories on this device. No prompts, tool
-                  arguments or screenshots. Pausing leaves existing history available.
+                  These settings apply to all projects and dates on this device. Pausing keeps your
+                  existing history. Prompts, tool arguments and screenshots are never collected.
                 </p>
                 <div className="u-wrap">
                   <button onClick={() => void load(page.paused ? 'resume' : 'pause')}>
                     {page.paused ? 'Resume collection' : 'Pause collection'}
                   </button>
-                  <select
-                    aria-label="Keep history"
-                    value={days}
-                    onChange={(e) => {
-                      setDays(Number(e.target.value));
-                      ask(undefined);
-                    }}
-                  >
-                    {[7, 30, 90, 365, 0].map((d) => (
-                      <option key={d} value={d}>
-                        {d ? 'Keep ' + d + ' days' : 'Keep until limit'}
-                      </option>
-                    ))}
-                  </select>
+                  <label className="u-wrap">
+                    Retention
+                    <select
+                      aria-label="Keep history"
+                      value={days}
+                      onChange={(e) => {
+                        setDays(Number(e.target.value));
+                        ask(undefined);
+                      }}
+                    >
+                      {[7, 30, 90, 365, 0].map((d) => (
+                        <option key={d} value={d}>
+                          {d ? 'Keep ' + d + ' days' : 'Keep until limit'}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                   {days !== page.days && (
                     <button onClick={() => ask('retention')}>Save retention</button>
                   )}
@@ -1190,25 +1327,6 @@ export function UsageInsights({ sessions, name, nodes, initial, open, allowance 
                   </div>
                 )}
               </section>
-              <section className="u-card">
-                <h3>Export selection</h3>
-                <p>
-                  {n(rows.length)} observations with timestamps and local identifiers. Share only
-                  with people you trust.
-                </p>
-                <div className="u-wrap">
-                  {['CSV', 'JSON'].map((f) => (
-                    <button
-                      key={f}
-                      disabled={!rows.length}
-                      onClick={() => void download(f.toLowerCase())}
-                    >
-                      Save {f}
-                    </button>
-                  ))}
-                </div>
-              </section>
-              <div role="status">{notice}</div>
             </>
           )}
           <footer className="u-row">

@@ -22,6 +22,7 @@ export type HistoryPage = {
   rows: Entry[];
   first: number | null;
   lost: number;
+  floor?: number;
   paused: boolean;
   days: number;
   epoch: number;
@@ -62,6 +63,7 @@ export function series(rows: Entry[], range: Range, unit: Unit, metric: Metric) 
             new Date(range.start).getMonth()
           : Math.floor(daysBetween(range.start, day(e.at)) / (unit === 'Week' ? 7 : 1));
     const v = values[i];
+    if (!v) continue;
     v.n += amount(e, metric);
     v.output += metric === 'Tokens' ? e.output : 0;
     v.count++;
@@ -78,9 +80,10 @@ export function serialize(
     const s = String(value ?? '');
     return '"' + (/^[\s]*[=+@-]/.test(s) ? "'" : '') + s.replaceAll('"', '""') + '"';
   };
-  const header = [...Object.keys(meta), ...Object.keys(rows[0] ?? {})].map(field).join(',');
+  const keys = Object.keys(rows[0] ?? {}) as (keyof Entry)[];
+  const header = [...Object.keys(meta), ...keys].map(field).join(',');
   const prefix = Object.values(meta).map(field).join(',');
-  return [header, ...rows.map((e) => prefix + ',' + Object.values(e).map(field).join(','))].join(
+  return [header, ...rows.map((e) => prefix + ',' + keys.map((k) => field(e[k])).join(','))].join(
     '\r\n',
   );
 }

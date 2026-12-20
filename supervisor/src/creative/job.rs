@@ -421,7 +421,7 @@ pub async fn handle(shared: &SharedDb, p: &Value) -> Result<Value> {
                 db::now_ms()
                     .saturating_sub(observation["observed"].as_u64().unwrap_or_default() as u128)
             );
-            crate::insights::record(&store, &session, generation, &observation);
+            crate::insights::record_local(&store, &session, &observation);
             let _ = store.put("presentation", &key, &receipt);
         }
     });

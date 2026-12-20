@@ -43,7 +43,7 @@ export function UsageCalendar({
     }
   }
   function focus(t: number) {
-    if (t > now) return;
+    t = Math.min(t, day(now));
     if (t < base || t >= month(base, single ? 1 : 2)) setBase(Math.min(last, month(t)));
     if (anchor != null) setHover(t);
     const target = () => ref.current?.querySelector<HTMLButtonElement>('[data-date="' + t + '"]');
@@ -84,10 +84,7 @@ export function UsageCalendar({
         aria-label="Date range"
         onCancel={(e) => e.stopPropagation()}
       >
-        <div className="u-row">
-          <strong>Date range</strong>
-          <button onClick={() => ref.current?.close()}>Cancel</button>
-        </div>
+        <strong>Date range</strong>
         <div className="u-wrap">
           {presets.map((n) => (
             <button
@@ -121,13 +118,15 @@ export function UsageCalendar({
         </div>
         <div className="u-months">
           {(single ? [base] : [base, month(base, 1)]).map((m) => (
-            <div key={m}>
-              <strong>
+            <div key={m} role="group" aria-labelledby={'month-' + m}>
+              <h3 id={'month-' + m}>
                 {new Date(m).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
-              </strong>
+              </h3>
               <div className="u-days" onMouseLeave={() => setHover(undefined)}>
                 {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((n) => (
-                  <span key={n}>{n}</span>
+                  <span aria-hidden="true" key={n}>
+                    {n}
+                  </span>
                 ))}
                 {Array.from({ length: new Date(month(m, 1) - 1).getDate() }, (_, i) => {
                   const t = day(m, i);
@@ -178,15 +177,18 @@ export function UsageCalendar({
         </div>
         <div className="u-row">
           <strong>{rangeText(draft)}</strong>
-          <button
-            className="u-primary"
-            onClick={() => {
-              ref.current?.close();
-              apply(draft);
-            }}
-          >
-            Apply dates
-          </button>
+          <div className="u-wrap">
+            <button onClick={() => ref.current?.close()}>Cancel</button>
+            <button
+              className="u-primary"
+              onClick={() => {
+                ref.current?.close();
+                apply(draft);
+              }}
+            >
+              Apply dates
+            </button>
+          </div>
         </div>
       </dialog>
     </>
