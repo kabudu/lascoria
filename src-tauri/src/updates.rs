@@ -232,6 +232,34 @@ fn describe(state: &State) -> Value {
     })
 }
 
+// The renderer never supplies an address. Only the current offer can open
+// its corresponding changelog, including when a check replaced an older offer.
+fn changelog_url(version: &str, offered: Option<&str>) -> Option<String> {
+    (offered == Some(version)
+        && (1..=96).contains(&version.len())
+        && version.starts_with(|c: char| c.is_ascii_digit())
+        && version
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b".-".contains(&c)))
+    .then(|| format!("https://github.com/kabudu/lascoria/blob/v{version}/CHANGELOG.md"))
+}
+
+#[tauri::command]
+pub async fn open_update_changelog(
+    updates: tauri::State<'_, Updates>,
+    version: String,
+) -> Result<(), String> {
+    let url = {
+        let state = updates.state.lock().map_err(|_| "Update unavailable")?;
+        changelog_url(
+            &version,
+            state.available.as_ref().map(|u| u.version.as_str()),
+        )
+        .ok_or("Check for updates again to open this changelog")?
+    };
+    super::open_browser(url).await
+}
+
 #[tauri::command]
 pub fn update_status(app: tauri::AppHandle, updates: tauri::State<'_, Updates>) -> Value {
     let mut status = describe(&updates.state.lock().unwrap());
@@ -420,6 +448,32 @@ pub fn update_install(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changelog_is_bound_to_current_offer_and_fixed_repository() {
+        for v in ["0.16.1", "0.17.0-beta.1"] {
+            assert_eq!(
+                changelog_url(v, Some(v)),
+                Some(format!(
+                    "https://github.com/kabudu/lascoria/blob/v{v}/CHANGELOG.md"
+                ))
+            );
+            assert_eq!(changelog_url(v, None), None);
+            assert_eq!(changelog_url(v, Some("0.15.0")), None);
+        }
+        for v in [
+            "",
+            "../",
+            "1/../other",
+            "1?query",
+            "1#frag",
+            "1%2f",
+            "1\\x",
+            "1\0",
+        ] {
+            assert_eq!(changelog_url(v, Some(v)), None);
+        }
+    }
 
     #[test]
     fn installation_excludes_the_service_owner_and_other_installers() {

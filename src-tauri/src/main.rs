@@ -734,6 +734,7 @@ fn main() {
             browser_companion::browser_reproduction_verify,
             browser_companion::browser_project_check_run,
             updates::update_status,
+            updates::open_update_changelog,
             updates::update_check,
             updates::update_download,
             updates::update_cancel,

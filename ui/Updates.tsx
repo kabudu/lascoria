@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { Prefs } from './types';
+
+const UpdateNotes = lazy(() => import('./UpdateNotes'));
 
 export interface UpdateStatus {
   configured: boolean;
@@ -173,12 +175,6 @@ export function UpdateSettings({
                   Released {new Date(status.available.date).toLocaleDateString()}
                 </p>
               )}
-              {status.available.notes && (
-                <details>
-                  <summary>What&apos;s new</summary>
-                  <p className="update-notes">{status.available.notes}</p>
-                </details>
-              )}
               {status.downloading && progress && (
                 <>
                   <progress
@@ -250,6 +246,18 @@ export function UpdateSettings({
                     Not now
                   </button>
                 </div>
+              )}
+              {status.available.notes && (
+                <details>
+                  <summary>What&apos;s new</summary>
+                  <Suspense fallback={<p>Loading release notes…</p>}>
+                    <UpdateNotes
+                      version={status.available.version}
+                      notes={status.available.notes}
+                      onError={setError}
+                    />
+                  </Suspense>
+                </details>
               )}
             </article>
           ) : (

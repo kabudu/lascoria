@@ -2,6 +2,12 @@
 
 Updated 8 November 2026, after v0.3.0. This is the consolidated product/release backlog; evidence lives in the [running checklist](implementation-progress.md) and the stage documents. The repository has been public since 21 October, hosted three-OS CI runs on every pull request and master push, and versioned binaries have been public since v0.1.2. Publishing a release does not close a gate: an unchecked item stays open until its own acceptance evidence exists, and a checked subtask does not close its parent.
 
+## Command palette and release notes, v0.16.1
+
+- [x] Format in-app release notes, keep update actions available at narrow widths and restrict changelog navigation to the current offer.
+
+- [x] Remove internal reminders from command palette results and verify that tasks and helper agents remain available. See the [patch notes](releases/v0.16.1.md).
+
 ## Usage insights
 
 - [x] Probe both Muse versions and exercise local model-call timestamping across recovery.

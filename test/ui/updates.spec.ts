@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
 
 // R3: check, download and install are separate explicit steps; installing asks first and, where
@@ -423,6 +424,13 @@ test('native update action, six-hour discovery and deferred update stay connecte
     commands: [],
     sessions: [],
   };
+  const notes = [
+    readFileSync('docs/releases/v0.15.0.md', 'utf8').split('\n').slice(1).join('\n').trim(),
+    'Type `/insights` to explore.',
+    'Full list of changes: [CHANGELOG.md](https://github.com/kabudu/lascoria/blob/v0.1.4/CHANGELOG.md).',
+    '[Other](javascript:alert(1)) ![tracker](https://invalid.example/a) <img src=x onerror=alert(2)>',
+  ].join('\n\n');
+  let opened = '';
   let checks = 0;
   let fail = false;
   let downloads = 0;
@@ -441,6 +449,10 @@ test('native update action, six-hour discovery and deferred update stay connecte
     if (command === 'connect_supervisor') return status;
     if (command.startsWith('plugin:event|')) return 1;
     if (command === 'update_status') return update;
+    if (command === 'open_update_changelog') {
+      opened = args.version;
+      return null;
+    }
     if (command === 'update_check') {
       checks++;
       update.lastCheckedAtMs = Date.now();
@@ -451,7 +463,7 @@ test('native update action, six-hour discovery and deferred update stay connecte
       update = {
         ...update,
         lastError: null,
-        available: { version: '0.1.4', notes: 'Clearer update controls', date: Date.now() },
+        available: { version: '0.1.4', notes, date: Date.now() },
       };
       return update;
     }
@@ -506,9 +518,21 @@ test('native update action, six-hour discovery and deferred update stay connecte
   await expect(dialog.getByRole('heading', { name: 'Lascoria 0.1.4 is available' })).toBeVisible();
   await expect(dialog.getByRole('navigation', { name: 'Settings sections' })).toHaveCount(0);
   await dialog.getByText("What's new", { exact: true }).click();
-  await expect(dialog).toContainText('Clearer update controls');
-  for (const width of [1440, 820]) {
+  const release = dialog.locator('.update-notes');
+  await expect(release.locator('strong').first()).toHaveText('Studio');
+  await expect(release.getByRole('listitem')).toHaveCount(3);
+  await expect(release.locator('code')).toHaveText('/insights');
+  await expect(release.locator('img, a, script')).toHaveCount(0);
+  await expect(release).not.toContainText('**');
+  await expect(release.getByRole('button')).toHaveCount(1);
+  for (const width of [1440, 820, 390]) {
     await page.setViewportSize({ width, height: 940 });
+    await expect(dialog.getByRole('button', { name: 'Download', exact: true })).toBeInViewport({
+      ratio: 1,
+    });
+    await expect(dialog.getByRole('button', { name: 'Update preferences' })).toBeInViewport({
+      ratio: 1,
+    });
     await expect
       .poll(() => dialog.evaluate((node) => node.scrollWidth <= node.clientWidth))
       .toBe(true);
@@ -520,6 +544,8 @@ test('native update action, six-hour discovery and deferred update stay connecte
       await page.screenshot({ path: `.dev/update-dialog-${width}-${theme}.png` });
     }
   }
+  await release.getByRole('button', { name: 'CHANGELOG.md' }).click();
+  await expect.poll(() => opened).toBe('0.1.4');
   await dialog.getByRole('button', { name: 'Done for now' }).click();
   await expect(indicator).toBeVisible();
   expect(downloads).toBe(0);
