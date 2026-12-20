@@ -341,8 +341,15 @@ test('browser verification captures before launch, then routes a native browser 
   await expect(sharedPreview.getByLabel('Expected text')).toHaveValue('Passed');
   await expect.poll(() => endedLinks).toBe(1);
   tabLinked = false;
-  await sharedPreview.getByRole('button', { name: 'Open preview', exact: true }).click();
+  // Reproduce a scrolled inspector after resizing, without Playwright centering the button.
+  await sharedPreview.locator('form').evaluate((form: HTMLFormElement) => {
+    let body: HTMLElement = form;
+    while (body.parentElement && body.scrollHeight <= body.clientHeight) body = body.parentElement;
+    body.scrollTop = body.scrollHeight;
+    form.requestSubmit();
+  });
   await expect.poll(() => previewLaunches).toBe(2);
+  await expect(sharedPreview.getByRole('region', { name: 'Browser' })).toBeInViewport();
   tabLinked = true;
   await sharedPreview.getByRole('button', { name: 'Run check with Muse' }).click();
   await page.getByRole('button', { name: /Needs your input/ }).click();
