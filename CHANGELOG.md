@@ -4,6 +4,8 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+## 0.16.1 - 2026-12-20
+
 - Keep Muse background reminders out of the command palette. You can still inspect them in the transcript under Background activity.
 
 ## 0.16.0 - 2026-12-20
