@@ -762,7 +762,6 @@ pub fn remove_archived(
             receipt["sessions"] == json!(sessions),
             "Cleanup retry changed its sessions"
         );
-        crate::insights::forget(db, sessions)?;
         return Ok(receipt);
     }
     let relay = relay_sessions(db)?;
@@ -791,6 +790,9 @@ pub fn remove_archived(
         &format!("before-cleanup-{request_id}"),
         "beforeCleanup",
     )?;
+    // The independent usage store cannot join the session transaction. Forget
+    // observations first, so a failed acknowledgement leaves a retryable session.
+    crate::insights::forget(db, sessions)?;
     let transaction = db.0.unchecked_transaction()?;
     let mut tombstoned = 0;
     for id in sessions {
@@ -869,7 +871,6 @@ pub fn remove_archived(
         params![receipt_key, receipt.to_string()],
     )?;
     transaction.commit()?;
-    crate::insights::forget(db, sessions)?;
     Ok(receipt)
 }
 

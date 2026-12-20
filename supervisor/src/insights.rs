@@ -111,9 +111,14 @@ fn open(directory: &Path) -> Result<Connection> {
                     == 0),
         "Unrecognised Insights file"
     );
+    db.execute_batch("PRAGMA max_page_count=32768;")?;
+    // Reopening an existing store must not rewrite the database header. In
+    // particular, a cold cleanup should need only the deletion transaction.
+    if app == 0x4c534931 {
+        return Ok(db);
+    }
     db.execute_batch(
-        "PRAGMA max_page_count=32768;
-        BEGIN;
+        "BEGIN;
         PRAGMA application_id=0x4c534931;
         CREATE TABLE IF NOT EXISTS calls (
           identity BLOB UNIQUE NOT NULL, session TEXT NOT NULL, project TEXT,
@@ -202,6 +207,9 @@ impl Recorder {
                             }
                         }
                     }
+                    if let Some((ids, _)) = &removal {
+                        batch.retain(|row| !ids.contains(&row.session));
+                    }
                     let result = (|| -> Result<()> {
                         if batch.is_empty()
                             && connection.is_none()
@@ -260,7 +268,7 @@ pub fn record(db: &Db, session: &str, generation: u64, frame: &Value) {
 }
 
 /// Called only by explicit archived-session removal. Serialize it behind pending
-/// observations. A failed deletion stays retryable with the same receipt.
+/// observations. If the writer is busy, leave the archived session selectable for retry.
 pub fn forget(db: &Db, ids: &[String]) -> Result<()> {
     let Some(tx) = db.2.as_ref().and_then(|r| r.sender.as_ref()) else {
         return Ok(());
@@ -319,15 +327,17 @@ mod tests {
             conn.query_row("SELECT count(*) FROM calls", [], |r| r.get::<_, i64>(0))?,
             1
         );
+        drop(conn);
         db.2 = Recorder::start(&root);
         event["cursor"] = json!("later");
         record(&db, "local", 2, &event);
         forget(&db, &["local".into()])?;
+        drop(db.2.take());
+        let conn = open(&root)?;
         assert_eq!(
             conn.query_row("SELECT count(*) FROM calls", [], |r| r.get::<_, i64>(0))?,
             0
         );
-        drop(db.2.take());
         drop(conn);
         std::fs::remove_file(path)?;
         std::fs::remove_dir(root)?;
@@ -402,6 +412,7 @@ mod tests {
         record(&db, "local", 2, &frame());
         record(&db, "local", 2, &frame());
         db.put("sessions", "local", &json!({"generation":3}))?;
+        assert!(forget(&db, &["local".into()]).is_err());
         assert!(rx.try_recv().is_ok() && rx.try_recv().is_err());
         Ok(())
     }
