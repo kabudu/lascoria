@@ -2,7 +2,9 @@
 
 Started 15 October 2026 from `2253fd4`; reconciled 4 November after v0.1.9. Scope, acceptance criteria and the current status summary are in [release readiness](release-readiness.md#status-summary-4-november). **Implemented** and **verified** are separate; whole release gates stay unchecked until every acceptance item has evidence. The source has been public since 21 October and versioned binaries since v0.1.2; a published release does not close an open gate. Dated sections below record the state on their date.
 
-## Command palette, v0.16.1
+## Command palette and release notes, v0.16.1
+
+The updater renders a limited Markdown subset without loading images or interpreting HTML. The native action builds a fixed GitHub changelog address for the offered version. The 13 update scenarios passed, including the Studio notes regression at 390, 820 and 1440 pixels in both themes.
 
 [PR #69](https://github.com/kabudu/lascoria/pull/69) filters internal reminders only in the command palette. The regression test reproduced two duplicate entries before the fix and verified zero afterwards. Parent tasks and helper agents remain accessible. Local validation and hosted Linux, macOS and Windows checks passed.
 

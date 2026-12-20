@@ -3513,11 +3513,6 @@ dialog.settings-dialog[open] {
   white-space: nowrap;
   border-color: var(--attention);
 }
-.update-notes {
-  white-space: pre-wrap;
-  max-height: 14rem;
-  overflow: auto;
-}
 .settings-actions {
   display: flex;
   gap: 0.6rem;
@@ -3754,10 +3749,21 @@ button.link {
 }
 
 /* A focused update decision, with detailed preferences kept in Settings. */
+dialog.update-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
 .update-dialog-content {
   display: grid;
-  gap: 1.25rem;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-height: 0;
+  gap: 0.75rem;
   min-width: 0;
+}
+.update-dialog-content > .update-content {
+  overflow: auto;
+  padding: 0.25rem 0.6rem 0.25rem 0.25rem;
+  min-height: min(10rem, 40vh);
 }
 .update-content {
   min-width: 0;
@@ -3785,10 +3791,43 @@ button.link {
 .update-content button {
   min-height: 40px;
 }
+.update-available > details {
+  margin-top: 1rem;
+}
 .update-content .update-notes {
   overflow-wrap: anywhere;
-  padding-right: 0.5rem;
-  line-height: 1.6;
+  margin-top: 0.25rem;
+  padding: 0.15rem 0.75rem 0.65rem 0.15rem;
+  line-height: 1.55;
+}
+.update-notes :is(li, p) {
+  font-size: 0.875rem;
+  line-height: 1.55;
+}
+.update-notes :where(p, ul, ol) {
+  margin: 0;
+}
+.update-notes > :is(p, ul, ol) + * {
+  margin-top: 0.85rem;
+}
+.update-notes :is(ul, ol) {
+  padding-inline-start: 1.35rem;
+}
+.update-notes li + li {
+  margin-top: 0.55rem;
+}
+.update-notes li::marker {
+  color: var(--muted);
+}
+.update-content .update-changelog {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.17em;
 }
 .update-content .update-confirm {
   background: var(--accent-surface);
