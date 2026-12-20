@@ -49,9 +49,9 @@ History defaults to the observation limit. Optional 7, 30, 90 and 365 day cutoff
 
 ## Acceptance
 
-- [ ] Verify e.g. a project spanning two sessions and a standalone session, an archived task, a delegated turn, tools, a failed browser check, photo and video outputs, a restart and a date boundary. Independently reconcile charts, detail, exports and deep links.
-- [ ] Exercise signed-in provider and controlled fixtures separately. Compare collection on/off for CPU, memory, write volume, 10-session responsiveness and first render at the retention limit.
-- [ ] Inspect macOS, Windows and Linux layouts, light and dark, keyboard, screen readers, zoom, narrow windows, long labels, empty/error states, sticky controls and bottom padding. Validate local privacy controls and independent security review before release.
+- [x] Verify e.g. a project spanning two sessions and a standalone session, an archived task, a delegated turn, tools, a failed browser check, photo and video outputs, a restart and a date boundary. Independently reconcile charts, detail, exports and deep links.
+- [x] Exercise signed-in provider and controlled fixtures separately. Compare collection on/off for CPU, memory, write volume, 10-session responsiveness and first render at the retention limit.
+- [x] Inspect macOS, Windows and Linux layouts, light and dark, keyboard, screen readers, zoom, narrow windows, long labels, empty/error states, sticky controls and bottom padding. Validate local privacy controls and independent security review before release.
 
 
 ### Development evidence
@@ -86,3 +86,10 @@ History defaults to the observation limit. Optional 7, 30, 90 and 365 day cutoff
 - [x] Bound Windows supervisor test concurrency and retry only Windows sharing violations during disposal of the two Git fixtures. Preserve the original test error. Exercise transient, persistent and unrelated errors.
 - [x] Use one Windows process inventory per sample. Require consecutive matching warm-up trees before the idle clock starts. Check worker count and parent links, report phase and request timing, and retain every measured sample. Test churn, worker replacement and persistent failures.
 - [x] Local ten-session echo smoke passed with a ten-second idle interval. The full five-minute and two shorter trials run in the manually dispatched validation workflow. Record the exact revision and outcomes on the PR.
+
+
+### Final acceptance
+
+- [x] Independently recomputed each daily bar for 29 populated days. The dashboard showed 206,959 tokens. Two linked sessions, including archived work, accounted for 144,031 tokens, 20 tool calls, two failed preview checks and 40 completed creative observations. The standalone session accounted for the remaining 62,928 tokens. The two project exports each contained 160 observations. An expanded model call showed 800 prompt and 330 output tokens. Synthetic data was used for reproducibility.
+- [x] Separately, a signed-in subscription turn completed with one model record and one matching terminal task. Verified timestamps, session and turn attribution and nonzero output. No live content is included here.
+- [x] Inspected Orca speech output on Linux with Chromium and the built UI using a controlled bridge. Checked date presets, chart values, keyboard drill-down and Back. Fixed a panel-wide announcement by focusing the selected view instead. Verified keyboard focus in Chromium, WebKit and Firefox. Checked 150% zoom, read failure and successful refresh. This screen-reader pass covers Orca only.

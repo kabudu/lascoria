@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { request } from './api';
 import { tokenFacts } from './model';
@@ -630,10 +630,16 @@ export function UsageInsights({ sessions, name, nodes, initial, open, allowance 
       dialog.removeAttribute('data-more');
     };
   }, []);
-  const move = () => {
+  // Focus the destination after React applies the selection. Focusing the
+  // entire panel makes screen readers recite every result on each drill-down.
+  const navigating = useRef(false);
+  const activeView = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (!navigating.current) return;
+    navigating.current = false;
     top.current?.closest('dialog')?.scrollTo(0, 0);
-    top.current?.focus({ preventScroll: true });
-  };
+    activeView.current?.focus({ preventScroll: true });
+  }, [trail]);
   async function load(action = 'read', dates?: Range) {
     const id = ++generation.current;
     showDetail(undefined);
@@ -803,7 +809,7 @@ export function UsageInsights({ sessions, name, nodes, initial, open, allowance 
     setMetric(m);
     setLimit(25);
     if (dates) void load('read', dates);
-    move();
+    navigating.current = true;
   };
   const drill = (r: Range) =>
     select(scope, 'Explore', r, view === 'Efficiency' ? 'Tokens' : metric);
@@ -905,12 +911,13 @@ export function UsageInsights({ sessions, name, nodes, initial, open, allowance 
     }
   }
   return (
-    <div className="u-body" ref={top} tabIndex={-1}>
+    <div className="u-body" ref={top}>
       <div className="u-row">
         <nav aria-label="Usage views">
           {(['Overview', 'Explore', 'Efficiency', 'History'] as View[]).map((v) => (
             <button
               key={v}
+              ref={view === v ? activeView : null}
               aria-pressed={view === v}
               onClick={() => {
                 setView(v);
@@ -957,7 +964,7 @@ export function UsageInsights({ sessions, name, nodes, initial, open, allowance 
                       prev.range.name !== period.name
                     )
                       void load('read', prev.range);
-                    move();
+                    navigating.current = true;
                   }}
                 >
                   ‹ Back

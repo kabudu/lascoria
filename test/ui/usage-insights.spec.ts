@@ -229,6 +229,10 @@ test('explore usage, select custom dates, inspect outcomes and manage retention'
   await click('Overview');
   await dialog.locator('.u-bars button').first().press('ArrowRight');
   await expect(dialog.locator('.u-bars button').nth(1)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog.getByRole('button', { name: 'Explore', exact: true })).toBeFocused();
+  await click('‹ Back');
+  await expect(dialog.getByRole('button', { name: 'Overview', exact: true })).toBeFocused();
   await page.setViewportSize({ width: 1300, height: 980 });
   expect((await new AxeBuilder({ page }).include('.u-dialog').analyze()).violations).toEqual([]);
   await click('Last 30 days');
