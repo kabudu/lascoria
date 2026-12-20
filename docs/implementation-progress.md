@@ -2,9 +2,9 @@
 
 Started 15 October 2026 from `2253fd4`; reconciled 4 November after v0.1.9. Scope, acceptance criteria and the current status summary are in [release readiness](release-readiness.md#status-summary-4-november). **Implemented** and **verified** are separate; whole release gates stay unchecked until every acceptance item has evidence. The source has been public since 21 October and versioned binaries since v0.1.2; a published release does not close an open gate. Dated sections below record the state on their date.
 
-## Usage insights, v0.16.0 in development
+## Usage insights, v0.16.0
 
-[Exploration and collection](usage-insights.md) covers real SDK notifications with a controlled local provider, model-call timestamps and a separate bounded database. The calendar, task map, rankings, activity receipts, efficiency breakdowns, local exports and history controls are available in the development build. Independent review and a second pass covered storage recovery, indexed reads, native export permissions and the visual workflow. See the linked checklist for measurements and remaining acceptance.
+[Exploration and collection](usage-insights.md) covers real SDK notifications with a controlled local provider, model-call timestamps and a separate bounded database. The calendar, task map, rankings, activity receipts, efficiency breakdowns, local exports and history controls are available in Usage insights. Independent review and a second pass covered storage recovery, indexed reads, native export permissions and the visual workflow. The [acceptance checklist](usage-insights.md) records the signed-in trial, reconciliation and screen-reader checks.
 
 ## Living Studio, v0.15.0
 

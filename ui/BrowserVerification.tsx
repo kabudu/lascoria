@@ -473,6 +473,9 @@ export function BrowserTaskCard({
   useEffect(() => {
     if (!openOnMount.current) return;
     openOnMount.current = false;
+    // The shorter card can replace a scrolled form outside the inspector viewport.
+    // Reveal it once before pairing. Later visibility changes still end sharing.
+    card.current?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
     void beginPairing();
   }, [beginPairing]);
 
