@@ -74,7 +74,7 @@ test('explore usage, select custom dates, inspect outcomes and manage retention'
       },
     })),
   };
-  let rows = Array.from({ length: 60 }, (_, i) =>
+  let rows = Array.from({ length: 63 }, (_, i) =>
     ['model', 'tool', 'task', 'image', 'video', 'approval', 'retry', 'delegate'].map((kind, j) => ({
       at: day(now, -i - 1) + 43200000 + j,
       kind,
@@ -106,6 +106,16 @@ test('explore usage, select custom dates, inspect outcomes and manage retention'
       exported = args.contents;
       return true;
     }
+    if (args?.operation === 'mission/get')
+      return {
+        plan: {
+          tasks: [
+            { spec: { id: 'a', sessionId: 's1', title: 'Build checkout', dependsOn: [] } },
+            { spec: { id: 'b', sessionId: 's2', title: 'Audit checkout', dependsOn: ['a'] } },
+          ],
+        },
+        tasks: [{ turnId: 't1' }, { turnId: 't1' }],
+      };
     if (args?.operation === 'usage/history') {
       const { action, confirmed } = args.params;
       if (action === 'clear' && confirmed) rows = [];
@@ -189,8 +199,13 @@ test('explore usage, select custom dates, inspect outcomes and manage retention'
   await expect(dialog.getByRole('button', { name: /View session activity/ })).toBeVisible();
   await dialog.locator('.u-entry').first().click();
   await expect(dialog.locator('.u-entry[aria-expanded=true]')).toHaveCount(1);
-  await click('‹ Back');
-  await click('Overview');
+  await click('Needed by · Audit checkout');
+  await expect(dialog.getByRole('button', { name: 'Open task on canvas' })).toHaveCount(0);
+  await click('Depends on · Build checkout');
+  await click('Open task on canvas');
+  await expect(dialog).toBeHidden();
+  await page.getByRole('button', { name: 'Open command palette' }).click();
+  await page.getByText('/insights · Usage insights').click();
   await click('Tools');
   await expect(dialog.locator('.u-total')).toHaveText('29');
   await click('Media');
@@ -202,6 +217,13 @@ test('explore usage, select custom dates, inspect outcomes and manage retention'
   await click('History');
   await click('Save JSON');
   await expect.poll(() => JSON.parse(exported).observations.length).toBe(232);
+  expect(
+    JSON.parse(exported).observations.reduce((sum: number, e: any) => sum + e.prompt + e.output, 0),
+  ).toBe(
+    rows.filter((e) => e.at >= day(now, -29)).reduce((sum, e) => sum + e.prompt + e.output, 0),
+  );
+  await click('Save CSV');
+  await expect.poll(() => exported.split('\r\n').length).toBe(233);
   await click('Pause collection');
   await click('Resume collection');
   await dialog.getByLabel('Keep history').selectOption('7');
