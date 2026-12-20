@@ -33,6 +33,8 @@ mod staging;
 mod storage_cleanup;
 mod studio;
 mod support;
+#[cfg(test)]
+mod test_cleanup;
 mod unsaved;
 mod usage;
 mod worker;

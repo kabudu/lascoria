@@ -379,7 +379,6 @@ mod tests {
             Ok::<_, anyhow::Error>(())
         }
         .await;
-        fs::remove_dir_all(&root)?;
-        test
+        crate::test_cleanup::finish(&root, test).await
     }
 }

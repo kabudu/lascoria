@@ -324,8 +324,7 @@ mod tests {
             dunce::canonicalize(std::env::temp_dir())?.join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir(&path)?;
         let result = fixture(&path).await;
-        std::fs::remove_dir_all(path)?;
-        result
+        crate::test_cleanup::finish(&path, result).await
     }
     async fn fixture(root: &Path) -> Result<()> {
         use crate::workspace::git;
