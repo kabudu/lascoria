@@ -6034,6 +6034,7 @@ export function App() {
             </button>
             {status.sessions
               .flatMap((s) => tasks(s, prefs))
+              .filter((node) => node.item?.kind !== 'reminderChild')
               .map((node) => (
                 <button
                   key={node.id}

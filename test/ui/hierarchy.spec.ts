@@ -52,7 +52,16 @@ test('A large map folds subtasks, keeps attention visible and jumps to what need
         'b',
         'Login fix',
         [{ turnId: 't2', terminal: 'failed', error: { kind: 'other', message: 'Stopped' } }],
-        [prompt('t2', 'Fix the login redirect')],
+        [
+          prompt('t2', 'Fix the login redirect'),
+          ...['completed', 'cancelled'].map((status) => ({
+            itemId: 'reminder-' + status,
+            kind: 'reminderChild',
+            turnId: 't2',
+            status,
+            revision: 1,
+          })),
+        ],
       ),
     ],
   };
@@ -88,6 +97,14 @@ test('A large map folds subtasks, keeps attention visible and jumps to what need
     };
   });
   await page.goto('/');
+
+  // The palette lists work across sessions, without Muse's internal reminders.
+  await page.getByRole('button', { name: 'Open command palette' }).click();
+  const palette = page.getByRole('dialog');
+  await expect(palette.getByRole('button', { name: 'Fix the login redirect · b' })).toBeVisible();
+  await expect(palette.getByRole('button', { name: 'Check module 77 · a' })).toBeVisible();
+  await expect(palette.getByRole('button', { name: /Background check/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
 
   // Meaningful name from the prompt, and ownership from native provenance.
   const turn = page.locator('#node-a\\:t1');

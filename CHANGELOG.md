@@ -4,6 +4,8 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+- Keep Muse background reminders out of the command palette. You can still inspect them in the transcript under Background activity.
+
 ## 0.16.0 - 2026-12-20
 
 - Open Usage insights from the workspace menu or type `/insights`. Compare token use, tools and media across dates and follow a spike back to a project or task.
