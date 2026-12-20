@@ -4,6 +4,10 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+- Open Usage insights from the workspace menu or type `/insights`. Compare token use, tools and media across dates and follow a spike back to a project or task.
+- Export selected observations, pause collection, choose a retention period or clear local history independently of your sessions.
+- Update the Muse CLI and SDK pairing to 1.5.1.
+
 ## 0.15.0 - 2026-12-19
 
 - Open Studio from a task to edit files, run local scripts, inspect a preview and compare changes.

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -125,6 +126,27 @@ test(
     // session total covers it.
     const tokenState = (await status()).sessions[0].state;
     const firstTurn = tokenState.turns[0].turnId;
+    const observations = () => {
+      const db = new DatabaseSync(join(directory, 'insights.sqlite'), { readOnly: true });
+      try {
+        return db
+          .prepare(
+            "SELECT session, project, turn, observed_ms, prompt + output AS total FROM calls WHERE activity='model' ORDER BY rowid",
+          )
+          .all();
+      } finally {
+        db.close();
+      }
+    };
+    const firstCalls = await until(
+      observations,
+      (rows) => Array.isArray(rows) && rows.length === 1,
+    );
+    assert.equal(firstCalls[0].session, sessionId);
+    assert.equal(firstCalls[0].project, input.id);
+    assert.equal(firstCalls[0].turn, firstTurn);
+    assert.equal(firstCalls[0].total, 2);
+    assert.ok(firstCalls[0].observed_ms > 0 && firstCalls[0].observed_ms <= Date.now());
     const perTask = tokenState.tokens.byTurn[firstTurn];
     assert.ok(perTask?.calls >= 1 && perTask.totalTokens > 0, JSON.stringify(tokenState.tokens));
     assert.ok(
@@ -259,6 +281,9 @@ test(
     assert.equal(row.projectContext.revision, 3);
     await request(directory, 'turn', { sessionId, text: 'After recovery' }, 'task-after');
     await finished(4);
+    const after = await until(observations, (rows) => Array.isArray(rows) && rows.length === 4);
+    assert.deepEqual(after[0], firstCalls[0]);
+    assert.equal(new Set(after.map((row) => row.turn)).size, 4);
     assert.equal((await status()).sessions[0].projectContext.revision, 3);
     // The Docs folder is now checked before every task.
     await rm(docs, { recursive: true });

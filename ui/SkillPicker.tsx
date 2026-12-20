@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { request } from './api';
 
 /** Lascoria's own shortcuts. A Muse skill with one of these names cannot be typed directly. */
-export const LOCAL_COMMANDS = ['usage'];
+export const LOCAL_COMMANDS = ['usage', 'insights'];
 
 // Session-scoped catalog cache (R9). A catalog is reused until the session's Muse host restarts
 // (generation) or Muse reports that its invocable skills changed (skillsRevision), so typing
@@ -26,6 +26,7 @@ export function SkillPicker({
   catalogKey,
   text,
   select,
+  inspect,
   openUsage,
 }: {
   sessionId: string;
@@ -33,6 +34,7 @@ export function SkillPicker({
   catalogKey: string;
   text: string;
   select: (text: string) => void;
+  inspect: () => void;
   openUsage: () => void;
 }) {
   const panel = useRef<HTMLElement>(null);
@@ -135,15 +137,22 @@ export function SkillPicker({
       }}
     >
       <p className="hint">Select a shortcut, add arguments, then submit when ready.</p>
-      {local && (
+      {(local || 'insights'.startsWith(needle)) && (
         <div role="group" aria-label="Lascoria commands">
           <h3 className="skill-group">Lascoria</h3>
-          <button type="button" onClick={openUsage}>
-            <strong>/usage</strong> · Account &amp; usage
-            <span className="hint">
-              Opens your subscription allowance. Runs locally, never sent to Muse.
-            </span>
-          </button>
+          {local && (
+            <button type="button" onClick={openUsage}>
+              <strong>/usage</strong> · Account &amp; usage
+              <span className="hint">
+                Opens your subscription allowance. Runs locally, never sent to Muse.
+              </span>
+            </button>
+          )}
+          {'insights'.startsWith(needle) && (
+            <button type="button" onClick={inspect}>
+              <strong>/insights</strong> · Usage insights
+            </button>
+          )}
         </div>
       )}
       <div role="group" aria-label="Muse skills">
@@ -179,8 +188,9 @@ export function SkillPicker({
         {matches.length > 100 && <p>Type more to narrow {matches.length} skills.</p>}
         {shadowed.map((skill) => (
           <p className="hint" key={skill.selector}>
-            The {skill.source} skill /{skill.selector} is not shown: typing /{skill.selector} opens
-            Lascoria&apos;s Account &amp; usage instead, so that shortcut cannot invoke it.
+            The {skill.source} skill /{skill.selector} is not shown: typing /{skill.selector} opens{' '}
+            {skill.selector === 'usage' ? 'Account & usage' : 'Usage insights'} instead, so that
+            shortcut cannot invoke it.
           </p>
         ))}
       </div>

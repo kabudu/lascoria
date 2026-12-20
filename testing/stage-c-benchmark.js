@@ -6,7 +6,8 @@ import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
-import { request } from '../src/client.js';
+import { request as send } from '../src/client.js';
+import { sameTree, settledBaseline } from './benchmark-health.js';
 const exec = promisify(execFile);
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 const seconds = Number(process.env.SCH_BENCH_IDLE_SECONDS ?? 300);
@@ -70,14 +71,15 @@ const summary = (xs) => ({
 });
 async function inventory() {
   if (windows) {
-    // CIM supplies parent IDs; .NET supplies decimal CPU seconds and working-set bytes.
+    // A second Get-Process snapshot could lose short-lived children or reuse PIDs.
+    // CIM CPU counters are cumulative 100 ns ticks and WorkingSetSize is in bytes.
     const script = `
-      $parents = @{}
-      Get-CimInstance Win32_Process | ForEach-Object { $parents[[int]$_.ProcessId] = $_.ParentProcessId }
-      $rows = @(Get-Process | Where-Object { $parents.ContainsKey($_.Id) } |
-        Select-Object @{n='pid';e={$_.Id}}, @{n='ppid';e={$parents[$_.Id]}},
-        @{n='rssBytes';e={$_.WorkingSet64}}, @{n='cpuSeconds';e={[double]$_.CPU}},
-        @{n='name';e={$_.ProcessName}})
+      $ErrorActionPreference = 'Stop'
+      $rows = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,WorkingSetSize,KernelModeTime,UserModeTime,Name |
+        Select-Object @{n='pid';e={$_.ProcessId}}, @{n='ppid';e={$_.ParentProcessId}},
+        @{n='rssBytes';e={[double]$_.WorkingSetSize}},
+        @{n='cpuSeconds';e={([double]$_.KernelModeTime + [double]$_.UserModeTime) / 10000000}},
+        @{n='name';e={$_.Name}})
       ConvertTo-Json -InputObject $rows -Compress
     `;
     const { stdout } = await exec(
@@ -123,7 +125,15 @@ async function processes() {
       }
     if (!added) break;
   }
-  return all.filter((p) => ids.has(p.pid));
+  const tree = all.filter((p) => ids.has(p.pid));
+  if (
+    windows &&
+    tree.some(
+      (p) => !Number.isFinite(p.rssBytes) || p.rssBytes <= 0 || !Number.isFinite(p.cpuSeconds),
+    )
+  )
+    throw Error('Windows process counters unavailable');
+  return tree;
 }
 // macOS physical footprint (Activity Monitor "Memory"): private dirty memory plus compressed,
 // without the shared framework and binary pages that RSS counts once per process. Taken once,
@@ -151,6 +161,19 @@ let guiPid;
 // launches is charged to it. The stable-process-tree gate fails if any appear later.
 const foreignWebKit = new Set();
 
+let phase = 'readiness';
+async function request(dir, operation, ...args) {
+  const started = performance.now();
+  try {
+    return await send(dir, operation, ...args);
+  } catch (cause) {
+    throw Error(
+      `${phase}: ${operation} failed after ${Math.round(performance.now() - started)} ms`,
+      { cause },
+    );
+  }
+}
+
 try {
   const deadline = Date.now() + 10000;
   for (;;) {
@@ -168,6 +191,7 @@ try {
   const startTimes = [];
   for (let i = 0; i < sessionCount; i++) {
     const start = performance.now();
+    phase = `session ${i + 1}/${sessionCount}`;
     const r = await request(directory, 'start', { workspace });
     if (r.status !== 'applied') throw Error('Start not applied');
     ids.push(r.sessionId);
@@ -177,6 +201,7 @@ try {
       text: 'Stage C bounded echo benchmark',
     });
   }
+  phase = 'initial echo settlement';
   const verify = (state) => {
     assert.deepEqual(
       state.sessions.map((s) => s.id),
@@ -203,6 +228,7 @@ try {
     await delay(100);
   }
   async function measureReads(since) {
+    phase = since ? 'conditional reads' : 'full reads';
     const latency = [];
     const burstStart = performance.now();
     let failures = 0;
@@ -229,7 +255,8 @@ try {
             maximumResponseBytes,
             Buffer.byteLength(JSON.stringify(result)),
           );
-        } catch {
+        } catch (error) {
+          if (!failures) console.error(error.message);
           failures++;
         }
       })();
@@ -276,17 +303,22 @@ try {
     // Allow startup allocations to settle before the idle interval.
     await delay(3000);
   }
+  phase = 'process warm-up';
+  const expectedWorkers = process.env.SCH_DEDICATED_WORKERS ? sessionCount : 1;
+  const baseline = windows
+    ? await settledBaseline(processes, daemon.pid, expectedWorkers, () => delay(500))
+    : await processes();
+  phase = 'idle observation';
   console.log(`Idle resource observation: ${seconds} seconds`);
-  const baseline = await processes();
   const idleStart = performance.now();
   const samples = [];
   for (let elapsed = 0; elapsed < seconds; elapsed += sampleInterval) {
     await delay(Math.min(sampleInterval, seconds - elapsed) * 1000);
     samples.push(await processes());
   }
+  const elapsedSeconds = (performance.now() - idleStart) / 1000;
   verify(await request(directory, 'status'));
   const footprint = await footprints(samples.at(-1));
-  const elapsedSeconds = (performance.now() - idleStart) / 1000;
   const last = samples.at(-1);
   const baselineById = new Map(baseline.map((p) => [p.pid, p]));
   const cpu = (predicate) =>
@@ -301,9 +333,14 @@ try {
   const rss = (predicate) =>
     samples.reduce((n, s) => n + s.filter(predicate).reduce((a, p) => a + p.rssBytes, 0), 0) /
     samples.length;
-  const stableProcessTree = samples.every(
-    (sample) => sample.length === baseline.length && sample.every((p) => baselineById.has(p.pid)),
-  );
+  const unstable = samples.findIndex((sample) => !sameTree(baseline, sample));
+  const stableProcessTree = unstable === -1;
+  if (!stableProcessTree) {
+    const changed = samples[unstable];
+    console.error(
+      `Idle sample ${unstable + 1}: process count ${baseline.length} -> ${changed.length}, direct children ${changed.filter((p) => p.ppid === daemon.pid).length}, expected ${expectedWorkers}`,
+    );
+  }
   const activeReads = [];
   const waves = [];
   const turnIds = new Map();
@@ -324,6 +361,7 @@ try {
   }
   for (let wave = 0; wave < 3; wave++) {
     const start = performance.now();
+    phase = `concurrent echo wave ${wave + 1}/3`;
     let admitted = false;
     const dispatch = Promise.allSettled(
       ids.map((sessionId) =>
@@ -362,6 +400,7 @@ try {
   const webkit = (p) => p.name.startsWith('com.apple.WebKit.') && !foreignWebKit.has(p.pid);
   const guiProcess = (p) => p.pid === guiPid || webkit(p);
   const combined = (p) => control(p) || (Boolean(guiPid) && guiProcess(p));
+  phase = 'report';
   report = {
     schemaVersion: 1,
     kind: guiPid ? 'native-gui-real-supervisor-real-muse-echo' : 'real-supervisor-real-muse-echo',
@@ -437,9 +476,7 @@ try {
     diagnostics: await request(directory, 'diagnostics'),
     gates: {
       stableProcessTree,
-      expectedSdkProcessCount:
-        last.filter((p) => p.ppid === daemon.pid).length ===
-        (process.env.SCH_DEDICATED_WORKERS ? sessionCount : 1),
+      expectedSdkProcessCount: last.filter((p) => p.ppid === daemon.pid).length === expectedWorkers,
       ...(guiPid
         ? { combinedRss: rss(combined) < 300_000_000, combinedCpu: cpu(combined) < 1 }
         : {}),
@@ -463,6 +500,9 @@ try {
   await mkdir(dirname(output), { recursive: true });
   await writeFile(output, JSON.stringify(report, null, 2) + '\n');
   console.log(JSON.stringify(report.gates));
+} catch (error) {
+  console.error(`Runtime benchmark failed during ${phase}`);
+  throw error;
 } finally {
   if (gui && gui.exitCode === null && gui.signalCode === null) {
     const exited = new Promise((r) => gui.once('exit', r));
@@ -486,12 +526,13 @@ try {
     await Promise.race([new Promise((r) => daemon.once('exit', r)), delay(10000)]);
     if (running()) daemon.kill('SIGKILL');
   }
-  await rm(root, { recursive: true, force: true });
+  await rm(root, { recursive: true, force: true, maxRetries: windows ? 5 : 0 });
 }
 if (
   report &&
   (!report.gates.noErrors ||
     !report.gates.stableProcessTree ||
+    !report.gates.expectedSdkProcessCount ||
     !report.gates.conditionalReadsExercised ||
     report.conditional.burst.achievedReadsPerSecond < 90 ||
     report.burst.achievedReadsPerSecond < 90 ||

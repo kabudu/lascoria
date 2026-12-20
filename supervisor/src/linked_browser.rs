@@ -188,6 +188,14 @@ pub fn desktop(db: &SharedDb, operation: &str, params: &Value) -> Result<Value> 
             let approve = params["approve"]
                 .as_bool()
                 .context("Choose whether to approve the click")?;
+            crate::insights::receipt(
+                &db.lock().unwrap(),
+                &run.binding.session_id,
+                Some(&turn),
+                request,
+                "Preview permission",
+                if approve { "approved" } else { "denied" },
+            );
             run.phase = if approve {
                 // Reserve enough time for the browser to return its one-shot result.
                 run.deadline = Some(Instant::now() + Duration::from_secs(7));
@@ -221,6 +229,18 @@ pub fn desktop(db: &SharedDb, operation: &str, params: &Value) -> Result<Value> 
                 .context("Captured browser check unavailable")?;
             check["observation"] = json!({"outcome":outcome.wire(),"button":run.binding.button,"expected":run.binding.expected});
             store.put("sessions", &run.binding.session_id, &row)?;
+            crate::insights::receipt(
+                &store,
+                &run.binding.session_id,
+                Some(&turn),
+                request,
+                "Check preview",
+                if outcome == Outcome::Matched {
+                    "completed"
+                } else {
+                    "failed"
+                },
+            );
             run.phase = Phase::Finished(request, outcome);
             Ok(json!({}))
         }

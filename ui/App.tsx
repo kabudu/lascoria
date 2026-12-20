@@ -1,3 +1,4 @@
+import { UsageInsights } from './UsageInsights';
 import { CreativeWorkspace, type CreativeJob } from './CreativeWorkspace';
 import { WorkspaceOverview } from './WorkspaceOverview';
 import { CanvasPlaces, capture as captureCanvas, reachable, type Place } from './CanvasPlaces';
@@ -494,6 +495,11 @@ export function App() {
     turnId?: string | null;
     job: CreativeJob;
   }>();
+  const [usageScope, setUsageScope] = useState<{ session: string; task?: string }>();
+  function inspectUsage() {
+    setUsageScope(undefined);
+    setModal('usageInsights');
+  }
   const [modal, setModal] = useState<
       | 'archive'
       | 'rename'
@@ -503,6 +509,7 @@ export function App() {
       | 'palette'
       | 'overview'
       | 'insights'
+      | 'usageInsights'
       | 'creative'
       | 'architecture'
       | 'storageCleanup'
@@ -2570,6 +2577,7 @@ export function App() {
               enabled={Boolean(status.features?.includes('usageLatest'))}
               subscription={account?.mode === 'subscription' && account.authenticated}
               accountKey={`${account?.mode}:${account?.authenticated}:${account?.subscription?.state}`}
+              inspect={inspectUsage}
               manage={() => setModal('usage')}
               fallback={serviceUpgrade}
             />
@@ -2682,6 +2690,7 @@ export function App() {
                   <span className="menu-usage"> · {menuUsage.weeklyRemaining}% weekly left</span>
                 )}
               </button>
+              <button onClick={inspectUsage}>Usage insights</button>
               {status.features?.includes('search') && (
                 <button onClick={() => setModal('search')}>Search history</button>
               )}
@@ -4055,7 +4064,17 @@ export function App() {
                         openBrowserSettings={() => setModal('browser')}
                       />
                     )}
-                  <TokenUse state={session.state} turnId={task?.turnId ?? undefined} />
+                  <TokenUse
+                    inspect={() => {
+                      setUsageScope({
+                        session: session.id,
+                        task: task?.turnId ? session.id + ':' + task.turnId : undefined,
+                      });
+                      setModal('usageInsights');
+                    }}
+                    state={session.state}
+                    turnId={task?.turnId ?? undefined}
+                  />
                   <div className="tabs" role="tablist">
                     {inspectorTabs.map((name) => (
                       <button
@@ -4837,6 +4856,10 @@ export function App() {
                         e.preventDefault();
                         const data = new FormData(e.currentTarget);
                         const message = String(data.get('message'));
+                        if (message.trim() === '/insights') {
+                          inspectUsage();
+                          return;
+                        }
                         if (message.trim() === '/usage') {
                           setModal('usage');
                           return;
@@ -4894,6 +4917,7 @@ export function App() {
                           select={(text) =>
                             setDrafts((previous) => ({ ...previous, [session.id]: text }))
                           }
+                          inspect={inspectUsage}
                           openUsage={() => setModal('usage')}
                         />
                       )}
@@ -5085,73 +5109,96 @@ export function App() {
         }}
         aria-labelledby="dialog-heading"
         className={
-          modal === 'creative'
-            ? 'creative-dialog'
-            : modal === 'overview'
-              ? 'overview-dialog'
-              : modal === 'architecture'
-                ? 'architecture-dialog'
-                : isSettingsSection(modal)
-                  ? 'settings-dialog'
-                  : modal === 'update'
-                    ? 'update-dialog'
-                    : modal === 'mission'
-                      ? 'mission-dialog'
-                      : modal === 'start' && startKind === 'session'
-                        ? 'start-session-dialog'
-                        : modal === 'storageCleanup'
-                          ? 'storage-dialog'
-                          : undefined
+          modal === 'usageInsights'
+            ? 'u-dialog'
+            : modal === 'creative'
+              ? 'creative-dialog'
+              : modal === 'overview'
+                ? 'overview-dialog'
+                : modal === 'architecture'
+                  ? 'architecture-dialog'
+                  : isSettingsSection(modal)
+                    ? 'settings-dialog'
+                    : modal === 'update'
+                      ? 'update-dialog'
+                      : modal === 'mission'
+                        ? 'mission-dialog'
+                        : modal === 'start' && startKind === 'session'
+                          ? 'start-session-dialog'
+                          : modal === 'storageCleanup'
+                            ? 'storage-dialog'
+                            : undefined
         }
       >
         <div className="dialog-heading">
           <h2 id="dialog-heading">
-            {modal === 'creative'
-              ? 'Creative Workspace'
-              : modal === 'overview'
-                ? 'Workspace overview'
-                : modal === 'architecture'
-                  ? 'Architecture'
-                  : isSettingsSection(modal)
-                    ? 'Settings'
-                    : modal === 'mission'
-                      ? 'Project Mission'
-                      : modal === 'update'
-                        ? 'Update Lascoria'
-                        : modal === 'archive'
-                          ? 'Archive session'
-                          : modal === 'rename'
-                            ? 'Rename session'
-                            : modal === 'inbox'
-                              ? 'New local messages'
-                              : modal === 'help'
-                                ? 'Lascoria help'
-                                : modal === 'search'
-                                  ? 'Search history'
-                                  : modal === 'relay'
-                                    ? 'Local session messages'
-                                    : modal === 'account'
-                                      ? 'Your Muse connection'
-                                      : modal === 'start'
-                                        ? 'Start a Muse session'
-                                        : modal === 'stop'
-                                          ? 'Log out of Lascoria'
-                                          : modal === 'diagnostics'
-                                            ? 'Performance diagnostics'
-                                            : modal === 'permissions'
-                                              ? 'Session permissions'
-                                              : modal === 'settings'
-                                                ? 'Session model and effort'
-                                                : modal === 'storageCleanup'
-                                                  ? 'Clean up storage'
-                                                  : modal === 'insights'
-                                                    ? 'Workspace insights'
-                                                    : 'Command palette'}
+            {modal === 'usageInsights'
+              ? 'Usage insights'
+              : modal === 'creative'
+                ? 'Creative Workspace'
+                : modal === 'overview'
+                  ? 'Workspace overview'
+                  : modal === 'architecture'
+                    ? 'Architecture'
+                    : isSettingsSection(modal)
+                      ? 'Settings'
+                      : modal === 'mission'
+                        ? 'Project Mission'
+                        : modal === 'update'
+                          ? 'Update Lascoria'
+                          : modal === 'archive'
+                            ? 'Archive session'
+                            : modal === 'rename'
+                              ? 'Rename session'
+                              : modal === 'inbox'
+                                ? 'New local messages'
+                                : modal === 'help'
+                                  ? 'Lascoria help'
+                                  : modal === 'search'
+                                    ? 'Search history'
+                                    : modal === 'relay'
+                                      ? 'Local session messages'
+                                      : modal === 'account'
+                                        ? 'Your Muse connection'
+                                        : modal === 'start'
+                                          ? 'Start a Muse session'
+                                          : modal === 'stop'
+                                            ? 'Log out of Lascoria'
+                                            : modal === 'diagnostics'
+                                              ? 'Performance diagnostics'
+                                              : modal === 'permissions'
+                                                ? 'Session permissions'
+                                                : modal === 'settings'
+                                                  ? 'Session model and effort'
+                                                  : modal === 'storageCleanup'
+                                                    ? 'Clean up storage'
+                                                    : modal === 'insights'
+                                                      ? 'Workspace insights'
+                                                      : 'Command palette'}
           </h2>
           <button onClick={dismissDialog} disabled={storageCleaning} aria-label="Close dialog">
             ×
           </button>
         </div>
+        {modal === 'usageInsights' &&
+          (status.features?.includes('usageHistory') ? (
+            <UsageInsights
+              sessions={status.sessions}
+              name={sessionName}
+              initial={usageScope}
+              nodes={status.sessions.flatMap((row) => tasks(row, { labels }))}
+              allowance={() => setModal('usage')}
+              open={(row, turn) => {
+                dismissDialog();
+                const node = tasks(row, prefs).find((t) => !t.item && t.turnId === turn);
+                if (node) showTask(node);
+                else chooseSession(row);
+                openInspector();
+              }}
+            />
+          ) : (
+            serviceUpgrade
+          ))}
         {modal === 'mission' && missionProject && (
           <ProjectMission
             key={missionProject}
@@ -5951,6 +5998,7 @@ export function App() {
                 Explore architecture
               </button>
             )}
+            <button onClick={inspectUsage}>/insights · Usage insights</button>
             {canInspect && <button onClick={() => setModal('insights')}>Workspace insights</button>}
             {status.features?.includes('storageCleanup') && (
               <button onClick={() => setModal('storageCleanup')}>Clean up storage…</button>

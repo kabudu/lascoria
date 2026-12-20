@@ -24,6 +24,34 @@ import {
 const MAX_PROVENANCE_ITEMS = 10000;
 const MAX_PROVENANCE_BYTES = 2 * 1024 * 1024;
 
+import { activityObservation } from './activity.js';
+
+export function modelObservation(params, observed) {
+  const id = (s) => (typeof s === 'string' && /^[a-zA-Z0-9._:-]{1,128}$/.test(s) ? s : undefined);
+  const turn = id(params.turnId);
+  const cursor = params.viewCursor;
+  if (!turn || typeof cursor !== 'string' || !cursor || cursor.length > 1024) return;
+  const count = (n) => (Number.isSafeInteger(n) && n >= 0 ? n : undefined);
+  const prompt = count(params.promptTokens);
+  const output = count(params.usage?.outputTokens);
+  if (prompt == null || output == null || prompt + output !== params.totalTokens) return;
+  return {
+    kind: 'insight',
+    observed,
+    turn,
+    cursor,
+    model: id(params.modelId),
+    serving: id(params.reportedModelId),
+    prompt,
+    output,
+    total: params.totalTokens,
+    read: count(params.usage.cacheReadTokens),
+    write: count(params.usage.cacheWriteTokens),
+    reasoning: count(params.usage.reasoningTokens),
+    duration: count(params.durationMs),
+  };
+}
+
 export function observeBrowserControl(previous, change) {
   if (
     !Number.isSafeInteger(change?.epoch) ||
@@ -133,7 +161,7 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
     map.set(key, entry);
     if (map.size > limit) map.delete(map.keys().next().value);
   }
-  function countTokens(params) {
+  function countTokens(params, live) {
     if (
       !params?.viewCursor ||
       tokenCursors.has(params.viewCursor) ||
@@ -141,14 +169,25 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
       !Number.isFinite(params.totalTokens)
     )
       return;
+    // Timestamp once on live receipt, before UI coalescing. History reads and gap fills
+    // carry no completion time. Never attribute those calls to the day of the replay.
+    if (live && process.env.SCH_INSIGHTS_V1 === '1') {
+      const frame = modelObservation(params, Date.now());
+      if (frame) {
+        frame.effort = runtime?.session?.fold.sessionState.get(
+          'session/reasoningEffortChanged',
+        )?.reasoningEffort;
+        send(frame);
+      }
+    }
     tokenCursors.add(params.viewCursor);
     if (tokenCursors.size > 20000) tokenCursors.delete(tokenCursors.values().next().value);
     if (typeof params.turnId === 'string') addTokens(tokensByTurn, params.turnId, params, 100);
     addTokens(tokensByModel, String(params.modelId ?? 'unknown'), params, 20);
   }
-  function rememberSource(event) {
+  function rememberSource(event, live = false) {
     if (event.params?.sessionId !== sessionId) return;
-    if (event.method === 'session/tokenUsage') countTokens(event.params);
+    if (event.method === 'session/tokenUsage') countTokens(event.params, live);
     const item = event.params?.item;
     if (item && event.params.viewCursor && event.params.sourceRange) {
       const previous = itemProvenance.get(item.itemId);
@@ -319,7 +358,12 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
           }
           return;
         }
-        rememberSource(event);
+        const live = !opening && !stale && !gapRecovery;
+        rememberSource(event, live);
+        if (live && process.env.SCH_INSIGHTS_V1 === '1' && event.method !== 'item/delta') {
+          const observation = activityObservation(event, Date.now());
+          if (observation) send(observation);
+        }
         // Advisory byte count. Estimate the envelope on high-frequency deltas
         // so streaming need not re-encode text already decoded by the SDK.
         // A long-running turn can cross these historical thresholds with a current fold.

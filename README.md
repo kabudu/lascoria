@@ -36,6 +36,7 @@ These workflows are implemented. Their platform-by-platform release acceptance i
 | **Work across repositories** | Named standalone sessions and reusable Projects with multiple folder references. Isolated tasks can use separate Git worktrees, including one per repository in a Project.                                          |
 | **Notice what needs you**    | An attention queue for questions, approvals, failures and completed work, plus busy-node feedback and optional desktop notifications.                                                                               |
 | **Inspect the result**       | Task transcripts, saved diffs, direct test runs, file browsing and evidence tied to the captured file contents. Open files in your editor or make a guarded local commit.                                           |
+| **Understand usage** | Open `/insights` to compare dates, explore project and task activity, and manage local history. |
 | **Use Muse naturally**       | Native model and effort selection, a searchable skill picker, staged image/video/text attachments, subscription usage and token counters where Muse reports them.                                                   |
 | **Keep and recover work**    | Durable drafts, conflict handling, backups, restore, archive browsing, retained-transcript search and export. Background execution and explicit pause/logout flows keep window closure separate from stopping work. |
 | **Connect local sessions**   | An opt-in relay between Muse sessions on the same computer, with explicit connections, local conversations, read state and scoped agent tools.                                                                      |
@@ -74,7 +75,7 @@ These choices shape the product, its trust boundaries and the first-release scop
 
 ## Run from source
 
-Development needs the pinned Rust toolchain (1.100.1), Node.js 24 or newer, Git and the native Tauri dependencies for your operating system. The currently tested Muse/SDK version is **1.5.0**. See [validation setup](docs/RELEASE.md) for the exact policy and dependencies.
+Development needs the pinned Rust toolchain (1.100.1), Node.js 24 or newer, Git and the native Tauri dependencies for your operating system. The currently tested Muse/SDK version is **1.5.1**. See [validation setup](docs/RELEASE.md) for the exact policy and dependencies.
 
 ```sh
 npm ci

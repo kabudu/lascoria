@@ -19,7 +19,9 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    # Manual Windows validation includes three ten-session trials after the desktop build.
+    # Leave room for hosted build variance without changing individual benchmark limits.
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && matrix.os == 'windows-latest' && 55 || 40 }}
     env:
       RUSTUP_TOOLCHAIN: '1.100.1'
     steps:
@@ -30,6 +32,7 @@ jobs:
           cache: npm
       - name: Exercise the dedicated browser on Windows
         if: runner.os == 'Windows'
+        shell: pwsh
         run: |
           node testing/browser-preview-smoke.js
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -50,10 +53,11 @@ jobs:
       - run: npm run check
       - run: npm run check:ui
       - run: cargo test --manifest-path runtime-support/Cargo.toml
-      - run: cargo test --manifest-path supervisor/Cargo.toml
+      # Limit simultaneous Git subprocesses on hosted Windows without changing app deadlines.
+      - run: cargo test --manifest-path supervisor/Cargo.toml ${{ runner.os == 'Windows' && '-- --test-threads=2' || '' }}
       - run: cargo test --manifest-path src-tauri/Cargo.toml
       - name: Portable projection and provider tests
-        run: node --test test/packaged-sdk.test.js test/presentation.test.js test/diagnostics.test.js test/provider.test.js test/release.test.js test/release-version.test.js test/publish-release.test.js test/release-recovery.test.js test/macos-stapling.test.js test/macos-ticket.test.js test/macos-universal.test.js test/permissions.test.js test/muse-bootstrap.test.js
+        run: node --test test/benchmark-health.test.js test/packaged-sdk.test.js test/presentation.test.js test/diagnostics.test.js test/provider.test.js test/release.test.js test/release-version.test.js test/publish-release.test.js test/release-recovery.test.js test/macos-stapling.test.js test/macos-ticket.test.js test/macos-universal.test.js test/permissions.test.js test/muse-bootstrap.test.js
       - name: Bootstrap the verified pinned Muse for native permission checks
         shell: bash
         run: |
@@ -85,6 +89,7 @@ jobs:
           result=0
           for trial in 1 2 3; do
             output="$RUNNER_TEMP/runtime-baseline-$trial.json"
+            echo "Runtime benchmark trial $trial of 3"
             idle=10
             if [ "$trial" = 1 ]; then idle=300; fi
             SCH_BENCH_RUNTIME=".dev/bundle-runtime" SCH_BENCH_SESSIONS=10 SCH_BENCH_IDLE_SECONDS="$idle" SCH_BENCH_OUTPUT="$output" node testing/stage-c-benchmark.js || result=1

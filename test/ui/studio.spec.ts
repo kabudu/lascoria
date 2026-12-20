@@ -352,6 +352,9 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
     await button('Open preview').click();
     await expect(view.getByAltText('Current local preview')).toBeVisible();
     await view.getByRole('combobox', { name: 'Viewport' }).selectOption('Phone');
+    // Selection starts an asynchronous preview capture. Compare the fitted and
+    // enlarged widths of the same frame, even when the desktop capture is slow.
+    await expect(view.getByText(/390 × 844 · Live/)).toBeVisible();
     const frame = view.locator('.studio-frame');
     const fit = (await frame.boundingBox())!.width;
     await button('Enlarge preview').click();

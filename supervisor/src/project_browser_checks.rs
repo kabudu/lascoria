@@ -501,6 +501,18 @@ fn finish_run(db: &Db, input: RunResult) -> Result<Value> {
         &receipt_key(&plan.target, check.version),
         &value,
     )?;
+    crate::insights::receipt(
+        db,
+        &plan.target.session_id.to_string(),
+        None,
+        plan.id,
+        "Project check",
+        if value["result"]["outcome"] == "passed" {
+            "completed"
+        } else {
+            "failed"
+        },
+    );
     Ok(value)
 }
 

@@ -44,6 +44,7 @@ impl Broker {
                 "SCH_RELAY_STATE_DIR",
                 dunce::canonicalize(lascoria_runtime::state_dir())?,
             )
+            .env("SCH_INSIGHTS_V1", "1")
             .arg(script)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -103,6 +104,18 @@ impl Broker {
                             && let Some((_, tx)) = waiting.remove(id)
                         {
                             let _ = tx.send(frame);
+                        }
+                    }
+                    Some("insight") => {
+                        if let Some((session, generation)) = target
+                            && alive.load(Ordering::SeqCst)
+                        {
+                            crate::insights::record(
+                                &db.lock().unwrap(),
+                                &session,
+                                generation,
+                                &frame,
+                            );
                         }
                     }
                     Some("state") => {

@@ -21,7 +21,7 @@ export async function stageMuseSdk(root, output) {
     recursive: true,
     force: true,
   });
-  // SDK 1.5.0 keeps a second copy of completed streamed text. Apply the
+  // SDK 1.5.1 keeps a second copy of completed streamed text. Apply the
   // compatibility patch only to the packaged SDK and verify the upstream bytes.
   const itemStore = 'node_modules/@muse-code/sdk/dist/src/fold/item-store.js';
   const upstreamItemStore = await readFile(join(root, itemStore), 'utf8');

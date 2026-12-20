@@ -15,6 +15,7 @@ mod decisions;
 mod dedicated;
 mod delivery;
 mod git;
+mod insights;
 mod linked_browser;
 mod metrics;
 mod mission;
@@ -32,6 +33,8 @@ mod staging;
 mod storage_cleanup;
 mod studio;
 mod support;
+#[cfg(test)]
+mod test_cleanup;
 mod unsaved;
 mod usage;
 mod worker;
@@ -78,6 +81,7 @@ const FEATURES: &[&str] = &[
     "attachments",
     "transcriptExport",
     "usageLatest",
+    "usageHistory",
     "supportReport",
     "compaction",
     "effortPresets",
@@ -1705,6 +1709,7 @@ async fn connection(
         if request["operation"] == "diagnostics" { return Ok(metrics.lock().unwrap().snapshot()); }
         // The cached account observation: no host, session lane or model request involved.
         if request["operation"] == "usage/latest" { return Ok(usage::latest()); }
+        if request["operation"] == "usage/history" { return tokio::task::spawn_blocking(move || insights::request(&db,request["params"].clone())).await?; }
         if let Some(operation @ ("browser/screenshotAdd" | "browser/screenshotList" | "browser/screenshotRead" | "browser/screenshotRemove")) =
             request["operation"].as_str()
         {
@@ -1964,10 +1969,9 @@ async fn supervisor_main() -> Result<()> {
     if let Some(outcome) = data::apply_pending_restore(&directory, &database_path)? {
         eprintln!("Data restore: {}", outcome["status"]);
     }
-    let db = Arc::new(Mutex::new(data::open_or_recover(
-        &directory,
-        &database_path,
-    )?));
+    let mut journal = data::open_or_recover(&directory, &database_path)?;
+    journal.2 = insights::Recorder::start(&directory);
+    let db = Arc::new(Mutex::new(journal));
     {
         let db = db.lock().unwrap();
         for mut command in db.commands_matching(

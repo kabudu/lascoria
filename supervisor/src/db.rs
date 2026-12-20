@@ -31,7 +31,11 @@ pub fn same_request(previous: &Value, operation: &str, params: &Value) -> Result
     Ok(())
 }
 
-pub struct Db(pub Connection, String);
+pub struct Db(
+    pub Connection,
+    String,
+    pub Option<crate::insights::Recorder>,
+);
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
         let db = Connection::open(path)?;
@@ -60,7 +64,7 @@ impl Db {
               AND coalesce(json_extract(value,'$.attempts'),0)<2;",
         )?;
         db.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-        Ok(Self(db, uuid::Uuid::new_v4().to_string()))
+        Ok(Self(db, uuid::Uuid::new_v4().to_string(), None))
     }
     /// Inspect only auth-failure IDs and command timestamps, never materialize retained transcripts.
     pub fn auth_failed_since(&self, epoch: u64) -> Result<bool> {

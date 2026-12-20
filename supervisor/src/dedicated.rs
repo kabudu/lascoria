@@ -49,6 +49,7 @@ impl Dedicated {
                 "SCH_RELAY_STATE_DIR",
                 dunce::canonicalize(lascoria_runtime::state_dir())?,
             )
+            .env("SCH_INSIGHTS_V1", "1")
             .arg(script)
             .env(
                 "SCH_TRUST_WORKSPACE",
@@ -112,6 +113,9 @@ impl Dedicated {
                         {
                             let _ = tx.send(frame);
                         }
+                    }
+                    Some("insight") => {
+                        crate::insights::record(&db.lock().unwrap(), &session, generation, &frame);
                     }
                     Some("state") => {
                         if let Err(error) = crate::unsaved::state(

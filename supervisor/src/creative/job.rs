@@ -25,7 +25,7 @@ impl Drop for Lease {
         ACTIVE.lock().unwrap().take();
     }
 }
-struct Scratch(PathBuf);
+struct Scratch(PathBuf, &'static str);
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
@@ -76,7 +76,7 @@ fn prepare(p: &Value, row: &Value) -> Result<Scratch> {
     }
     #[cfg(windows)]
     runtime::platform::private_dir(&dir)?;
-    let scratch = Scratch(dir);
+    let mut scratch = Scratch(dir, "Generate");
 
     let mut prompt = String::new();
     let mut continuation = false;
@@ -140,6 +140,15 @@ fn prepare(p: &Value, row: &Value) -> Result<Scratch> {
     );
     runtime::platform::private_file(&scratch.0.join("brief.txt"), true)?
         .write_all(text.as_bytes())?;
+    if p["path"].is_string() {
+        scratch.1 = if continuation {
+            "Continue"
+        } else if kind == "video" {
+            "Animate"
+        } else {
+            "Edit"
+        };
+    }
     Ok(scratch)
 }
 
@@ -367,6 +376,10 @@ pub async fn handle(shared: &SharedDb, p: &Value) -> Result<Value> {
     let run = json!({"id":id,"state":"running","folderId":p["folderId"],"projectRevision":p["projectRevision"],"kind":p["kind"],"startedAt":db::now_ms(),"reference":p["path"],"brief":p["brief"],"frame":p["frame"]});
     ensure!(run.to_string().len() < 10000, "Shorten the brief");
     store.put("presentation", &key, &run)?;
+    let mut observation = json!({"turn":id,"cursor":id,"activity":p["kind"],"observed":run["startedAt"],"prompt":0,"output":0,"total":0,"status":"inProgress","label":scratch.1,"revision":1});
+    let session = p["sessionId"].as_str().unwrap_or_default().to_owned();
+    let generation = p["generation"].as_u64().unwrap_or_default();
+    crate::insights::record(&store, &session, generation, &observation);
     let (sender, receiver) = oneshot::channel();
     *active = Some(Running {
         id: id.clone(),
@@ -398,6 +411,17 @@ pub async fn handle(shared: &SharedDb, p: &Value) -> Result<Value> {
             .flatten()
             .is_some_and(|v| v["id"] == id)
         {
+            observation["revision"] = json!(2);
+            observation["status"] = json!(if receipt["state"] == "complete" {
+                "completed"
+            } else {
+                "failed"
+            });
+            observation["duration"] = json!(
+                db::now_ms()
+                    .saturating_sub(observation["observed"].as_u64().unwrap_or_default() as u128)
+            );
+            crate::insights::record_local(&store, &session, &observation);
             let _ = store.put("presentation", &key, &receipt);
         }
     });
@@ -408,7 +432,7 @@ pub async fn handle(shared: &SharedDb, p: &Value) -> Result<Value> {
 fn continuation_uses_only_the_reviewed_clip() -> Result<()> {
     let dir = std::env::temp_dir().join(format!("lascoria-clip-{}", Uuid::new_v4()));
     fs::create_dir(&dir)?;
-    let root = Scratch(dunce::canonicalize(dir)?);
+    let root = Scratch(dunce::canonicalize(dir)?, "Generate");
     let row = json!({"workspace":root.0});
     let path = "generated_videos/boat.mp4";
     fs::create_dir(root.0.join("generated_videos"))?;

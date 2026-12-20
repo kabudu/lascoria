@@ -790,6 +790,9 @@ pub fn remove_archived(
         &format!("before-cleanup-{request_id}"),
         "beforeCleanup",
     )?;
+    // The independent usage store cannot join the session transaction. Forget
+    // observations first, so a failed acknowledgement leaves a retryable session.
+    crate::insights::forget(db, sessions)?;
     let transaction = db.0.unchecked_transaction()?;
     let mut tombstoned = 0;
     for id in sessions {

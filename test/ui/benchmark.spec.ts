@@ -146,6 +146,9 @@ test('Stage C synthetic projection benchmark: 10 sessions, 50 nodes, paged 10000
     await composer.press('ArrowDown');
     await expect(shortcuts.getByRole('button', { name: /usage/ })).toBeFocused();
     await page.keyboard.press('ArrowDown');
+    await expect(shortcuts.getByRole('button', { name: /\/insights/ })).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(shortcuts.getByRole('button', { name: /fixture:review/ })).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(composer).toHaveValue('/fixture:review ');
     await expect(composer).toBeFocused();

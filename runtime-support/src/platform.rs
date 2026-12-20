@@ -29,6 +29,39 @@ pub fn private_dir(path: &Path) -> io::Result<()> {
     windows::protect(path)?;
     Ok(())
 }
+/// Create a new user-only export. Never reopen an existing file or link.
+pub fn create_private_export(path: &Path) -> io::Result<File> {
+    #[cfg(unix)]
+    return OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path);
+    #[cfg(windows)]
+    windows::create_private_file(path)?.ok_or_else(|| io::ErrorKind::AlreadyExists.into())
+}
+
+#[cfg(test)]
+#[test]
+fn exports_never_replace_existing_content() -> io::Result<()> {
+    let path = std::env::temp_dir().join(format!(
+        "la-export-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let file = create_private_export(&path)?;
+    #[cfg(unix)]
+    assert_eq!(file.metadata()?.mode() & 0o077, 0);
+    drop(file);
+    fs::write(&path, b"original")?;
+    assert!(create_private_export(&path).is_err());
+    assert_eq!(fs::read(&path)?, b"original");
+    fs::remove_file(path)
+}
+
 pub fn private_file(path: &Path, truncate: bool) -> io::Result<File> {
     #[cfg(windows)]
     let created = windows::create_private_file(path)?;
