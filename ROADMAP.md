@@ -1,8 +1,8 @@
 # Roadmap
 
-Updated 18 December 2026. The source and binary releases are public. The [release-readiness backlog](docs/release-readiness.md) tracks implementation and acceptance.
+Updated 20 December 2026. The source and binary releases are public. The [release-readiness backlog](docs/release-readiness.md) tracks implementation and acceptance.
 
-## Usage insights (v0.16.0 in development)
+## Usage insights (v0.16.0)
 
 Follow a usage spike back to its project, task and model calls. See the [exploration and implementation plan](docs/usage-insights.md).
 
