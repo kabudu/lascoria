@@ -61,6 +61,8 @@ function stateLine(frame, line) {
 function emitSlot(key, frame) {
   const entry = slots.get(key);
   if (!entry || entry.dead) return;
+  // A stalled pipe must never let optional accounting displace session state.
+  if (frame.kind === 'insight' && outbox.length >= 64) return;
   const addressed = { ...frame, slot: key };
   const line = JSON.stringify(addressed);
   if (
@@ -76,7 +78,8 @@ function emitSlot(key, frame) {
         outbox.push(next);
         pump();
       }
-    } else if (frame.kind !== 'state') send(addressed);
+    } else if (frame.kind === 'insight') write(line);
+    else if (frame.kind !== 'state') send(addressed);
   } else if (frame.kind === 'response') {
     // The operation may already have executed. Do not report it as rejected.
     send({

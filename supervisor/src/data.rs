@@ -762,6 +762,7 @@ pub fn remove_archived(
             receipt["sessions"] == json!(sessions),
             "Cleanup retry changed its sessions"
         );
+        crate::insights::forget(db, sessions)?;
         return Ok(receipt);
     }
     let relay = relay_sessions(db)?;
@@ -868,6 +869,7 @@ pub fn remove_archived(
         params![receipt_key, receipt.to_string()],
     )?;
     transaction.commit()?;
+    crate::insights::forget(db, sessions)?;
     Ok(receipt)
 }
 

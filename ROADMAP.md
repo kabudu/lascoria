@@ -2,6 +2,10 @@
 
 Updated 18 December 2026. The source and binary releases are public. The [release-readiness backlog](docs/release-readiness.md) tracks implementation and acceptance.
 
+## Usage insights (v0.16.0 in development)
+
+Follow a usage spike back to its project, task and model calls. See the [exploration and implementation plan](docs/usage-insights.md).
+
 ## Living Studio (v0.15.0)
 
 Move from a task to its source, local preview and terminal. Bring selected project knowledge back to Muse in a focused draft. See the [implementation and acceptance plan](docs/living-studio.md).

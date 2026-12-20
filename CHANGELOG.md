@@ -4,6 +4,8 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+- Record when Lascoria observes model calls locally, so reconnecting does not move earlier usage into today’s totals.
+
 ## 0.15.0 - 2026-12-19
 
 - Open Studio from a task to edit files, run local scripts, inspect a preview and compare changes.

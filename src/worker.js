@@ -2,6 +2,7 @@
 import readline from 'node:readline';
 import { createSession } from './session-worker.js';
 const send = (value) => {
+  if (value.kind === 'insight' && process.stdout.writableNeedDrain) return;
   let text = JSON.stringify(value);
   if (Buffer.byteLength(text) > 4 * 1024 * 1024) {
     if (value.kind !== 'response') process.exit(1);

@@ -15,6 +15,7 @@ mod decisions;
 mod dedicated;
 mod delivery;
 mod git;
+mod insights;
 mod linked_browser;
 mod metrics;
 mod mission;
@@ -1964,10 +1965,9 @@ async fn supervisor_main() -> Result<()> {
     if let Some(outcome) = data::apply_pending_restore(&directory, &database_path)? {
         eprintln!("Data restore: {}", outcome["status"]);
     }
-    let db = Arc::new(Mutex::new(data::open_or_recover(
-        &directory,
-        &database_path,
-    )?));
+    let mut journal = data::open_or_recover(&directory, &database_path)?;
+    journal.2 = insights::Recorder::start(&directory);
+    let db = Arc::new(Mutex::new(journal));
     {
         let db = db.lock().unwrap();
         for mut command in db.commands_matching(
