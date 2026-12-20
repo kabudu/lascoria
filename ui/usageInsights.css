@@ -434,7 +434,28 @@ dialog.u-calendar {
   padding: 20px;
   max-height: 94dvh;
   overscroll-behavior: contain;
-  scroll-padding: 14px;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.u-calendar-content {
+  display: grid;
+  gap: inherit;
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: -5px;
+  padding: 5px;
+  scroll-padding: 6px;
+}
+@media (max-height: 700px) {
+  dialog.u-calendar {
+    gap: 9px;
+  }
+  .u-calendar .u-days {
+    margin-top: 8px;
+  }
+  .u-calendar .u-days button {
+    min-height: 30px;
+    padding-block: 2px;
+  }
 }
 .u-months {
   display: grid;

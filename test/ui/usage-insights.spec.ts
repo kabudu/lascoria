@@ -194,6 +194,31 @@ test('explore usage, select custom dates, inspect outcomes and manage retention'
     await dialog.evaluate((el) => (el.scrollTop = 0));
     await click('Overview');
   }
+  for (const [width, height] of [
+    [390, 480],
+    [390, 600],
+    [820, 580],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await click('Last 30 days');
+    const calendar = dialog.locator('.u-calendar');
+    const apply = calendar.getByRole('button', { name: 'Apply dates' });
+    await expect(apply).toBeInViewport({ ratio: 1 });
+    expect(
+      await calendar.evaluate(
+        (el) =>
+          el.getBoundingClientRect().bottom -
+          el.querySelector('.u-primary')!.getBoundingClientRect().bottom,
+      ),
+    ).toBeGreaterThanOrEqual(14);
+    await calendar
+      .locator('.u-calendar-content')
+      .evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect(calendar.locator('.u-days button').last()).toBeInViewport({ ratio: 1 });
+    await expect(apply).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Escape');
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
   await click('Efficiency');
   const cells = dialog.locator('.u-heat button');
   await expect(dialog.locator('.u-heat button[tabindex="0"]')).toHaveCount(1);

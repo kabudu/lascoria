@@ -84,96 +84,99 @@ export function UsageCalendar({
         aria-label="Date range"
         onCancel={(e) => e.stopPropagation()}
       >
-        <strong>Date range</strong>
-        <div className="u-wrap">
-          {presets.map((n) => (
-            <button
-              key={n}
-              aria-pressed={draft.name === n}
-              onClick={() => {
-                const r = preset(n, now, first);
-                setDraft(r);
-                setBase(Math.min(last, month(r.start)));
-                setAnchor(undefined);
-              }}
-            >
-              {n}
+        <div className="u-calendar-content">
+          <strong>Date range</strong>
+          <div className="u-wrap">
+            {presets.map((n) => (
+              <button
+                key={n}
+                aria-pressed={draft.name === n}
+                onClick={() => {
+                  const r = preset(n, now, first);
+                  setDraft(r);
+                  setBase(Math.min(last, month(r.start)));
+                  setAnchor(undefined);
+                }}
+              >
+                {n}
+              </button>
+            ))}
+          </div>
+          <div className="u-row">
+            <button aria-label="Previous month" onClick={() => setBase(month(base, -1))}>
+              ‹
             </button>
-          ))}
-        </div>
-        <div className="u-row">
-          <button aria-label="Previous month" onClick={() => setBase(month(base, -1))}>
-            ‹
-          </button>
-          <span aria-live="polite">
-            {anchor != null ? 'Choose the last day' : 'Choose a start date'}
-          </span>
-          <button
-            aria-label="Next month"
-            disabled={base >= last}
-            onClick={() => setBase(month(base, 1))}
-          >
-            ›
-          </button>
-        </div>
-        <div className="u-months">
-          {(single ? [base] : [base, month(base, 1)]).map((m) => (
-            <div key={m} role="group" aria-labelledby={'month-' + m}>
-              <h3 id={'month-' + m}>
-                {new Date(m).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
-              </h3>
-              <div className="u-days" onMouseLeave={() => setHover(undefined)}>
-                {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((n) => (
-                  <span aria-hidden="true" key={n}>
-                    {n}
-                  </span>
-                ))}
-                {Array.from({ length: new Date(month(m, 1) - 1).getDate() }, (_, i) => {
-                  const t = day(m, i);
-                  return (
-                    <button
-                      key={t}
-                      tabIndex={
-                        t === (draft.start >= m && draft.start < month(m, 1) ? day(draft.start) : m)
-                          ? 0
-                          : -1
-                      }
-                      data-date={t}
-                      style={{ gridColumn: i ? undefined : ((new Date(t).getDay() + 6) % 7) + 1 }}
-                      disabled={t > now}
-                      aria-label={dateText(t)}
-                      aria-pressed={t >= preview.start && t < preview.end}
-                      data-edge={t === preview.start || t === day(preview.end, -1)}
-                      onMouseEnter={() => setHover(t)}
-                      onClick={() => choose(t)}
-                      onKeyDown={(e) => {
-                        const off = (new Date(t).getDay() + 6) % 7;
-                        const toMonth = (x: number) =>
-                          Math.min(day(month(t, x), i), day(month(t, x + 1), -1));
-                        const next: Record<string, number> = {
-                          ArrowLeft: day(t, -1),
-                          ArrowRight: day(t, 1),
-                          ArrowUp: day(t, -7),
-                          ArrowDown: day(t, 7),
-                          Home: day(t, -off),
-                          End: day(t, 6 - off),
-                          PageUp: toMonth(-1),
-                          PageDown: toMonth(1),
-                        };
-                        if (next[e.key] != null) {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          focus(next[e.key]);
+            <span aria-live="polite">
+              {anchor != null ? 'Choose the last day' : 'Choose a start date'}
+            </span>
+            <button
+              aria-label="Next month"
+              disabled={base >= last}
+              onClick={() => setBase(month(base, 1))}
+            >
+              ›
+            </button>
+          </div>
+          <div className="u-months">
+            {(single ? [base] : [base, month(base, 1)]).map((m) => (
+              <div key={m} role="group" aria-labelledby={'month-' + m}>
+                <h3 id={'month-' + m}>
+                  {new Date(m).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
+                </h3>
+                <div className="u-days" onMouseLeave={() => setHover(undefined)}>
+                  {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((n) => (
+                    <span aria-hidden="true" key={n}>
+                      {n}
+                    </span>
+                  ))}
+                  {Array.from({ length: new Date(month(m, 1) - 1).getDate() }, (_, i) => {
+                    const t = day(m, i);
+                    return (
+                      <button
+                        key={t}
+                        tabIndex={
+                          t ===
+                          (draft.start >= m && draft.start < month(m, 1) ? day(draft.start) : m)
+                            ? 0
+                            : -1
                         }
-                      }}
-                    >
-                      {i + 1}
-                    </button>
-                  );
-                })}
+                        data-date={t}
+                        style={{ gridColumn: i ? undefined : ((new Date(t).getDay() + 6) % 7) + 1 }}
+                        disabled={t > now}
+                        aria-label={dateText(t)}
+                        aria-pressed={t >= preview.start && t < preview.end}
+                        data-edge={t === preview.start || t === day(preview.end, -1)}
+                        onMouseEnter={() => setHover(t)}
+                        onClick={() => choose(t)}
+                        onKeyDown={(e) => {
+                          const off = (new Date(t).getDay() + 6) % 7;
+                          const toMonth = (x: number) =>
+                            Math.min(day(month(t, x), i), day(month(t, x + 1), -1));
+                          const next: Record<string, number> = {
+                            ArrowLeft: day(t, -1),
+                            ArrowRight: day(t, 1),
+                            ArrowUp: day(t, -7),
+                            ArrowDown: day(t, 7),
+                            Home: day(t, -off),
+                            End: day(t, 6 - off),
+                            PageUp: toMonth(-1),
+                            PageDown: toMonth(1),
+                          };
+                          if (next[e.key] != null) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            focus(next[e.key]);
+                          }
+                        }}
+                      >
+                        {i + 1}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
         <div className="u-row">
           <strong>{rangeText(draft)}</strong>
