@@ -64,6 +64,16 @@ const taskLabel = (e: Entry) =>
     : media(e)
       ? 'Muse ' + e.kind + ' · ' + e.label
       : 'Task ' + e.turn.slice(0, 8);
+async function historyPage(params: Record<string, unknown>): Promise<HistoryPage> {
+  const { records, ...page } = await request<Omit<HistoryPage, 'rows'> & { records: string }>(
+    'usage/history',
+    params,
+  );
+  const rows: Entry[] = JSON.parse(records);
+  if (!Array.isArray(rows) || rows.length > 512) throw Error('Invalid usage page');
+  return { ...page, rows };
+}
+
 function List({
   title,
   items,
@@ -522,6 +532,7 @@ export function UsageInsights({ sessions, name, nodes, initial, open, allowance 
   const [trail, setTrail] = useState<{ scope: Scope; range: Range; view: View; metric: Metric }[]>(
     [],
   );
+  const [readCount, setReadCount] = useState(0);
   const generation = useRef(0);
   const top = useRef<HTMLDivElement>(null);
   const move = () => {
@@ -531,6 +542,7 @@ export function UsageInsights({ sessions, name, nodes, initial, open, allowance 
   async function load(action = 'read', dates?: Range) {
     const id = ++generation.current;
     showDetail(undefined);
+    setReadCount(0);
     setPending(true);
     setError('');
     setNotice('');
@@ -547,15 +559,15 @@ export function UsageInsights({ sessions, name, nodes, initial, open, allowance 
         ? {}
         : { from: previous(actual, time).start, until: actual.end };
     try {
-      const result = await request<HistoryPage>('usage/history', {
+      const result = await historyPage({
         action,
         days,
         confirmed: action === 'clear' || action === 'retention',
         ...bounds,
       });
-      if (!Array.isArray(result.rows)) throw Error();
+
       while (result.before != null && id === generation.current) {
-        const next = await request<HistoryPage>('usage/history', {
+        const next = await historyPage({
           action: 'read',
           before: result.before,
           epoch: result.epoch,
@@ -564,6 +576,8 @@ export function UsageInsights({ sessions, name, nodes, initial, open, allowance 
         if (next.before != null && next.before >= result.before) throw Error();
         result.rows.push(...next.rows);
         result.before = next.before;
+        if (id === generation.current && result.rows.length % 8192 === 0)
+          setReadCount(result.rows.length);
       }
       if (id !== generation.current) return;
       setPage(result);
@@ -697,6 +711,35 @@ export function UsageInsights({ sessions, name, nodes, initial, open, allowance 
     select({ ...scope, project: projectKey(e), session: e.session, task: id });
   };
   const active = scope.task && groups.representative.get(scope.task);
+  // Only link an exact session identity. A child summary can describe the same
+  // work as a detailed model call, so it never contributes to token totals.
+  const delegated = useMemo(() => {
+    if (!active || !page) return [];
+    const children = new Set(
+      nodes
+        .filter(
+          (t) =>
+            t.sessionId === active.session &&
+            t.turnId === active.turn &&
+            t.childSessionId &&
+            t.childSessionId !== active.session,
+        )
+        .map((t) => t.childSessionId),
+    );
+    if (!children.size) return [];
+    return rank(
+      page.rows.filter(
+        (r) =>
+          children.has(r.session) &&
+          r.kind === 'model' &&
+          r.at >= period.start &&
+          r.at < period.end &&
+          r.at <= now,
+      ),
+      (r) => r.session,
+      (r) => amount(r, 'Tokens'),
+    );
+  }, [active, nodes, page, period, now]);
   const relations = new Map<string, string>();
   if (active) {
     const list = mission?.plan.tasks ?? [];
@@ -785,7 +828,11 @@ export function UsageInsights({ sessions, name, nodes, initial, open, allowance 
         </button>
       </div>
       {error && <p role="alert">{error}</p>}
-      {pending && <p role="status">Reading local history…</p>}
+      {pending && (
+        <p role="status">
+          Reading local history…{readCount > 0 ? ' ' + n(readCount) + ' observations' : ''}
+        </p>
+      )}
       {page && !pending && (
         <>
           <div className="u-row u-filters">
@@ -965,6 +1012,14 @@ export function UsageInsights({ sessions, name, nodes, initial, open, allowance 
                 <button className="u-primary" onClick={() => open(owner, active.turn)}>
                   {labels.has(taskKey(active)) ? 'Open task on canvas' : 'Open session'}
                 </button>
+              )}
+              {delegated.length > 0 && (
+                <List
+                  title="Delegated sessions · separate tokens"
+                  items={delegated}
+                  label={sessionName}
+                  select={(session) => select({ session })}
+                />
               )}
               {relations.size > 0 && (
                 <div className="u-wrap">

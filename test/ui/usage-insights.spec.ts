@@ -51,6 +51,17 @@ test('explore usage, select custom dates, inspect outcomes and manage retention'
         totalItems: 1,
         turns: [{ turnId: 't1', terminal: 'completed', state: 'settled' }],
         items: [
+          ...(id === 's1'
+            ? [1, 2].map((k) => ({
+                itemId: 'child' + k,
+                kind: 'subagent',
+                turnId: 't1',
+                childSessionId: 's2',
+                revision: 1,
+                status: 'completed',
+                usage: { inputTokens: 999, outputTokens: 1 },
+              }))
+            : []),
           {
             itemId: 'u1',
             kind: 'userMessage',
@@ -101,7 +112,7 @@ test('explore usage, select custom dates, inspect outcomes and manage retention'
       if (action === 'pause' || action === 'resume') paused = action === 'pause';
       if (action === 'retention' && confirmed) days = args.params.days;
       return {
-        rows,
+        records: JSON.stringify(rows),
         paused,
         days,
         lost: 0,
@@ -166,7 +177,15 @@ test('explore usage, select custom dates, inspect outcomes and manage retention'
   await expect(dialog.locator('.u-bars button')).toHaveCount(2);
   await click('‹ Back');
   await click('Explore');
-  await dialog.locator('.u-branch div button').first().click();
+  await dialog
+    .locator('.u-branch')
+    .filter({ hasText: 'Checkout' })
+    .locator('div button')
+    .first()
+    .click();
+  await expect(
+    dialog.locator('.u-card').filter({ hasText: 'Delegated sessions' }).locator('.u-rank'),
+  ).toHaveCount(1);
   await expect(dialog.getByRole('button', { name: /View session activity/ })).toBeVisible();
   await dialog.locator('.u-entry').first().click();
   await expect(dialog.locator('.u-entry[aria-expanded=true]')).toHaveCount(1);

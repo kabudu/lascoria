@@ -342,29 +342,31 @@ fn history(db: &mut Connection, p: &Value, lost: &AtomicU64) -> Result<Value> {
     let before = p["before"].as_i64().unwrap_or(i64::MAX);
     let from = p["from"].as_i64().unwrap_or(0);
     let until = p["until"].as_i64().unwrap_or(i64::MAX);
-    let mut rows = vec![];
-    let mut next = None;
-    {
-        // Keyset paging in insertion order. Avoid sorting the entire matching
-        // time index again for each page of a long history.
-        let mut stmt=tx.prepare_cached("SELECT rowid,observed_ms,session,project,turn,activity,label,status,model,serving_model,effort,prompt,output,cache_read,cache_write,reasoning,duration_ms FROM calls NOT INDEXED WHERE rowid<? AND observed_ms>=? AND observed_ms<? ORDER BY rowid DESC LIMIT 512")?;
-        let mut cursor = stmt.query(params![before, from, until])?;
-        while let Some(r) = cursor.next()? {
-            let text = |i: usize| r.get::<_, Option<String>>(i);
-            let number = |i: usize| r.get::<_, Option<i64>>(i);
-            next = number(0)?;
-            rows.push(json!({"at":number(1)?,"session":text(2)?,"project":text(3)?,"turn":text(4)?,"kind":text(5)?,"label":text(6)?,"status":text(7)?,"model":text(8)?,"serving":text(9)?,"effort":text(10)?,"prompt":number(11)?,"output":number(12)?,"read":number(13)?,"write":number(14)?,"reasoning":number(15)?,"duration":number(16)?}));
-        }
-    }
+    // SQLite produces one typed JSON document per bounded page. Carry the
+    // document as text across both IPC hops so neither native process needs
+    // to allocate and parse a JSON tree for every counter on every call.
+    // Insertion order prevents re-sorting the time index on each page.
+    let mut stmt = tx.prepare_cached(
+        "SELECT json_group_array(json_object(
+           'at',observed_ms,'session',session,'project',project,'turn',turn,
+           'kind',activity,'label',label,'status',status,'model',model,
+           'serving',serving_model,'effort',effort,'prompt',prompt,'output',output,
+           'read',cache_read,'write',cache_write,'reasoning',reasoning,'duration',duration_ms
+         )), CASE WHEN count(*)=512 THEN min(id) END
+         FROM (SELECT rowid AS id,* FROM calls NOT INDEXED
+               WHERE rowid<? AND observed_ms>=? AND observed_ms<?
+               ORDER BY rowid DESC LIMIT 512)",
+    )?;
+    let (records, next): (String, Option<i64>) =
+        stmt.query_row(params![before, from, until], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    drop(stmt);
     tx.commit()?;
     if p["action"] == "clear" {
         lost.store(0, Ordering::Relaxed);
     }
-    if rows.len() < 512 {
-        next = None;
-    }
+
     Ok(
-        json!({"rows":rows,"before":next,"epoch":epoch,"days":days,"paused":paused,"first":first,"lost":lost.load(Ordering::Relaxed)}),
+        json!({"records":records,"before":next,"epoch":epoch,"days":days,"paused":paused,"first":first,"lost":lost.load(Ordering::Relaxed)}),
     )
 }
 
@@ -567,6 +569,10 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn rows(page: &Value) -> Value {
+        serde_json::from_str(page["records"].as_str().unwrap()).unwrap()
+    }
+
     fn journal() -> Result<Db> {
         let db = Db::open(Path::new(":memory:"))?;
         db.put(
@@ -718,23 +724,23 @@ mod tests {
         }
         let read = json!({"action":"read"});
         let view = history(&mut conn, &read, &lost)?;
-        assert_eq!(view["rows"].as_array().unwrap().len(), 1);
-        assert_eq!(view["rows"][0]["status"], "completed");
-        assert!(view["rows"][0]["label"].is_null());
+        assert_eq!(rows(&view).as_array().unwrap().len(), 1);
+        assert_eq!(rows(&view)[0]["status"], "completed");
+        assert!(rows(&view)[0]["label"].is_null());
         assert!(history(&mut conn, &json!({"action":"clear"}), &lost).is_err());
         history(&mut conn, &json!({"action":"pause"}), &lost)?;
         drop(conn);
         let mut conn = open(&root)?;
         save(&mut conn, &[call(&db, "local", 2, &frame()).unwrap()])?;
-        assert_eq!(history(&mut conn, &read, &lost)?["rows"], view["rows"]);
+        assert_eq!(rows(&history(&mut conn, &read, &lost)?), rows(&view));
         history(&mut conn, &json!({"action":"resume"}), &lost)?;
         assert_eq!(
             history(
                 &mut conn,
                 &json!({"action":"retention","days":7,"confirmed":true}),
                 &lost
-            )?["rows"],
-            json!([])
+            )?["records"],
+            "[]"
         );
         f["observed"] = json!(now() + 10);
         save(&mut conn, &[call(&db, "local", 2, &f).unwrap()])?;
@@ -777,10 +783,10 @@ mod tests {
         conn.execute_batch("PRAGMA max_page_count=32768")?;
         save(&mut conn, &records)?;
         let first = history(&mut conn, &json!({"action":"read"}), &lost)?;
-        assert_eq!(first["rows"].as_array().unwrap().len(), 512);
+        assert_eq!(rows(&first).as_array().unwrap().len(), 512);
         let next = json!({"action":"read","before":first["before"],"epoch":first["epoch"]});
         let tail = history(&mut conn, &next, &lost)?;
-        assert_eq!(tail["rows"].as_array().unwrap().len(), 18);
+        assert_eq!(rows(&tail).as_array().unwrap().len(), 18);
         assert!(tail["before"].is_null());
         forget_rows(&mut conn, &["local".into()])?;
         assert!(history(&mut conn, &next, &lost).is_err());
