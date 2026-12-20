@@ -197,6 +197,16 @@ test(
     assert.equal(s.sessions[0].state.reasoningEffort, 'low');
     assert.equal(s.sessions[1].state.modelRoute.modelId, 'stage-a-fixture');
     assert.equal(s.sessions[1].state.reasoningEffort, undefined);
+    const history = await request(directory, 'usage/history', { action: 'read' });
+    assert.ok(
+      history.rows.some((e) => e.kind === 'tool' && e.status === 'completed'),
+      JSON.stringify(history.rows),
+    );
+    assert.ok(
+      history.rows.some((e) => e.kind === 'approval'),
+      JSON.stringify(history.rows),
+    );
+    assert.ok(history.rows.some((e) => e.kind === 'task' && e.status === 'completed'));
     assert.equal(await readFile(join(workspace, 'approval-count.txt'), 'utf8'), 'approved');
     assert.equal(
       s.sessions[1].state.items.some((i) => i.kind === 'toolCall'),

@@ -24,6 +24,8 @@ import {
 const MAX_PROVENANCE_ITEMS = 10000;
 const MAX_PROVENANCE_BYTES = 2 * 1024 * 1024;
 
+import { activityObservation } from './activity.js';
+
 export function modelObservation(params, observed) {
   const id = (s) => (typeof s === 'string' && /^[a-zA-Z0-9._:-]{1,128}$/.test(s) ? s : undefined);
   const turn = id(params.turnId);
@@ -171,7 +173,12 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
     // carry no completion time. Never attribute those calls to the day of the replay.
     if (live && process.env.SCH_INSIGHTS_V1 === '1') {
       const frame = modelObservation(params, Date.now());
-      if (frame) send(frame);
+      if (frame) {
+        frame.effort = runtime?.session?.fold.sessionState.get(
+          'session/reasoningEffortChanged',
+        )?.reasoningEffort;
+        send(frame);
+      }
     }
     tokenCursors.add(params.viewCursor);
     if (tokenCursors.size > 20000) tokenCursors.delete(tokenCursors.values().next().value);
@@ -351,7 +358,12 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
           }
           return;
         }
-        rememberSource(event, !opening && !stale && !gapRecovery);
+        const live = !opening && !stale && !gapRecovery;
+        rememberSource(event, live);
+        if (live && process.env.SCH_INSIGHTS_V1 === '1' && event.method !== 'item/delta') {
+          const observation = activityObservation(event, Date.now());
+          if (observation) send(observation);
+        }
         // Advisory byte count. Estimate the envelope on high-frequency deltas
         // so streaming need not re-encode text already decoded by the SDK.
         // A long-running turn can cross these historical thresholds with a current fold.

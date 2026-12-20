@@ -16,7 +16,7 @@ use tokio::{
     process::Command,
     time::timeout,
 };
-const FINGERPRINT: &str = "sha256:933b5a50660e6538ab1c9614b01adcce2f8e0659bfa1c6d6fd9edfbc8a1da391";
+const FINGERPRINT: &str = "sha256:33703b4303bfe0605a52bb2b29607a34709f1cc25acc4e429b320079c97759d2";
 const MAX_SIZE: u64 = 768 * 1024 * 1024;
 #[derive(Default)]
 pub struct Setup(

@@ -82,6 +82,7 @@ for (const name of [
   'auth-worker.js',
   'creative-worker.js',
   'session-worker.js',
+  'activity.js',
   'projection-window.js',
   'permissions.js',
   'permission-probe.js',

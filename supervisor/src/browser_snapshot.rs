@@ -299,6 +299,20 @@ pub(crate) fn record(db: &SharedDb, params: &Value) -> Result<Value> {
         "after":{"commit":grant.head,"result":input.after},
     });
     store.put("presentation", &receipt_key(&grant.session), &result)?;
+    for (side, label) in [("before", "Baseline"), ("after", "After change")] {
+        crate::insights::receipt(
+            &store,
+            &grant.session,
+            None,
+            grant.id,
+            label,
+            if result[side]["result"]["outcome"] == "passed" {
+                "completed"
+            } else {
+                "failed"
+            },
+        );
+    }
     Ok(result)
 }
 

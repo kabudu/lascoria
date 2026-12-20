@@ -1,10 +1,14 @@
-//! Optional local model-call history. Losing an observation must never stop a turn.
+//! Optional local usage history. Losing an observation must never stop a turn.
 //! The supervisor owns one bounded writer, independent of the recovery database.
 use crate::db::Db;
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 use std::{
     path::Path,
     sync::mpsc::{SyncSender, sync_channel},
@@ -16,6 +20,11 @@ const HISTORY: i64 = 100_000;
 const BATCH: usize = 64;
 
 struct Call {
+    activity: String,
+    label: Option<String>,
+    status: Option<String>,
+    effort: Option<String>,
+    revision: i64,
     key: [u8; 32],
     session: String,
     project: Option<String>,
@@ -64,13 +73,102 @@ fn call(db: &Db, session: &str, generation: u64, frame: &Value) -> Option<Call> 
         "SELECT json_extract(value,'$.projectContext.id') FROM sessions WHERE id=?1
          AND json_extract(value,'$.generation')=?2 AND json_extract(value,'$.lifecycle') IS NOT 'archived'",
         params![session, i64::try_from(generation).ok()?], |row| row.get(0)).optional().ok()??;
-    let key = Sha256::new()
+    let activity = frame["activity"].as_str().unwrap_or("model");
+    if !matches!(
+        activity,
+        "receipt"
+            | "model"
+            | "task"
+            | "tool"
+            | "approval"
+            | "delegate"
+            | "retry"
+            | "image"
+            | "video"
+    ) || (activity != "model" && prompt + output != 0)
+    {
+        return None;
+    }
+    let mut digest = Sha256::new()
         .chain_update(session.as_bytes())
-        .chain_update([0])
-        .chain_update(cursor.as_bytes())
-        .finalize()
-        .into();
+        .chain_update([0]);
+    if activity != "model" {
+        digest.update(activity);
+        digest.update([0]);
+        digest.update(&turn);
+        digest.update([0]);
+    }
+    let key = digest.chain_update(cursor.as_bytes()).finalize().into();
     Some(Call {
+        activity: activity.into(),
+        label: frame["label"]
+            .as_str()
+            .filter(|v| {
+                matches!(
+                    *v,
+                    "bash"
+                        | "read"
+                        | "write"
+                        | "edit"
+                        | "glob"
+                        | "grep"
+                        | "search"
+                        | "apply_patch"
+                        | "web_search"
+                        | "web_fetch"
+                        | "shell"
+                        | "ls"
+                        | "task"
+                        | "read_file"
+                        | "write_file"
+                        | "list_files"
+                        | "run_command"
+                        | "update_plan"
+                        | "spawn_agent"
+                        | "view_image"
+                        | "Observe window"
+                        | "Press button"
+                        | "Check preview"
+                        | "Browser check"
+                        | "Baseline"
+                        | "After change"
+                        | "Project check"
+                        | "Preview permission"
+                        | "External tool"
+                        | "Other tool"
+                        | "subagent"
+                        | "workflow"
+                        | "Turn"
+                        | "Model"
+                        | "Generate"
+                        | "Animate"
+                        | "Continue"
+                        | "Edit"
+                )
+            })
+            .map(str::to_owned),
+        status: frame["status"]
+            .as_str()
+            .filter(|v| {
+                matches!(
+                    *v,
+                    "inProgress"
+                        | "completed"
+                        | "failed"
+                        | "cancelled"
+                        | "rejected"
+                        | "timedOut"
+                        | "approved"
+                        | "approvedForSession"
+                        | "approvedPolicyAmendment"
+                        | "denied"
+                        | "deniedPolicyAmendment"
+                        | "abort"
+                )
+            })
+            .map(str::to_owned),
+        effort: frame["effort"].as_str().and_then(identifier),
+        revision: count("revision").unwrap_or(0),
         key,
         session,
         project: project.as_deref().and_then(identifier),
@@ -98,7 +196,7 @@ fn open(directory: &Path) -> Result<Connection> {
     )?;
     db.busy_timeout(Duration::from_millis(100))?;
     ensure!(
-        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? <= 1,
+        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? <= 2,
         "Unsupported Insights database"
     );
     // Decline an unrelated SQLite file, including a copy of the session journal.
@@ -111,10 +209,10 @@ fn open(directory: &Path) -> Result<Connection> {
                     == 0),
         "Unrecognised Insights file"
     );
-    db.execute_batch("PRAGMA max_page_count=32768;")?;
+    db.execute_batch("PRAGMA max_page_count=32768; PRAGMA secure_delete=ON;")?;
     // Reopening an existing store must not rewrite the database header. In
     // particular, a cold cleanup should need only the deletion transaction.
-    if app == 0x4c534931 {
+    if app == 0x4c534931 && db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? == 2 {
         return Ok(db);
     }
     db.execute_batch(
@@ -127,18 +225,32 @@ fn open(directory: &Path) -> Result<Connection> {
           reasoning INTEGER, duration_ms INTEGER
         ) STRICT;
         CREATE INDEX IF NOT EXISTS by_time ON calls(observed_ms);
-        PRAGMA user_version=1; COMMIT;",
+        ALTER TABLE calls ADD COLUMN activity TEXT NOT NULL DEFAULT 'model';
+        ALTER TABLE calls ADD COLUMN label TEXT;
+        ALTER TABLE calls ADD COLUMN status TEXT;
+        ALTER TABLE calls ADD COLUMN effort TEXT;
+        ALTER TABLE calls ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
+        CREATE TABLE prefs(paused INTEGER,days INTEGER, floor INTEGER,epoch INTEGER);
+        INSERT INTO prefs VALUES(0,0,0,1);
+        PRAGMA user_version=2; COMMIT;",
     )?;
     Ok(db)
 }
 
 fn save(db: &mut Connection, calls: &[Call]) -> Result<()> {
     let tx = db.transaction()?;
+    let (paused, floor) = trim(&tx)?;
+    if paused {
+        tx.commit()?;
+        return Ok(());
+    }
     {
         let mut stmt = tx.prepare_cached(
-            "INSERT INTO calls VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(identity) DO NOTHING",
+            "INSERT INTO calls VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(identity) DO UPDATE SET
+            revision=excluded.revision,status=excluded.status,duration_ms=coalesce(excluded.duration_ms,calls.duration_ms)
+            WHERE excluded.revision>calls.revision",
         )?;
-        for c in calls {
+        for c in calls.iter().filter(|c| c.observed >= floor) {
             stmt.execute(params![
                 c.key,
                 c.session,
@@ -152,7 +264,12 @@ fn save(db: &mut Connection, calls: &[Call]) -> Result<()> {
                 c.read,
                 c.write,
                 c.reasoning,
-                c.duration
+                c.duration,
+                c.activity,
+                c.label,
+                c.status,
+                c.effort,
+                c.revision
             ])?;
         }
     }
@@ -165,20 +282,123 @@ fn save(db: &mut Connection, calls: &[Call]) -> Result<()> {
     Ok(())
 }
 
+fn now() -> i64 {
+    crate::db::now_ms() as i64
+}
+fn trim(db: &Connection) -> Result<(bool, i64)> {
+    let (paused, days, floor): (bool, i64, i64) =
+        db.query_row("SELECT paused,days,floor FROM prefs", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
+    let cutoff = if days == 0 {
+        0
+    } else {
+        now() - days * 86_400_000
+    };
+    if cutoff > 0 {
+        db.execute("DELETE FROM calls WHERE observed_ms<?", [cutoff])?;
+    }
+    Ok((paused, floor.max(cutoff)))
+}
+
+fn history(db: &mut Connection, p: &Value, lost: &AtomicU64) -> Result<Value> {
+    let tx = db.transaction()?;
+    match p["action"].as_str() {
+        Some("clear") if p["confirmed"] == true => {
+            tx.execute("DELETE FROM calls", [])?;
+            tx.execute("UPDATE prefs SET epoch=epoch+1,floor=?", [now() + 1])?;
+        }
+        Some("resume") => {
+            tx.execute(
+                "UPDATE prefs SET paused=0,epoch=epoch+1,floor=? WHERE paused=1",
+                [now() + 1],
+            )?;
+        }
+        Some("pause") => {
+            tx.execute("UPDATE prefs SET paused=1,epoch=epoch+1", [])?;
+        }
+        Some("retention")
+            if matches!(p["days"].as_i64(), Some(0 | 7 | 30 | 90 | 365))
+                && p["confirmed"] == true =>
+        {
+            tx.execute(
+                "UPDATE prefs SET days=?,epoch=epoch+1",
+                [p["days"].as_i64()],
+            )?;
+        }
+        Some("read") => {}
+        _ => anyhow::bail!("Check the usage history action"),
+    }
+    let (paused, _) = trim(&tx)?;
+    let (days, epoch): (i64, i64) = tx.query_row("SELECT days,epoch FROM prefs", [], |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })?;
+    ensure!(
+        p["epoch"].is_null() || p["epoch"] == epoch,
+        "Usage history changed. Refresh."
+    );
+    let first: Option<i64> =
+        tx.query_row("SELECT min(observed_ms) FROM calls", [], |r| r.get(0))?;
+    let before = p["before"].as_i64().unwrap_or(i64::MAX);
+    let from = p["from"].as_i64().unwrap_or(0);
+    let until = p["until"].as_i64().unwrap_or(i64::MAX);
+    let mut rows = vec![];
+    let mut next = None;
+    {
+        // Keyset paging in insertion order. Avoid sorting the entire matching
+        // time index again for each page of a long history.
+        let mut stmt=tx.prepare_cached("SELECT rowid,observed_ms,session,project,turn,activity,label,status,model,serving_model,effort,prompt,output,cache_read,cache_write,reasoning,duration_ms FROM calls NOT INDEXED WHERE rowid<? AND observed_ms>=? AND observed_ms<? ORDER BY rowid DESC LIMIT 512")?;
+        let mut cursor = stmt.query(params![before, from, until])?;
+        while let Some(r) = cursor.next()? {
+            let text = |i: usize| r.get::<_, Option<String>>(i);
+            let number = |i: usize| r.get::<_, Option<i64>>(i);
+            next = number(0)?;
+            rows.push(json!({"at":number(1)?,"session":text(2)?,"project":text(3)?,"turn":text(4)?,"kind":text(5)?,"label":text(6)?,"status":text(7)?,"model":text(8)?,"serving":text(9)?,"effort":text(10)?,"prompt":number(11)?,"output":number(12)?,"read":number(13)?,"write":number(14)?,"reasoning":number(15)?,"duration":number(16)?}));
+        }
+    }
+    tx.commit()?;
+    if p["action"] == "clear" {
+        lost.store(0, Ordering::Relaxed);
+    }
+    if rows.len() < 512 {
+        next = None;
+    }
+    Ok(
+        json!({"rows":rows,"before":next,"epoch":epoch,"days":days,"paused":paused,"first":first,"lost":lost.load(Ordering::Relaxed)}),
+    )
+}
+
+pub fn request(db: &crate::worker::SharedDb, p: Value) -> Result<Value> {
+    let (reply, answer) = sync_channel(1);
+    {
+        let guard = db.lock().unwrap();
+        let sender = guard.2.as_ref().and_then(|r| r.sender.as_ref());
+        ensure!(
+            sender.is_some_and(|s| s.try_send(Work::Query(p, reply)).is_ok()),
+            "Usage history unavailable. Try again."
+        );
+    }
+    answer.recv_timeout(Duration::from_secs(5))?
+}
 enum Work {
+    Query(Value, SyncSender<Result<Value>>),
     Observe(Box<Call>),
     Forget(Vec<String>, SyncSender<bool>),
 }
 
 fn forget_rows(connection: &mut Connection, sessions: &[String]) -> Result<()> {
-    connection.execute(
+    let tx = connection.transaction()?;
+    tx.execute(
         "DELETE FROM calls WHERE session IN (SELECT value FROM json_each(?1))",
         [serde_json::to_string(sessions)?],
     )?;
+    tx.execute("UPDATE prefs SET epoch=epoch+1", [])?;
+    tx.commit()?;
     Ok(())
 }
 
 pub struct Recorder {
+    lost: Arc<AtomicU64>,
     sender: Option<SyncSender<Work>>,
     writer: Option<thread::JoinHandle<()>>,
 }
@@ -187,19 +407,40 @@ impl Recorder {
     pub fn start(dir: &Path) -> Option<Self> {
         let directory = dir.to_owned();
         let (sender, receiver) = sync_channel(256);
+        let lost = Arc::new(AtomicU64::new(0));
+        let drops = lost.clone();
         let writer = thread::Builder::new()
             .name("insights".into())
             .spawn(move || {
                 let mut connection = None;
                 let mut batch = Vec::with_capacity(BATCH);
                 let mut warned = false;
-                while let Ok(first) = receiver.recv() {
+                loop {
+                    let first = match receiver.recv_timeout(Duration::from_secs(3600)) {
+                        Ok(work) => work,
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                            if let Some(db) = connection.as_ref() {
+                                let _ = trim(db);
+                            } else if directory.join("insights.sqlite").is_file()
+                                && let Ok(db) = open(&directory)
+                            {
+                                let _ = trim(&db);
+                            }
+                            continue;
+                        }
+                    };
                     let mut removal = None;
+                    let mut query = None;
                     for work in std::iter::once(first)
                         .chain(receiver.try_iter())
                         .take(BATCH)
                     {
                         match work {
+                            Work::Query(p, reply) => {
+                                query = Some((p, reply));
+                                break;
+                            }
                             Work::Observe(row) => batch.push(*row),
                             Work::Forget(ids, reply) => {
                                 removal = Some((ids, reply));
@@ -211,7 +452,8 @@ impl Recorder {
                         batch.retain(|row| !ids.contains(&row.session));
                     }
                     let result = (|| -> Result<()> {
-                        if batch.is_empty()
+                        if query.is_none()
+                            && batch.is_empty()
                             && connection.is_none()
                             && !directory.join("insights.sqlite").try_exists()?
                         {
@@ -227,12 +469,16 @@ impl Recorder {
                         if let Some((ids, _)) = &removal {
                             forget_rows(db, ids)?;
                         }
+                        if let Some((p, reply)) = query.take() {
+                            let _ = reply.try_send(history(db, &p, &drops));
+                        }
                         Ok(())
                     })();
                     if let Some((_, reply)) = removal {
                         let _ = reply.try_send(result.is_ok());
                     }
                     if result.is_err() {
+                        drops.fetch_add(batch.len() as u64, Ordering::Relaxed);
                         connection = None;
                         if !warned {
                             eprintln!("Insights could not save some observations");
@@ -244,6 +490,7 @@ impl Recorder {
             })
             .ok()?;
         Some(Self {
+            lost,
             sender: Some(sender),
             writer: Some(writer),
         })
@@ -259,11 +506,44 @@ impl Drop for Recorder {
     }
 }
 
+/// Keep native action receipts separate from the SDK tool that requested them.
+pub fn receipt(
+    db: &Db,
+    session: &str,
+    turn: Option<&str>,
+    id: uuid::Uuid,
+    label: &str,
+    status: &str,
+) {
+    if db.2.is_none() {
+        return;
+    }
+    let Ok(Some(generation)) =
+        db.0.query_row(
+            "SELECT json_extract(value,'$.generation') FROM sessions WHERE id=?",
+            [session],
+            |r| r.get::<_, u32>(0),
+        )
+        .optional()
+    else {
+        return;
+    };
+    let key = id.to_string();
+    record(
+        db,
+        session,
+        u64::from(generation),
+        &json!({"activity":"receipt","turn":turn.unwrap_or(&key),"observed":now(),"cursor":format!("{label}:{key}"),"prompt":0,"output":0,"total":0,"label":label,"status":status}),
+    );
+}
+
 pub fn record(db: &Db, session: &str, generation: u64, frame: &Value) {
-    if let Some(sender) = db.2.as_ref().and_then(|r| r.sender.as_ref())
+    if let Some(recorder) = &db.2
+        && let Some(sender) = &recorder.sender
         && let Some(row) = call(db, session, generation, frame)
+        && sender.try_send(Work::Observe(Box::new(row))).is_err()
     {
-        let _ = sender.try_send(Work::Observe(Box::new(row)));
+        recorder.lost.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -406,6 +686,7 @@ mod tests {
         let mut db = journal()?;
         let (tx, rx) = sync_channel(1);
         db.2 = Some(Recorder {
+            lost: Arc::default(),
             sender: Some(tx),
             writer: None,
         });
@@ -414,6 +695,98 @@ mod tests {
         db.put("sessions", "local", &json!({"generation":3}))?;
         assert!(forget(&db, &["local".into()]).is_err());
         assert!(rx.try_recv().is_ok() && rx.try_recv().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn revisions_retention_and_clear_are_fenced() -> Result<()> {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&root)?;
+        let db = journal()?;
+        let mut conn = open(&root)?;
+        let lost = AtomicU64::new(3);
+        let mut f = frame();
+        f["activity"] = json!("tool");
+        f["label"] = json!("custom private");
+        f["prompt"] = json!(0);
+        f["output"] = json!(0);
+        f["total"] = json!(0);
+        for (rev, status) in [(1, "inProgress"), (3, "completed"), (2, "failed")] {
+            f["revision"] = json!(rev);
+            f["status"] = json!(status);
+            save(&mut conn, &[call(&db, "local", 2, &f).unwrap()])?;
+        }
+        let read = json!({"action":"read"});
+        let view = history(&mut conn, &read, &lost)?;
+        assert_eq!(view["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(view["rows"][0]["status"], "completed");
+        assert!(view["rows"][0]["label"].is_null());
+        assert!(history(&mut conn, &json!({"action":"clear"}), &lost).is_err());
+        history(&mut conn, &json!({"action":"pause"}), &lost)?;
+        drop(conn);
+        let mut conn = open(&root)?;
+        save(&mut conn, &[call(&db, "local", 2, &frame()).unwrap()])?;
+        assert_eq!(history(&mut conn, &read, &lost)?["rows"], view["rows"]);
+        history(&mut conn, &json!({"action":"resume"}), &lost)?;
+        assert_eq!(
+            history(
+                &mut conn,
+                &json!({"action":"retention","days":7,"confirmed":true}),
+                &lost
+            )?["rows"],
+            json!([])
+        );
+        f["observed"] = json!(now() + 10);
+        save(&mut conn, &[call(&db, "local", 2, &f).unwrap()])?;
+        assert!(!history(&mut conn, &read, &lost)?["first"].is_null());
+        history(
+            &mut conn,
+            &json!({"action":"clear","confirmed":true}),
+            &lost,
+        )?;
+        save(&mut conn, &[call(&db, "local", 2, &frame()).unwrap()])?;
+        let cleared = history(&mut conn, &read, &lost)?;
+        assert_eq!(cleared["lost"], 0);
+        assert!(cleared["first"].is_null());
+        drop(conn);
+        std::fs::remove_file(root.join("insights.sqlite"))?;
+        std::fs::remove_dir(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn paging_handles_equal_timestamps_removal_and_storage_failures() -> Result<()> {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&root)?;
+        let db = journal()?;
+        let mut conn = open(&root)?;
+        let lost = AtomicU64::default();
+        let mut event = frame();
+        let mut records = vec![];
+        for i in 0..530 {
+            event["cursor"] = json!(i.to_string());
+            records.push(call(&db, "local", 2, &event).unwrap());
+        }
+        let locker = open(&root)?;
+        locker.execute_batch("BEGIN EXCLUSIVE")?;
+        assert!(save(&mut conn, &records).is_err());
+        locker.execute_batch("ROLLBACK")?;
+        drop(locker);
+        conn.execute_batch("PRAGMA max_page_count=6")?;
+        assert!(save(&mut conn, &records).is_err());
+        conn.execute_batch("PRAGMA max_page_count=32768")?;
+        save(&mut conn, &records)?;
+        let first = history(&mut conn, &json!({"action":"read"}), &lost)?;
+        assert_eq!(first["rows"].as_array().unwrap().len(), 512);
+        let next = json!({"action":"read","before":first["before"],"epoch":first["epoch"]});
+        let tail = history(&mut conn, &next, &lost)?;
+        assert_eq!(tail["rows"].as_array().unwrap().len(), 18);
+        assert!(tail["before"].is_null());
+        forget_rows(&mut conn, &["local".into()])?;
+        assert!(history(&mut conn, &next, &lost).is_err());
+        drop(conn);
+        std::fs::remove_file(root.join("insights.sqlite"))?;
+        std::fs::remove_dir(root)?;
         Ok(())
     }
 }

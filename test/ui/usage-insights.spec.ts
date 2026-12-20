@@ -1,0 +1,196 @@
+import { test, expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+import { day, daysBetween, preset, previous } from '../../ui/usageDates';
+import { serialize } from '../../ui/usageData';
+
+test('local calendar boundaries and safe exports', () => {
+  const old = process.env.TZ;
+  try {
+    for (const zone of ['America/New_York', 'Asia/Kathmandu', 'Australia/Lord_Howe']) {
+      process.env.TZ = zone;
+      for (const now of [
+        new Date(2024, 1, 29, 12, 35),
+        new Date(2024, 2, 10, 12, 35),
+        new Date(2024, 10, 3, 12, 35),
+      ]) {
+        const r = preset('Last 7 days', +now, null);
+        expect(daysBetween(r.start, r.end)).toBe(7);
+        expect(new Date(previous(r, +now).end).getHours()).toBe(12);
+        expect(new Date(r.start).getMinutes()).toBe(0);
+      }
+    }
+  } finally {
+    if (old) process.env.TZ = old;
+    else delete process.env.TZ;
+  }
+  expect(serialize([{ turn: '-1+1' } as any], { zone: 'UTC' }, 'csv')).toContain("'-1+1");
+});
+
+test('explore usage, select custom dates, inspect outcomes and manage retention', async ({
+  page,
+}) => {
+  const now = Date.now();
+  const status = {
+    pid: 1,
+    version: 'v1',
+    features: ['usageHistory'],
+    commands: [],
+    sessions: ['s1', 's2', 's3'].map((id, i) => ({
+      id,
+      workspace: '/repo',
+      displayName: ['Checkout', 'Review workflow', 'Design examples'][i],
+      projectContext:
+        i === 2 ? undefined : { id: 'proj', name: 'Storefront', folders: [], revision: 1 },
+      generation: 1,
+      lifecycle: i === 1 ? 'archived' : 'connected',
+      interruptions: [],
+      state: {
+        current: true,
+        approvals: [],
+        userInputs: [],
+        totalItems: 1,
+        turns: [{ turnId: 't1', terminal: 'completed', state: 'settled' }],
+        items: [
+          {
+            itemId: 'u1',
+            kind: 'userMessage',
+            text: 'Review token layout',
+            status: 'completed',
+            revision: 1,
+            turnId: 't1',
+          },
+        ],
+      },
+    })),
+  };
+  let rows = Array.from({ length: 60 }, (_, i) =>
+    ['model', 'tool', 'task', 'image', 'video', 'approval', 'retry', 'delegate'].map((kind, j) => ({
+      at: day(now, -i - 1) + 43200000 + j,
+      kind,
+      session: 's' + (1 + (i % 3)),
+      project: i % 3 === 2 ? null : 'proj',
+      turn: 't1',
+      model: 'Muse Ember',
+      status: kind === 'tool' && i % 4 === 0 ? 'failed' : 'completed',
+      label:
+        kind === 'tool'
+          ? ['bash', 'edit', 'read', 'grep', 'Check preview'][i % 5]
+          : kind === 'model'
+            ? null
+            : 'Generate',
+      prompt: j === 0 ? 1000 * (1 + (i % 7)) : 0,
+      output: j === 0 ? 200 + i * 11 : 0,
+      read: j === 0 ? 320 : null,
+      write: null,
+      reasoning: null,
+      duration: 200,
+    })),
+  ).flat();
+  let paused = false,
+    days = 0;
+  let exported = '';
+  await page.exposeFunction('usageBridge', async (command: string, args: any) => {
+    if (command === 'connect_supervisor' || args?.operation === 'status') return status;
+    if (command === 'export_usage') {
+      exported = args.contents;
+      return true;
+    }
+    if (args?.operation === 'usage/history') {
+      const { action, confirmed } = args.params;
+      if (action === 'clear' && confirmed) rows = [];
+      if (action === 'pause' || action === 'resume') paused = action === 'pause';
+      if (action === 'retention' && confirmed) days = args.params.days;
+      return {
+        rows,
+        paused,
+        days,
+        lost: 0,
+        first: rows.at(-1)?.at ?? null,
+        epoch: 1,
+        before: null,
+      };
+    }
+    if (args?.operation === 'presentation/get')
+      return { revision: 0, value: { sessionId: 's1', selection: 's1:t1' } };
+    if (args?.operation === 'review/list') return { artifacts: [], evidence: [] };
+    return {};
+  });
+  await page.addInitScript(() => {
+    (window as any).__TAURI_INTERNALS__ = {
+      invoke: (cmd: string, args: any) => (window as any).usageBridge(cmd, args),
+    };
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open command palette' }).click();
+  await page.getByText('/insights · Usage insights').click();
+  const dialog = page.locator('.u-dialog');
+  const click = (name: string) => dialog.getByRole('button', { name, exact: true }).click();
+  await expect(dialog.locator('.u-total')).toBeVisible();
+  const shot = async (name: string) => {
+    await expect
+      .poll(() => dialog.evaluate((el) => el.scrollWidth - el.clientWidth))
+      .toBeLessThanOrEqual(1);
+    await page.screenshot({ path: '.dev/usage16-' + name + '.png' });
+  };
+  for (const [theme, width] of [
+    ['light', 1280],
+    ['dark', 820],
+    ['light', 390],
+  ] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
+    await shot('overview-' + width);
+    await click('Last 30 days');
+    await expect(dialog.locator('.u-calendar')).toBeVisible();
+    await shot('calendar-' + width);
+    await page.keyboard.press('Escape');
+    await expect(dialog.locator('.u-calendar')).toBeHidden();
+    await click('Efficiency');
+    await shot('efficiency-' + width);
+    await click('Explore');
+    await shot('map-' + width);
+    await click('History');
+    await shot('history-' + width);
+    await click('Overview');
+  }
+  await page.setViewportSize({ width: 1300, height: 980 });
+  expect((await new AxeBuilder({ page }).include('.u-dialog').analyze()).violations).toEqual([]);
+  await click('Last 30 days');
+  await expect(dialog.locator('.u-calendar')).toBeVisible();
+  expect((await new AxeBuilder({ page }).include('.u-calendar').analyze()).violations).toEqual([]);
+  const first = dialog.locator('.u-days button:enabled').first();
+  await first.click();
+  await first.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await click('Apply dates');
+  await expect(dialog.locator('.u-bars button')).toHaveCount(2);
+  await click('‹ Back');
+  await click('Explore');
+  await dialog.locator('.u-branch div button').first().click();
+  await expect(dialog.getByRole('button', { name: /View session activity/ })).toBeVisible();
+  await dialog.locator('.u-entry').first().click();
+  await expect(dialog.locator('.u-entry[aria-expanded=true]')).toHaveCount(1);
+  await click('‹ Back');
+  await click('Overview');
+  await click('Tools');
+  await expect(dialog.locator('.u-total')).toHaveText('29');
+  await click('Media');
+  await expect(dialog.locator('.u-total')).toHaveText('58');
+  await click('Tokens');
+  await dialog.locator('.u-bars button').first().click();
+  await expect(dialog.locator('.u-map')).toBeVisible();
+  await click('‹ Back');
+  await click('History');
+  await click('Save JSON');
+  await expect.poll(() => JSON.parse(exported).observations.length).toBe(232);
+  await click('Pause collection');
+  await click('Resume collection');
+  await dialog.getByLabel('Keep history').selectOption('7');
+  await click('Save retention');
+  await click('Apply retention');
+  await click('Clear history…');
+  await click('Delete history');
+  await expect(dialog.getByText('Usage history cleared.')).toBeVisible();
+  await click('Overview');
+  await expect(dialog.locator('.u-total')).toHaveText('0');
+});

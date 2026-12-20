@@ -8,12 +8,14 @@ export function UsageShortcut({
   enabled,
   subscription,
   accountKey,
+  inspect,
   manage,
   fallback,
 }: {
   enabled: boolean;
   subscription: boolean;
   accountKey: string;
+  inspect: () => void;
   manage: () => void;
   fallback?: ReactNode;
 }) {
@@ -161,6 +163,16 @@ export function UsageShortcut({
               {error && usage && (
                 <p role="status">Could not refresh. Showing the last reported figures.</p>
               )}
+              <button
+                className="usage-popover-manage"
+                onClick={() => {
+                  setOpen(false);
+                  button.current?.focus();
+                  inspect();
+                }}
+              >
+                Usage insights <span aria-hidden="true">›</span>
+              </button>
               <button
                 className="usage-popover-manage"
                 onClick={() => {

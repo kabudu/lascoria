@@ -4,7 +4,7 @@ Started 15 October 2026 from `2253fd4`; reconciled 4 November after v0.1.9. Scop
 
 ## Usage insights, v0.16.0 in development
 
-[Exploration and collection](usage-insights.md) covers real SDK notifications with a controlled local provider, model-call timestamps and a separate bounded database. The usage UI, other event families and cross-platform acceptance remain open.
+[Exploration and collection](usage-insights.md) covers real SDK notifications with a controlled local provider, model-call timestamps and a separate bounded database. The calendar, task map, rankings, activity receipts, efficiency breakdowns, local exports and history controls are available in the development build. See the linked checklist for validation and remaining acceptance.
 
 ## Living Studio, v0.15.0
 

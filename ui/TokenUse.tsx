@@ -6,9 +6,11 @@ const n = (value: number) => value.toLocaleString();
 export function TokenUse({
   state,
   turnId,
+  inspect,
 }: {
   state: Record<string, any> | undefined;
   turnId?: string;
+  inspect: () => void;
 }) {
   const facts = tokenFacts(state, turnId);
   const models = Object.entries(facts.byModel);
@@ -21,6 +23,7 @@ export function TokenUse({
         </span>
       </summary>
       <div className="token-use-body">
+        <button onClick={inspect}>Explore usage ↗</button>
         <dl className="token-metrics">
           <div>
             <dt>This session</dt>

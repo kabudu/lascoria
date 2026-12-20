@@ -38,3 +38,33 @@ test('Insights sends a narrow model observation without content or cache double 
   ])
     assert.equal(modelObservation({ ...input, ...bad }, 123), undefined);
 });
+
+import { activityObservation } from '../src/activity.js';
+test('activity records fixed categories without arguments, decisions or custom names leaking content', () => {
+  const item = {
+    kind: 'toolCall',
+    itemId: 'i',
+    turnId: 't',
+    revision: 2,
+    status: 'completed',
+    tool: 'mcp__private__private',
+    arguments: 'private',
+  };
+  const obs = activityObservation({ method: 'item/completed', params: { item } }, 100);
+  assert.equal(obs.label, 'External tool');
+  assert.ok(!JSON.stringify(obs).includes('private'));
+  assert.equal(activityObservation({ method: 'item/delta', params: { item } }, 100), undefined);
+  for (const [method, activity] of [
+    ['turn/completed', 'task'],
+    ['turn/modelRetryScheduled', 'retry'],
+    ['approval/resolved', 'approval'],
+  ]) {
+    assert.equal(
+      activityObservation(
+        { method, params: { turnId: 't', viewCursor: 'v', approvalId: 'a' } },
+        111,
+      ).activity,
+      activity,
+    );
+  }
+});

@@ -131,7 +131,7 @@ test(
       try {
         return db
           .prepare(
-            'SELECT session, project, turn, observed_ms, prompt + output AS total FROM calls ORDER BY rowid',
+            "SELECT session, project, turn, observed_ms, prompt + output AS total FROM calls WHERE activity='model' ORDER BY rowid",
           )
           .all();
       } finally {

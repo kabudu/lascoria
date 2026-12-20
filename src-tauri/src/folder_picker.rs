@@ -290,6 +290,62 @@ pub async fn pick_file(
         .map_err(|_| "File chooser closed unexpectedly")?
 }
 
+/// Only write a new, explicitly chosen local document.
+#[tauri::command]
+pub async fn export_usage(
+    window: tauri::WebviewWindow,
+    picker: tauri::State<'_, FolderPicker>,
+    format: String,
+    contents: String,
+) -> Result<bool, String> {
+    use std::io::Write;
+    if !matches!(format.as_str(), "csv" | "json") || contents.len() > 128 * 1024 * 1024 {
+        return Err("Choose a smaller date range.".into());
+    }
+    let permit = picker.acquire()?;
+    let (send, receive) = oneshot::channel();
+    window
+        .app_handle()
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("Save usage insights")
+        .set_file_name(format!("lascoria-usage.{format}"))
+        .add_filter("Usage insights", &[format.as_str()])
+        .save_file(move |selection| {
+            let _permit = permit;
+            let _ = send.send(selection);
+        });
+    let Some(file) = receive
+        .await
+        .map_err(|_| "File chooser closed unexpectedly")?
+    else {
+        return Ok(false);
+    };
+    let path = file.into_path().map_err(|_| "Choose a local file.")?;
+    if path.extension().and_then(|x| x.to_str()) != Some(format.as_str()) {
+        return Err(format!("Choose a .{format} file."));
+    }
+    tokio::task::spawn_blocking(move || {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options
+            .open(&path)
+            .map_err(|_| "Choose a new file name in a writable folder.")?;
+        file.write_all(contents.as_bytes())
+            .and_then(|()| file.sync_all())
+            .map_err(|_| "Export incomplete. Check free space.")?;
+        Ok(true)
+    })
+    .await
+    .map_err(|_| "Export interrupted.")?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

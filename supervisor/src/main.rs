@@ -79,6 +79,7 @@ const FEATURES: &[&str] = &[
     "attachments",
     "transcriptExport",
     "usageLatest",
+    "usageHistory",
     "supportReport",
     "compaction",
     "effortPresets",
@@ -1706,6 +1707,7 @@ async fn connection(
         if request["operation"] == "diagnostics" { return Ok(metrics.lock().unwrap().snapshot()); }
         // The cached account observation: no host, session lane or model request involved.
         if request["operation"] == "usage/latest" { return Ok(usage::latest()); }
+        if request["operation"] == "usage/history" { return tokio::task::spawn_blocking(move || insights::request(&db,request["params"].clone())).await?; }
         if let Some(operation @ ("browser/screenshotAdd" | "browser/screenshotList" | "browser/screenshotRead" | "browser/screenshotRemove")) =
             request["operation"].as_str()
         {

@@ -5,6 +5,7 @@ Updated 8 November 2026, after v0.3.0. This is the consolidated product/release 
 ## Usage insights
 
 - [x] Probe both Muse versions and exercise local model-call timestamping across recovery.
+- [x] Implement the local usage dashboard, calendar, tool and creative observations, exports and retention controls.
 - [ ] Complete the [v0.16.0 checklist](usage-insights.md), including coverage reporting, privacy controls, visual QA and platform validation.
 
 ## Living Studio

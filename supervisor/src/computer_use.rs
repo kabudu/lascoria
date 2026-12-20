@@ -205,6 +205,22 @@ pub async fn handle(db: &SharedDb, operation: &str, params: &Value) -> Result<Va
                 json!({"jpeg":data,"observation":observation,"interacts":share.interacts})
             };
             if let Some(pending) = share.pending.take() {
+                crate::insights::receipt(
+                    &db.lock().unwrap(),
+                    &share.session,
+                    Some(&pending.turn),
+                    observation,
+                    if pending.action.is_some() {
+                        "Press button"
+                    } else {
+                        "Observe window"
+                    },
+                    if result["pressed"] == false {
+                        "failed"
+                    } else {
+                        "completed"
+                    },
+                );
                 let _ = pending.reply.send(result);
             }
             Ok(json!({}))

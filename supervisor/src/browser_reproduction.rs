@@ -146,6 +146,18 @@ fn comparison(db: &Db, params: &Value, write: bool) -> Result<Value> {
             "result":result,
         });
         db.put("presentation", &result_key, &record)?;
+        crate::insights::receipt(
+            db,
+            session_id,
+            None,
+            Uuid::new_v4(),
+            "Browser check",
+            if record["result"]["outcome"] == "passed" {
+                "completed"
+            } else {
+                "failed"
+            },
+        );
         return Ok(record);
     }
     Ok(json!({
