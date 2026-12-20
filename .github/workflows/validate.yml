@@ -19,7 +19,9 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    # Manual Windows validation includes three ten-session trials after the desktop build.
+    # Leave room for hosted build variance without changing individual benchmark limits.
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && matrix.os == 'windows-latest' && 55 || 40 }}
     env:
       RUSTUP_TOOLCHAIN: '1.100.1'
     steps:
