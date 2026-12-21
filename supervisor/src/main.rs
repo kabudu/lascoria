@@ -17,6 +17,7 @@ mod delivery;
 mod git;
 mod insights;
 mod linked_browser;
+mod living_agents;
 mod metrics;
 mod mission;
 mod peer;
@@ -84,6 +85,7 @@ const FEATURES: &[&str] = &[
     "usageHistory",
     "supportReport",
     "compaction",
+    "livingAgents",
     "effortPresets",
     "testReuse",
     "decisionAssistance",
@@ -267,12 +269,14 @@ impl Actor {
         session: &str,
         wire: Option<Value>,
     ) -> Result<Value> {
-        let admission = if operation == "turn" {
+        let launching = operation == "turn"
+            || (operation == "agentControl" && living_agents::launches(&params));
+        let admission = if launching {
             Some(studio::ADMISSION.lock().await)
         } else {
             None
         };
-        if operation == "turn" {
+        if launching {
             let row = self.row(session)?;
             studio::check_turn(&row)?;
             if row["state"]["relayWorkspaceTrusted"] == true {
@@ -342,7 +346,25 @@ impl Actor {
         if prior["status"] == "applied" {
             command["status"] = json!("applied");
         }
-        if operation == "turn"
+        if operation == "agentControl"
+            && living_agents::branching(&command["params"])
+            && command["status"] == "applied"
+        {
+            let source = db
+                .get("sessions", session)?
+                .context("Source session unavailable")?;
+            let branch = living_agents::branch_row(&source, &command)?;
+            let child = branch["id"].as_str().context("Missing branch id")?;
+            let tx = db.0.unchecked_transaction()?;
+            ensure!(
+                db.get("sessions", child)?.is_none(),
+                "Conversation already exists"
+            );
+            db.put("sessions", child, &branch)?;
+            db.put("commands", id, &command)?;
+            tx.commit()?;
+            self.started_session = Some(child.to_owned());
+        } else if operation == "turn"
             && let Some(check) = command["params"].get("browserCheck")
             && let Some(turn_id) = command["result"]["turnId"].as_str()
             && let Some(mut row) = db.get("sessions", session)?
@@ -967,6 +989,7 @@ impl Actor {
             "skills",
             "permissions",
             "browserSetupRead",
+            "agentInventory",
         ]
         .contains(&operation)
         {
@@ -980,7 +1003,7 @@ impl Actor {
                 .get_mut(session)
                 .context("Worker unavailable")?
                 .call(
-                    json!({"id":Uuid::new_v4().to_string(),"operation":if operation == "output" {"readOutput"} else if ["models", "usage", "skills", "permissions", "browserSetupRead"].contains(&operation) {operation} else {"inspect"},"params":params}),
+                    json!({"id":Uuid::new_v4().to_string(),"operation":if operation == "output" {"readOutput"} else if ["models", "usage", "skills", "permissions", "browserSetupRead", "agentInventory"].contains(&operation) {operation} else {"inspect"},"params":params}),
                 )
                 .await?;
             ensure!(
@@ -1054,6 +1077,7 @@ impl Actor {
                 "setPermissionProfile",
                 "setApprovalMode",
                 "compact",
+                "agentControl",
                 "browserSetupStart"
             ]
             .contains(&operation),
@@ -1081,6 +1105,13 @@ impl Actor {
             return Ok(previous); // No automatic replay of uncertain side effects.
         }
         self.db.lock().unwrap().journal_admits()?;
+        let _session_slot = if operation == "start"
+            || (operation == "agentControl" && living_agents::branching(&params))
+        {
+            Some(living_agents::ADMISSION.lock().await)
+        } else {
+            None
+        };
         if operation == "start" {
             let _workspace_reference = storage_cleanup::workspace_reference()?;
             let project = projects::selected(&self.db.lock().unwrap(), &params)?;
@@ -1424,6 +1455,31 @@ impl Actor {
             row["lifecycle"] == "connected" && row["state"]["current"] == true,
             "Session state is not current; recover before issuing commands"
         );
+        if operation == "agentControl" {
+            living_agents::validate(&row, &params)?;
+            let _reference = if living_agents::branching(&params) {
+                ensure!(
+                    self.db
+                        .lock()
+                        .unwrap()
+                        .all("sessions")?
+                        .iter()
+                        .filter(|r| r["lifecycle"] != "archived")
+                        .count()
+                        < 10,
+                    "Archive a session before branching. Ten sessions are already open."
+                );
+                Some(storage_cleanup::workspace_reference()?)
+            } else {
+                None
+            };
+            if living_agents::launches(&params) || living_agents::branching(&params) {
+                projects::check_session(&row).await?;
+            }
+            return self
+                .dispatch(id, operation, params.clone(), session, None)
+                .await;
+        }
         // Attachments travel as verified private files read by the worker; the journal keeps
         // IDs only.
         let images = match params.get("attachments") {
@@ -2188,7 +2244,7 @@ async fn supervisor_main() -> Result<()> {
                     if stop { let _ = timeout(Duration::from_secs(5), call.delivered).await; break; }
                     continue;
                 }
-                if (["start", "turn", "steer", "resume", "setModel", "setEffort", "permissionPreflight", "setPermissionProfile", "setApprovalMode", "browserSetupStart", "compact", "answer", "decide", "relay/deliver", "relay/workspaceTrust", "mission/launch", "mission/plan", "mission/advance", "mission/review", "mission/alternativeStart", "mission/alternativeLaunch"].iter().any(|op| call.request["operation"] == *op) || (call.request["operation"] == "mission/control" && matches!(call.request["params"]["action"].as_str(),Some("start" | "resume"))))
+                if (["start", "turn", "agentControl", "steer", "resume", "setModel", "setEffort", "permissionPreflight", "setPermissionProfile", "setApprovalMode", "browserSetupStart", "compact", "answer", "decide", "relay/deliver", "relay/workspaceTrust", "mission/launch", "mission/plan", "mission/advance", "mission/review", "mission/alternativeStart", "mission/alternativeLaunch"].iter().any(|op| call.request["operation"] == *op) || (call.request["operation"] == "mission/control" && matches!(call.request["params"]["action"].as_str(),Some("start" | "resume"))))
                     && !account_ready.load(std::sync::atomic::Ordering::SeqCst) {
                     let _ = call.response.send(Err(anyhow::anyhow!("Sign in or reconnect your Muse account before continuing")));
                     continue;
@@ -2291,6 +2347,8 @@ async fn supervisor_main() -> Result<()> {
                             };
                             lanes.lock().unwrap().insert(session, Lane::new(next));
                         }
+                    }
+                    if starting || actor.started_session.is_some() {
                         // Failed starts also need a lane for explicit recovery.
                         if let Some(session) = actor.started_session.take()
                             && actor.row(&session).is_ok() {

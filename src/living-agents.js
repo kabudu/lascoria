@@ -1,0 +1,222 @@
+// This is not an MSP tunnel. Every argument is rebuilt from the current session
+// and the observed target. Never forward user-supplied objects to the host.
+import { createUuidV7Mint } from '@muse-code/sdk';
+const mint = createUuidV7Mint();
+export class AgentError extends Error {}
+function check(condition, message = 'This target changed. Refresh and try again.') {
+  if (!condition) throw new AgentError(message);
+}
+function text(value, max = 4000) {
+  check(
+    typeof value === 'string' && value.trim() && value.length <= max && !value.includes('\0'),
+    'Check the length and content of your message.',
+  );
+  return value.trim();
+}
+const childMethods = new Set([
+  'subagent/sendMessage',
+  'subagent/followupTask',
+  'subagent/stop',
+  'subagent/interrupt',
+  'subagent/resume',
+  'subagent/reopen',
+  'subagent/close',
+  'subagent/readResult',
+]);
+const workflowMethods = new Set([
+  'workflow/cancel',
+  'workflow/pause',
+  'workflow/resume',
+  'workflow/childControl',
+]);
+const goals = new Set(['goal/set', 'goal/edit', 'goal/pause', 'goal/resume', 'goal/clear']);
+export function livingAgents(publish) {
+  let releasing, recap, wait;
+  const queue = new Map();
+  function observe({ method, params: p }) {
+    if (
+      method === 'session/leaveCompleted' &&
+      releasing &&
+      p.commandId === releasing.commandId &&
+      p.sessionId === releasing.id
+    )
+      releasing.finish(p.outcome);
+    if (method === 'recap/completed' && p.commandId === recap?.id && recap) {
+      recap = {
+        id: p.commandId,
+        status: p.outcome,
+        title: p.title?.slice(0, 180),
+        text: p.text?.slice(0, 4000),
+      };
+      publish();
+    }
+    if (
+      (method === 'turn/started' || method === 'turn/unqueued' || method === 'turn/completed') &&
+      queue.delete(p.turnId)
+    )
+      publish();
+  }
+  async function branch(runtime, method, wire, id) {
+    check(runtime.profile.kind === 'durable', 'Branching requires a durable session.');
+    const { session } = await runtime.command(method, wire, id);
+    const child = session?.sessionId;
+    const source = method === 'session/fork' ? session?.forkedFrom : session?.sideFrom;
+    if (
+      !child ||
+      child === wire.sessionId ||
+      session.activeTurnId ||
+      source?.sessionId !== wire.sessionId ||
+      source.commandId !== id
+    )
+      throw Error('Muse did not confirm a new idle conversation.');
+    // These fresh, empty runtimes refuse a plain leave as busy. Only release
+    // the newly minted child, never an active turn or the original session.
+    const leave = mint();
+    let timer;
+    const released = new Promise((resolve) => {
+      releasing = { id: child, commandId: leave, finish: resolve };
+      timer = setTimeout(() => resolve('unknown'), 6000);
+    });
+    try {
+      await runtime.command('session/leave', { sessionId: child, stop: true }, leave);
+      if ((await released) !== 'released')
+        throw Error('Muse did not release the new conversation.');
+    } catch {
+      throw Error('Could not confirm the handoff. Check Muse before creating another branch.');
+    } finally {
+      clearTimeout(timer);
+      releasing = undefined;
+    }
+    return { branchId: child, workspace: session.workspaceRoot };
+  }
+  async function inventory(runtime, sessionId) {
+    const [agents, tasks] = await Promise.allSettled(
+      ['subagent/list', 'task/list'].map((m) => runtime.request(m, { sessionId })),
+    );
+    return {
+      ...(agents.status === 'fulfilled' && agents.value.subagents.length > 100
+        ? { moreAgents: true }
+        : {}),
+      ...(tasks.status === 'fulfilled' && tasks.value.tasks.length > 100
+        ? { moreTasks: true }
+        : {}),
+      agents:
+        agents.status === 'fulfilled'
+          ? agents.value.subagents.slice(0, 100).map((a) => ({
+              id: a.subagentId,
+              name: (a.name || a.objective || a.agentPath).slice(0, 120),
+              status: a.controlStatus,
+              resultReady: a.resultReady,
+            }))
+          : null,
+      tasks:
+        tasks.status === 'fulfilled'
+          ? tasks.value.tasks.slice(0, 100).map((t) => ({
+              id: t.taskId,
+              name: (t.tool || t.kind).slice(0, 100),
+              mode: t.executionMode ?? 'background',
+              started: t.startedAt,
+            }))
+          : null,
+    };
+  }
+  async function run(runtime, sessionId, p, id) {
+    const fold = runtime.session.fold;
+    check(fold.current);
+    const method = p.action;
+    const wire = { sessionId };
+    if (childMethods.has(method)) {
+      const roster = await runtime.request('subagent/list', wire);
+      const target = roster.subagents.find((a) => a.subagentId === p.target);
+      check(target && target.controlStatus === p.expected);
+      wire.subagentId = target.subagentId;
+      if (method === 'subagent/sendMessage' || method === 'subagent/followupTask')
+        wire.body = text(p.text);
+    } else if (workflowMethods.has(method)) {
+      const item = fold.items.get(p.target);
+      check(item?.kind === 'workflow' && item.workflowRunId && item.revision === p.expected);
+      wire.workflowRunId = item.workflowRunId;
+      if (method === 'workflow/childControl') {
+        check(
+          ['skip', 'retry'].includes(p.choice) &&
+            item.children?.some((c) => c.childId === p.childId && c.attempt === p.attempt) &&
+            !item.children.some((c) => c.childId === p.childId && c.attempt > p.attempt),
+        );
+        Object.assign(wire, { action: p.choice, childId: p.childId, attempt: p.attempt });
+      }
+    } else if (method === 'session/sideChat' || method === 'session/fork') {
+      if (method === 'session/fork') {
+        check(
+          fold.turns().some((t) => t.turnId === p.target && t.terminal === 'completed'),
+          'Choose a successfully completed turn.',
+        );
+        wire.cutPoint = { lastTurnId: p.target };
+        wire.excludeItems = true;
+      }
+      return branch(runtime, method, wire, id);
+    } else if (goals.has(method)) {
+      const goal = fold.sessionState.get('session/goalChanged')?.goal;
+      check((goal?.updatedAtMs ?? null) === p.expected && (method === 'goal/set' ? !goal : !!goal));
+      if (['goal/set', 'goal/edit'].includes(method)) wire.objective = text(p.text, 2000);
+    } else if (method === 'task/stop' || method === 'task/background') {
+      const current = await runtime.request('task/list', wire);
+      const task = current.tasks.find((t) => t.taskId === p.target);
+      check(task && (task.executionMode ?? 'background') === p.expected);
+      wire.taskId = task.taskId;
+    } else if (method === 'session/declareExternalWait' || method === 'session/clearExternalWait') {
+      if (method === 'session/declareExternalWait') wire.reason = text(p.text, 300);
+      const result = await runtime.request(method, wire);
+      wait = result.declared ? { reason: wire.reason } : null;
+      return { declared: result.declared };
+    } else if (method === 'recap/request') {
+      check(recap?.status !== 'pending', 'A recap is already being prepared.');
+      recap = { id, status: 'pending' };
+      try {
+        return await runtime.command(method, wire, id);
+      } catch (error) {
+        if (recap.id === id && recap.status === 'pending') recap = undefined;
+        throw error;
+      }
+    } else if (method === 'recap/cancel') {
+      check(recap?.status === 'pending' && recap.id === p.target);
+    } else if (method === 'turn/start') {
+      check(
+        p.target && fold.activeTurnId === p.target && queue.size < 16,
+        'The running task changed or its queue is full.',
+      );
+      const message = text(p.text);
+      const result = await runtime.command(
+        method,
+        { sessionId, ifBusy: 'queue', input: [{ type: 'text', text: message }] },
+        id,
+      );
+      if (
+        result.disposition === 'queued' &&
+        result.turnId &&
+        !fold.turns().some((t) => t.turnId === result.turnId)
+      )
+        queue.set(result.turnId, message.slice(0, 180));
+      return result;
+    } else if (method === 'turn/unqueue') {
+      check(queue.has(p.target));
+      wire.turnId = p.target;
+    } else if (method === 'userInput/clarify') {
+      const pending = await runtime.request('approval/listPending', wire);
+      check(pending.userInputs.some((q) => q.userInputId === p.target));
+      wire.userInputId = p.target;
+      wire.clarification = { format: 'text', content: text(p.text, 500) };
+    } else throw new AgentError('Unsupported agent action');
+    check(fold.current);
+    return runtime.command(method, wire, id);
+  }
+  return {
+    run,
+    inventory,
+    observe,
+    state: () => ({
+      recap,
+      wait,
+      queue: Array.from(queue, ([turnId, text]) => ({ turnId, text })),
+    }),
+  };
+}

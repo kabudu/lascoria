@@ -1037,3 +1037,104 @@ test('Studio suggestions bind to an exact session, folder, revision and unique s
   assert.ok(observedWrite('index.ts', '/demo', session));
   assert.ok(!observedWrite('index.ts', '/another', session));
 });
+
+test(
+  'Living Agents transfers forks and side chats, preserves the parent and rejects stale targets',
+  { timeout: 120000 },
+  async (t) => {
+    const { directory, repos, status } = await fixture(t);
+    const { sessionId } = await request(directory, 'start', { workspace: repos.app }, 'parent');
+    const current = async (id) =>
+      (
+        await until(status, (s) => s.sessions.find((row) => row.id === id)?.state.current)
+      ).sessions.find((r) => r.id === id);
+    const { generation } = await current(sessionId);
+    const control = (action, params = {}, id = randomUUID()) =>
+      request(directory, 'agentControl', { sessionId, generation, action, ...params }, id);
+    await assert.rejects(
+      control('session/sideChat', { generation: generation + 1 }),
+      /reconnected/,
+    );
+    const inventory = await request(directory, 'agentInventory', { sessionId });
+    assert.deepEqual(inventory, { tasks: [], agents: [] });
+    const turn = await request(directory, 'turn', { sessionId, text: 'Give one short greeting.' });
+    await until(status, (s) => s.sessions[0].state.turns.some((t) => t.terminal === 'completed'));
+    const target = turn.result.turnId;
+    const fork = await control('session/fork', { target }, 'fork-request');
+    assert.ok(fork.result?.branchId, JSON.stringify(fork));
+    const replay = await control('session/fork', { target }, 'fork-request');
+    assert.equal(replay.result.branchId, fork.result.branchId);
+    const forkRow = await current(fork.result.branchId);
+    assert.equal(forkRow.branchSource.turnId, target);
+    assert.ok(forkRow.state.turns.some((t) => t.terminal === 'completed'));
+    const side = await control('session/sideChat');
+    assert.ok(side.result?.branchId, JSON.stringify(side));
+    const sideRow = await current(side.result.branchId);
+    assert.equal(sideRow.state.turns.length, 0);
+    assert.equal(sideRow.branchSource.sessionId, sessionId);
+    assert.equal((await current(sessionId)).generation, generation);
+    assert.equal((await status()).sessions.length, 3);
+    assert.equal(
+      (await control('session/declareExternalWait', { text: 'Waiting for a check' })).result
+        .declared,
+      true,
+    );
+    assert.equal((await control('session/clearExternalWait')).result.declared, false);
+    await control('recap/request');
+    await until(
+      status,
+      (s) =>
+        s.sessions.find((r) => r.id === sessionId)?.state.living?.recap?.status === 'completed',
+    );
+  },
+);
+
+test(
+  'Living Agents queues and withdraws a turn, clarifies a question and tracks a goal',
+  { timeout: 90000 },
+  async (t) => {
+    const { directory, repos, status } = await fixture(t);
+    const { sessionId } = await request(
+      directory,
+      'start',
+      { workspace: repos.app },
+      'agent-session',
+    );
+    const read = async () => (await status()).sessions.find((s) => s.id === sessionId).state;
+    await until(read, (s) => s.permissions?.current);
+    const control = async (action, details = {}) => {
+      const receipt = await request(directory, 'agentControl', {
+        sessionId,
+        generation: 1,
+        action,
+        ...details,
+      });
+      assert.ok(['accepted', 'applied'].includes(receipt.status), JSON.stringify(receipt.error));
+      return receipt.result;
+    };
+    const first = await request(directory, 'turn', { sessionId, text: 'STAGE_A_INPUT' });
+    const pending = await until(read, (s) => s.userInputs.length > 0);
+    const queued = await control('turn/start', {
+      target: first.result.turnId,
+      text: 'Save for later',
+    });
+    assert.equal(queued.disposition, 'queued');
+    await until(read, (s) => s.living.queue.length === 1);
+    await control('turn/unqueue', { target: queued.turnId });
+    await until(read, (s) => s.living.queue.length === 0);
+    await control('userInput/clarify', {
+      target: pending.userInputs[0].userInputId,
+      text: 'Explain which entry is available first.',
+    });
+    await until(read, (s) => !s.activeTurnId && !s.userInputs.length);
+    await control('goal/set', { text: 'Review the project', expected: null });
+    const goal = async () => (await read()).sessionState?.['session/goalChanged']?.goal;
+    const initial = await until(goal, (g) => g?.objective === 'Review the project');
+    await control('goal/pause', { expected: initial.updatedAtMs });
+    const paused = await until(goal, (g) => g?.status === 'paused');
+    await control('goal/edit', { text: 'Review the app', expected: paused.updatedAtMs });
+    const edited = await until(goal, (g) => g?.objective === 'Review the app');
+    await control('goal/clear', { expected: edited.updatedAtMs });
+    await until(read, (s) => !s.sessionState?.['session/goalChanged']?.goal);
+  },
+);

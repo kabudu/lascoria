@@ -2,6 +2,11 @@
 
 Updated 8 November 2026, after v0.3.0. This is the consolidated product/release backlog; evidence lives in the [running checklist](implementation-progress.md) and the stage documents. The repository has been public since 21 October, hosted three-OS CI runs on every pull request and master push, and versioned binaries have been public since v0.1.2. Publishing a release does not close a gate: an unchecked item stays open until its own acceptance evidence exists, and a checked subtask does not close its parent.
 
+## Living Agents, v0.17.0
+
+- [x] Implement [task-scoped controls and conversation branches](living-agents.md) with reviewed actions and generation checks.
+- [ ] Validate the release candidate across desktop platforms, including native helper actions, queued work, reconnects and branch handoff. Check live provider behaviour separately.
+
 ## Command palette and release notes, v0.16.1
 
 - [x] Format in-app release notes, keep update actions available at narrow widths and restrict changelog navigation to the current offer.

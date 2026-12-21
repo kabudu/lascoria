@@ -156,6 +156,8 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
         "setPermissionProfile",
         "setApprovalMode",
         "compact",
+        "agentControl",
+        "agentInventory",
         "start",
         "turn",
         "steer",

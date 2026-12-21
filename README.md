@@ -29,6 +29,7 @@ These workflows are implemented. Their platform-by-platform release acceptance i
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Create and compare media** | Generate an image or continue a clip, approve a revision and bring it into your coding task. [Explore Creative Workspace](docs/creative-workspace.md). |
 | **Work across projects** | Follow dependencies, search project memory and review the source behind a decision. [Explore Living Workspace](docs/living-workspace.md). |
+| **Guide agents as they work** | In the [Living Agents preview](docs/living-agents.md), select a helper to send a note, retry a failed step or branch from a completed turn. |
 | **Run a Project Mission** | Ask Muse for a plan, set limits for automatic starts and use the inbox to handle questions and checkpoints. [See how missions work](docs/autonomous-missions.md). |
 | **Coordinate sessions** | Open Workspace insights from Attention or the command palette to compare checks, find overlapping edits and follow up on completed dependencies. |
 | **Trace a change** | Open Architecture from Canvas tools to follow imports, inspect past revisions and choose files and project decisions for a Muse draft. |

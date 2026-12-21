@@ -6,6 +6,7 @@ export type Item = Extract<ViewEvent, { method: 'item/completed' }>['params']['i
   [key: string]: Json;
 };
 export interface SessionRow {
+  branchSource?: { sessionId: string; turnId?: string; kind: 'side' | 'fork' };
   missionAlternative?: string;
   projectContextReceipt?: {
     requestId: string;

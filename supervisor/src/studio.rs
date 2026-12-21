@@ -123,6 +123,7 @@ fn check_others(db: &SharedDb, file: &std::path::Path) -> Result<()> {
        (json_extract(value,'$.state.activeTurnId') IS NOT NULL AND json_extract(value,'$.state.current')=1)
        OR id IN (SELECT json_extract(value,'$.sessionId') FROM commands
         WHERE (json_extract(value,'$.operation')='workspace/run' AND json_extract(value,'$.status')='running')
+        OR (json_extract(value,'$.operation')='agentControl' AND json_extract(value,'$.status')='sending')
         OR (json_extract(value,'$.operation')='turn' AND json_extract(value,'$.status') IN ('sending','accepted')))")?;
         query
             .query_map([], |r| r.get::<_, String>(0))?

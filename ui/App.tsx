@@ -1,3 +1,4 @@
+import { LivingAgents, Clarification } from './LivingAgents';
 import { UsageInsights } from './UsageInsights';
 import { CreativeWorkspace, type CreativeJob } from './CreativeWorkspace';
 import { WorkspaceOverview } from './WorkspaceOverview';
@@ -3821,7 +3822,7 @@ export function App() {
                           ? taskOwner(task, nodes)
                           : 'A task you gave Muse'
                         : 'Started by Muse'}{' '}
-                      · {task?.status ?? 'idle'}
+                      · {task?.status === 'inProgress' ? 'Working' : (task?.status ?? 'idle')}
                     </p>
                     {task && descendants(nodes, task.id).length > 0 && (
                       <div>
@@ -3917,6 +3918,42 @@ export function App() {
                       </button>
                     )}
                   </div>
+                  {session.lifecycle !== 'archived' &&
+                    status.features?.includes('livingAgents') && (
+                      <LivingAgents
+                        key={JSON.stringify([session.id, session.generation, task?.id])}
+                        session={session}
+                        task={task}
+                        disabled={!available || busy}
+                        mutate={mutate}
+                        source={
+                          session.branchSource &&
+                          status.sessions
+                            .filter(
+                              (s) =>
+                                s.lifecycle !== 'archived' &&
+                                s.id === session.branchSource?.sessionId,
+                            )
+                            .map(sessionName)[0]
+                        }
+                        go={(id, turnId) => {
+                          const row = status.sessions.find(
+                            (s) => s.id === id && s.lifecycle !== 'archived',
+                          );
+                          if (!row) {
+                            setError('Open this conversation from Sessions once it is available.');
+                            return;
+                          }
+                          const target =
+                            turnId &&
+                            tasks(row, prefs).find(
+                              (n) => n.provenance === 'derived' && n.turnId === turnId,
+                            );
+                          if (target) select(target);
+                          else chooseSession(row);
+                        }}
+                      />
+                    )}
                   {session.lifecycle !== 'archived' && task?.provenance !== 'native' && (
                     <ComputerWindowCard
                       key={JSON.stringify([
@@ -6407,6 +6444,14 @@ function DecisionPanels({
             </label>
           ))}
           <button disabled={disabled}>Submit answer</button>
+          {session.state.living && input.questions.some((q: Json) => q.options?.length) && (
+            <Clarification
+              session={session}
+              id={input.userInputId}
+              disabled={disabled}
+              mutate={mutate}
+            />
+          )}
         </form>
       ))}
     </>
