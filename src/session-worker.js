@@ -117,7 +117,10 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
     await close();
   }
   class ValidationError extends Error {}
-  const agents = livingAgents(() => publishState());
+  const agents = livingAgents(
+    () => publishState(),
+    () => window.items(runtime.session.fold.items),
+  );
   let sessionId;
   let eventCount = 0;
   let eventBytes = 0;

@@ -10,7 +10,7 @@ Goal: intervene in one agent, compare a different path and return to the origina
 - [x] Conversation branching. Fork through a finished turn or open a side chat. Record the source session and turn. Transfer ownership to a new durable lane without stopping the parent or granting new workspace trust.
 - [x] Workflow intelligence. Pause, resume or cancel a run. Retry or skip a specific child attempt. Set, edit, pause, resume and clear a native goal, including a reviewed mission objective. Declare and clear external waits.
 - [x] Continuity. Request or cancel a recap. Queue a later instruction and withdraw it before launch. Inspect, background or stop individual tools. Offer clarification with structured questions.
-- [ ] Exercise command admission, session isolation, failure and reconnect paths. Check narrow and wide layouts, keyboard navigation, accessibility and both themes. Review resource and permission boundaries.
+- [x] Exercise command admission, session isolation, failure and reconnect paths. Check narrow and wide layouts, keyboard navigation, accessibility and both themes. Review resource and permission boundaries.
 - [ ] Validate the reviewed commit locally and record hosted checks and any remaining live-provider checks in the PR.
 
 ## Scope
@@ -26,6 +26,7 @@ Select a task on the canvas, then expand **Agent controls** in the inspector. A 
 ## Validation and limits
 
 - The pinned SDK and a local controlled provider exercised durable fork and side chat handoff, replay of a duplicate request, parent continuity, recap, external waits, queued instruction withdrawal, clarification and goal changes. A separate controlled workflow probe observed a pause and a resume acknowledgement with a new turn. These trials used synthetic work.
+- A controlled workflow accepted a message to its running helper and a result-read request. An isolated shell trial identified a release target missing from the task list. With both sources checked, the same tool moved to the background, stopped and produced a cancelled terminal event. The inspector uses the recorded step outcome when its lifecycle status is terminal.
 - Rust guards check session generation, folder identity, worktree ownership and unexpected fields. Worker tests exercise wrong targets, wrong source, outdated attempts, data minimisation, recap cancellation and immediate queue launch.
 - Playwright exercises keyboard review, target selection, layout overflow and accessibility at 390, 820 and 1440 pixels across light and dark themes. No roster request occurs while collapsed.
 - Inventories return up to 100 entries of each kind. Queue previews cover up to 16 instructions admitted here. Queue previews, recap and wait indicators are local to the current worker. Check the conversation and command receipts after reconnecting. Never automatically repeat a request with uncertain delivery.

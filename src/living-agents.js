@@ -30,7 +30,7 @@ const workflowMethods = new Set([
   'workflow/childControl',
 ]);
 const goals = new Set(['goal/set', 'goal/edit', 'goal/pause', 'goal/resume', 'goal/clear']);
-export function livingAgents(publish) {
+export function livingAgents(publish, visibleItems = () => []) {
   let releasing, recap, wait;
   const queue = new Map();
   function observe({ method, params: p }) {
@@ -89,17 +89,42 @@ export function livingAgents(publish) {
     }
     return { branchId: child, workspace: session.workspaceRoot };
   }
+  // The registry can omit a live foreground call. Only use an explicit
+  // release target from the bounded projection, never command text or a PID.
+  function tools(rows) {
+    const merged = new Map(rows.slice(0, 101).map((t) => [t.taskId, t]));
+    for (const item of visibleItems()) {
+      if (item.kind !== 'toolCall' || item.status !== 'inProgress') continue;
+      const target = item.backgroundTarget;
+      if (
+        !item.background &&
+        !(
+          target?.manualReleaseAdmissible &&
+          target.foregroundWaitActive &&
+          !target.backgroundRequested
+        )
+      )
+        continue;
+      if (!merged.has(item.itemId))
+        merged.set(item.itemId, {
+          taskId: item.itemId,
+          tool: item.tool,
+          kind: 'tool',
+          executionMode: item.background ? 'background' : 'foreground',
+        });
+    }
+    return [...merged.values()];
+  }
   async function inventory(runtime, sessionId) {
     const [agents, tasks] = await Promise.allSettled(
       ['subagent/list', 'task/list'].map((m) => runtime.request(m, { sessionId })),
     );
+    const available = tasks.status === 'fulfilled' ? tools(tasks.value.tasks) : null;
     return {
       ...(agents.status === 'fulfilled' && agents.value.subagents.length > 100
         ? { moreAgents: true }
         : {}),
-      ...(tasks.status === 'fulfilled' && tasks.value.tasks.length > 100
-        ? { moreTasks: true }
-        : {}),
+      ...(available && available.length > 100 ? { moreTasks: true } : {}),
       agents:
         agents.status === 'fulfilled'
           ? agents.value.subagents.slice(0, 100).map((a) => ({
@@ -109,15 +134,14 @@ export function livingAgents(publish) {
               resultReady: a.resultReady,
             }))
           : null,
-      tasks:
-        tasks.status === 'fulfilled'
-          ? tasks.value.tasks.slice(0, 100).map((t) => ({
-              id: t.taskId,
-              name: (t.tool || t.kind).slice(0, 100),
-              mode: t.executionMode ?? 'background',
-              started: t.startedAt,
-            }))
-          : null,
+      tasks: available
+        ? available.slice(0, 100).map((t) => ({
+            id: t.taskId,
+            name: (t.tool || t.kind).slice(0, 100),
+            mode: t.executionMode ?? 'background',
+            started: t.startedAt,
+          }))
+        : null,
     };
   }
   async function run(runtime, sessionId, p, id) {
@@ -160,8 +184,12 @@ export function livingAgents(publish) {
       if (['goal/set', 'goal/edit'].includes(method)) wire.objective = text(p.text, 2000);
     } else if (method === 'task/stop' || method === 'task/background') {
       const current = await runtime.request('task/list', wire);
-      const task = current.tasks.find((t) => t.taskId === p.target);
-      check(task && (task.executionMode ?? 'background') === p.expected);
+      const task = tools(current.tasks).find((t) => t.taskId === p.target);
+      check(
+        task &&
+          (task.executionMode ?? 'background') === p.expected &&
+          p.expected === (method === 'task/stop' ? 'background' : 'foreground'),
+      );
       wire.taskId = task.taskId;
     } else if (method === 'session/declareExternalWait' || method === 'session/clearExternalWait') {
       if (method === 'session/declareExternalWait') wire.reason = text(p.text, 300);

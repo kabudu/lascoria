@@ -142,3 +142,37 @@ test('recap attribution, cancellation and queue receipts stay scoped', async () 
   await run('turn/start', { target: 'active', text: 'Review' });
   assert.deepEqual(controls.state().queue, []);
 });
+
+test('background a registered foreground target omitted from task/list and stop it only while live', async () => {
+  const { runtime, events } = fixture();
+  const call = {
+    kind: 'toolCall',
+    status: 'inProgress',
+    itemId: 'call',
+    tool: 'bash',
+    command: 'private',
+    backgroundTarget: { foregroundWaitActive: true, manualReleaseAdmissible: false },
+  };
+  const controls = livingAgents(
+    () => {},
+    () => [call],
+  );
+  runtime.request = async () => ({ tasks: [], subagents: [] });
+  const act = (action, expected) =>
+    controls.run(runtime, 's', { action, target: 'call', expected }, 'command');
+  assert.deepEqual((await controls.inventory(runtime, 's')).tasks, []);
+  call.backgroundTarget.manualReleaseAdmissible = true;
+  assert.deepEqual(
+    (await controls.inventory(runtime, 's')).tasks.map((t) => t.mode),
+    ['foreground'],
+  );
+  await assert.rejects(act('task/stop', 'foreground'), AgentError);
+  await act('task/background', 'foreground');
+  call.background = true;
+  await assert.rejects(act('task/background', 'foreground'), AgentError);
+  await act('task/stop', 'background');
+  call.status = 'cancelled';
+  await assert.rejects(act('task/stop', 'background'), AgentError);
+  assert.equal(events.length, 2);
+  assert.deepEqual(events[1].wire, { sessionId: 's', taskId: 'call' });
+});

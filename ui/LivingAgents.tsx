@@ -348,15 +348,17 @@ export function LivingAgents({
                       {(['retry', 'skip'] as const)
                         .filter((action) =>
                           action === 'retry'
-                            ? child.status === 'failed'
+                            ? task?.status === 'failed'
                             : [
+                                'scheduled',
+                                'usage',
                                 'pending',
                                 'queued',
                                 'failed',
                                 'started',
                                 'running',
                                 'inProgress',
-                              ].includes(child.status),
+                              ].includes(task?.status ?? ''),
                         )
                         .map((action) => (
                           <span key={action}>
@@ -494,11 +496,12 @@ export function LivingAgents({
                           expected: t.mode,
                           hint: t.name,
                         })}
-                      {button('Stop tool', 'task/stop', {
-                        target: t.id,
-                        expected: t.mode,
-                        hint: t.name,
-                      })}
+                      {t.mode === 'background' &&
+                        button('Stop tool', 'task/stop', {
+                          target: t.id,
+                          expected: t.mode,
+                          hint: t.name,
+                        })}
                     </div>
                   </div>
                 ))}
