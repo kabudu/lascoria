@@ -33,6 +33,32 @@ interface Choice {
   hint?: string;
   initial?: string;
 }
+const destructive = new Set([
+  'task/stop',
+  'subagent/stop',
+  'subagent/close',
+  'goal/clear',
+  'workflow/cancel',
+  'turn/unqueue',
+]);
+function reviewLabel(choice: Choice) {
+  switch (choice.action) {
+    case 'session/fork':
+      return 'Create fork';
+    case 'session/sideChat':
+      return 'Start side chat';
+    case 'subagent/sendMessage':
+      return 'Send message';
+    case 'subagent/followupTask':
+      return 'Send follow-up';
+    case 'turn/start':
+      return 'Queue instruction';
+    case 'recap/request':
+      return 'Request recap';
+    default:
+      return choice.label;
+  }
+}
 type Send = (operation: string, params: Json) => Promise<Json>;
 
 export function Clarification({
@@ -282,11 +308,15 @@ export function LivingAgents({
               )}
               <div className="agent-buttons">
                 <button
-                  className="primary"
+                  className={
+                    destructive.has(choice.action) || choice.choice === 'skip'
+                      ? 'danger'
+                      : 'primary'
+                  }
                   disabled={disabled || Boolean(choice.field && !message.trim())}
                   onClick={() => void send()}
                 >
-                  {choice.field ? 'Send to Muse' : 'Confirm'}
+                  {reviewLabel(choice)}
                 </button>
                 <button
                   disabled={disabled}
@@ -339,7 +369,10 @@ export function LivingAgents({
                                 childId: child.childId,
                                 attempt: child.attempt,
                                 choice: action,
-                                hint: task?.label,
+                                hint:
+                                  action === 'skip'
+                                    ? 'Continue without ' + task?.label
+                                    : task?.label,
                               },
                             )}
                           </span>
@@ -360,7 +393,7 @@ export function LivingAgents({
                       {button('Cancel workflow', 'workflow/cancel', {
                         target: workflow.itemId,
                         expected: workflow.revision,
-                        hint: 'Stop this run and its remaining steps.',
+                        hint: task?.label + '. Stop this run and its remaining steps.',
                       })}
                     </>
                   )}

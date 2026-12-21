@@ -137,7 +137,9 @@ for (const [width, theme, kind] of [
       [],
     );
     await controls
-      .getByRole('button', { name: kind === 'helper' ? 'Send to Muse' : 'Confirm' })
+      .getByRole('button', {
+        name: kind === 'helper' ? 'Send message' : kind === 'turn' ? 'Create fork' : 'Retry step',
+      })
       .click();
     await expect.poll(() => calls.length).toBe(1);
     expect(calls[0]).toMatchObject({
