@@ -129,7 +129,14 @@
   padding-top: 0.5rem;
 }
 
+.agent-result {
+  background: var(--accent-surface);
+  padding: 0.1rem 0.8rem;
+  border-radius: 10px;
+}
 .agent-result p {
+  max-height: min(18rem, 36vh);
+  overflow-y: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

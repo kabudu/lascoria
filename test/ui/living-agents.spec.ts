@@ -4,6 +4,7 @@ for (const [width, theme, kind] of [
   [1440, 'light', 'turn'],
   [1440, 'dark', 'turn'],
   [390, 'dark', 'workflow'],
+  [390, 'light', 'helper'],
   [820, 'light', 'helper'],
   [820, 'dark', 'helper'],
   [390, 'light', 'workflow'],
@@ -12,6 +13,7 @@ for (const [width, theme, kind] of [
     await page.setViewportSize({ width, height: 960 });
     const calls: any[] = [];
     const handoff = Promise.withResolvers<void>();
+    const missing = kind === 'helper' && width === 390;
     let reads = 0;
     const state = {
       current: true,
@@ -83,6 +85,7 @@ for (const [width, theme, kind] of [
         },
       ],
     };
+    if (missing) state.items.push({ ...state.items[1], itemId: 'newer', result: undefined });
     let value: any = {
       theme,
       sessionId: 's',
@@ -107,8 +110,8 @@ for (const [width, theme, kind] of [
             {
               id: 'agent',
               name: 'Audit payment states',
-              status: calls.length ? 'resultReady' : 'running',
-              resultReady: calls.length > 0,
+              status: calls.length ? (theme === 'dark' ? 'closed' : 'resultReady') : 'running',
+              resultReady: calls.length > 0 && theme !== 'dark',
             },
           ],
           tasks: [],
@@ -178,8 +181,21 @@ for (const [width, theme, kind] of [
       })
       .click();
     await expect.poll(() => calls.length).toBe(1);
-    if (kind === 'helper') {
-      await controls.getByText('Helper result', { exact: true }).click();
+    if (missing) {
+      await controls.getByRole('button', { name: 'Request result' }).click();
+      await expect(controls).not.toContainText('Check the declined card message.');
+      await controls
+        .locator('.agent-review')
+        .getByRole('button', { name: 'Request result' })
+        .click();
+      await expect.poll(() => calls.length).toBe(2);
+      expect(calls[1]).toMatchObject({
+        action: 'subagent/readResult',
+        target: 'agent',
+        expected: 'resultReady',
+      });
+    } else if (kind === 'helper') {
+      await controls.getByLabel('Helper result from Audit payment states').click();
       await expect(
         controls.getByText(
           theme === 'dark' ? 'Reviewed the checkout path.' : 'Check the declined card message.',

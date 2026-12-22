@@ -309,20 +309,21 @@ export function LivingAgents({
       if (step.kind !== 'subagent' || !step.subagentId) continue;
       const output = step.result?.text?.trim() || step.result?.summary?.trim();
       if (output) byId.set(step.subagentId, output);
+      else byId.delete(step.subagentId);
     }
     return byId;
   }, [expanded, state.items]);
   function helper(a: Helper) {
-    const result = a.resultReady && results.get(a.id);
     const options = { target: a.id, expected: a.status, hint: a.name };
     const running = ['running', 'starting', 'accepted'].includes(a.status);
+    const result = !running && results.get(a.id);
     return (
       <div className="agent-row" role="group" aria-label={a.name} key={a.id}>
         {a.id !== selected && <strong>{a.name}</strong>}
         {result && (
           <details className="agent-result">
-            <summary>Helper result</summary>
-            <p>{result}</p>
+            <summary aria-label={`Helper result from ${a.name}`}>Helper result</summary>
+            <p tabIndex={0}>{result}</p>
           </details>
         )}
         <div className="agent-buttons">
@@ -341,7 +342,10 @@ export function LivingAgents({
           {running && button('Stop helper', 'subagent/stop', options)}
           {a.status === 'recoveryPending' && button('Resume helper', 'subagent/resume', options)}
           {a.status === 'closed' && button('Reopen', 'subagent/reopen', options)}
-          {a.resultReady && !result && button('Request result', 'subagent/readResult', options)}
+          {a.resultReady &&
+            !running &&
+            !result &&
+            button('Request result', 'subagent/readResult', options)}
           {!running && a.status !== 'closed' && button('Close helper', 'subagent/close', options)}
         </div>
       </div>
