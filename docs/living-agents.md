@@ -11,7 +11,10 @@ Goal: intervene in one agent, compare a different path and return to the origina
 - [x] Workflow intelligence. Pause, resume or cancel a run. Retry or skip a specific child attempt. Set, edit, pause, resume and clear a native goal, including a reviewed mission objective. Declare and clear external waits.
 - [x] Continuity. Request or cancel a recap. Queue a later instruction and withdraw it before launch. Inspect, background or stop individual tools. Offer clarification with structured questions.
 - [x] Exercise command admission, session isolation, failure and reconnect paths. Check narrow and wide layouts, keyboard navigation, accessibility and both themes. Review resource and permission boundaries.
-- [ ] Validate the reviewed commit locally and record hosted checks and any remaining live-provider checks in the PR.
+- [x] Review handoff failure, command safety during recovery, concurrent edits, bounded worker state and the accessibility of inspector actions.
+- [x] Exercise the native inspector on macOS and Linux in both themes using a controlled provider. Check the fork and goal forms, create and open a side chat, return to its source and request a recap.
+- [x] Confirm Windows cold-start handoff in the packaged app. After correcting the timeout, a side chat opened empty, the original task remained accessible, a recap completed and a fork retained the task. Review both themes.
+- [x] Check failed and pending handoffs, wait visibility, queue races, recap expiry and Studio protection with focused tests. Track final local and hosted checks in the PR.
 
 ## Scope
 

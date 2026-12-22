@@ -25,6 +25,12 @@
   line-height: 1.5;
   padding-block: 0.45rem 0.8rem;
 }
+.living-agents > .agent-content {
+  padding-top: 1rem;
+}
+.living-agents > summary:focus-visible {
+  outline-offset: 1px;
+}
 .agent-content > details {
   border-top: 1px solid var(--line);
   padding-top: 0.25rem;
@@ -93,4 +99,32 @@
   .agent-content .agent-buttons:has(> button:nth-child(4)) > button {
     justify-self: stretch;
   }
+}
+.living-agents summary {
+  border-radius: 0.4rem;
+  scroll-margin-block: 1rem;
+}
+.agent-feedback:empty {
+  display: none;
+}
+.agent-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.agent-content .agent-caution {
+  background: transparent;
+}
+.agent-content .agent-caution:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.agent-review,
+.agent-review textarea,
+.agent-content button {
+  scroll-margin-block: 1rem;
+}
+.agent-clarify [role='status']:not(:empty) {
+  padding-top: 0.5rem;
 }

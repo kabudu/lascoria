@@ -176,3 +176,49 @@ test('background a registered foreground target omitted from task/list and stop 
   assert.equal(events.length, 2);
   assert.deepEqual(events[1].wire, { sessionId: 's', taskId: 'call' });
 });
+
+test('early queue removal and a missing recap event do not leave phantom activity', async () => {
+  const { runtime } = fixture();
+  let refreshes = 0;
+  const c = livingAgents(
+    () => refreshes++,
+    () => [],
+    5,
+  );
+  runtime.command = async () => {
+    c.observe({ method: 'turn/unqueued', params: { turnId: 'early' } });
+    return { turnId: 'early', disposition: 'queued' };
+  };
+  await c.run(runtime, 's', { action: 'turn/start', text: 'Check again', target: 'active' }, 'cmd');
+  assert.deepEqual(c.state().queue, []);
+  await c.run(runtime, 's', { action: 'recap/request' }, 'old');
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(c.state().recap.status, 'unconfirmed');
+  assert.equal(refreshes, 1);
+  await c.run(runtime, 's', { action: 'recap/request' }, 'next');
+  c.observe({ method: 'recap/completed', params: { commandId: 'old', outcome: 'completed' } });
+  assert.equal(c.state().recap.status, 'pending');
+  c.dispose();
+});
+
+test('a refused release preserves the minted child identity for reconciliation', async () => {
+  const { run, runtime } = fixture();
+  runtime.command = async (method, _wire, _id, deadline) => {
+    assert.equal(deadline, method === 'session/leave' ? 10000 : 32000);
+    if (method === 'session/leave') throw Error('denied');
+    return { session: { sessionId: 'child', sideFrom: { sessionId: 's', commandId: 'command' } } };
+  };
+  await assert.rejects(run('session/sideChat'), (err) => err.branchId === 'child');
+});
+
+test('partial inventories, changed status and malformed host lists fail closed', async () => {
+  const { run, runtime, controls } = fixture();
+  await assert.rejects(
+    run('subagent/readResult', { target: 'helper', expected: 'running' }),
+    AgentError,
+  );
+  runtime.request = async () => ({});
+  assert.deepEqual(await controls.inventory(runtime, 's'), { agents: null, tasks: null });
+  await assert.rejects(run('task/stop', { target: 'tool', expected: 'background' }), AgentError);
+  await assert.rejects(run('userInput/clarify', { target: 'q', text: 'why' }), AgentError);
+});

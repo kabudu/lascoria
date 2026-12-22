@@ -73,13 +73,38 @@ export function Clarification({
   disabled: boolean;
 }) {
   const [value, set] = useState('');
+  const [feedback, show] = useState('');
+  const [locked, lock] = useState(false);
+  const [uncertain, confirm] = useState(false);
+  async function clarify() {
+    if (disabled || locked || !value.trim()) return;
+    lock(true);
+    show('Sending clarification…');
+    const receipt = await mutate('agentControl', {
+      sessionId: session.id,
+      generation: session.generation,
+      action: 'userInput/clarify',
+      target: id,
+      text: value.trim(),
+    }).catch(() => undefined);
+    if (receipt?.status === 'rejected') {
+      lock(false);
+      show(receipt.error?.message || 'Muse declined the clarification. Review your answer.');
+    } else if (receipt && ['accepted', 'applied'].includes(receipt.status)) {
+      set('');
+      show('Clarification sent.');
+    } else {
+      confirm(true);
+      show('Delivery is uncertain. Check command acknowledgements before editing your answer.');
+    }
+  }
   return (
     <details className="agent-clarify">
       <summary>None of these fit?</summary>
       <label>
         Explain what Muse should reconsider
         <textarea
-          disabled={disabled}
+          disabled={disabled || locked}
           maxLength={500}
           value={value}
           onChange={(e) => set(e.target.value)}
@@ -87,19 +112,25 @@ export function Clarification({
       </label>
       <button
         type="button"
-        disabled={disabled || !value.trim()}
-        onClick={() =>
-          void mutate('agentControl', {
-            sessionId: session.id,
-            generation: session.generation,
-            action: 'userInput/clarify',
-            target: id,
-            text: value,
-          })
-        }
+        disabled={disabled || locked || !value.trim()}
+        onClick={() => void clarify()}
       >
         Send clarification
       </button>
+      <div role="status">{feedback}</div>
+      {uncertain && (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => {
+            confirm(false);
+            lock(false);
+            show('');
+          }}
+        >
+          Edit answer
+        </button>
+      )}
     </details>
   );
 }
@@ -122,7 +153,10 @@ export function LivingAgents({
   const [expanded, setExpanded] = useState(false);
   const [data, setData] = useState<Inventory>();
   const [revision, refresh] = useState(0);
+  const [loading, load] = useState(false);
+  const [readFailed, failRead] = useState(false);
   const [problem, report] = useState('');
+  const [creating, setCreating] = useState(false);
   const [choice, pick] = useState<Choice>();
   const [message, setMessage] = useState('');
   const [mission, setMission] = useState('');
@@ -148,18 +182,34 @@ export function LivingAgents({
   function closeReview() {
     pick(undefined);
     heading.current?.focus({ preventScroll: true });
+    // After the form collapses, keep the whole focus ring below the sticky header.
+    requestAnimationFrame(() => {
+      if (heading.current === document.activeElement)
+        heading.current?.scrollIntoView({ block: 'nearest' });
+    });
   }
   useEffect(() => {
-    if (!expanded || !state.current) return;
+    if (!expanded || !state.current) {
+      load(false);
+      setData(undefined);
+      return;
+    }
     let ignore = false;
-    setData(undefined);
-    report('');
+    load(true);
+    failRead(false);
     void request<Inventory>('agentInventory', { sessionId }).then(
       (value) => {
-        if (!ignore) setData(value);
+        if (!ignore) {
+          setData(value);
+          load(false);
+        }
       },
       () => {
-        if (!ignore) report('Could not refresh helpers and tools.');
+        if (!ignore) {
+          load(false);
+          failRead(true);
+          setData(undefined);
+        }
       },
     );
     return () => {
@@ -181,7 +231,7 @@ export function LivingAgents({
     return () => {
       ignore = true;
     };
-  }, [expanded, projectId, revision]);
+  }, [expanded, projectId]);
   useEffect(() => {
     if (choice) {
       const field = panel.current?.querySelector('textarea') ?? panel.current;
@@ -197,6 +247,7 @@ export function LivingAgents({
     <button
       type="button"
       disabled={disabled}
+      className={destructive.has(action) || options.choice === 'skip' ? 'agent-caution' : undefined}
       onClick={() => {
         pick({ action, label, ...options });
         setMessage(options.initial ?? '');
@@ -208,7 +259,9 @@ export function LivingAgents({
     </button>
   );
   async function send() {
-    if (!choice || disabled) return;
+    if (!choice || disabled || creating) return;
+    const branching = choice.action === 'session/fork' || choice.action === 'session/sideChat';
+    setCreating(branching);
     const { action, field, target, expected, attempt, childId, choice: childAction } = choice;
     report('');
     const receipt = await mutate('agentControl', {
@@ -221,12 +274,15 @@ export function LivingAgents({
       childId,
       choice: childAction,
       ...(field ? { text: message.trim() } : {}),
-    });
+    }).catch(() => undefined);
+    setCreating(false);
     if (!receipt || !['accepted', 'applied'].includes(receipt.status)) {
       report(
         receipt?.status === 'rejected'
           ? (receipt.error?.message ?? 'Muse declined this action.')
-          : 'Delivery is uncertain. Check acknowledgements before trying again.',
+          : branching
+            ? 'Could not confirm the new conversation. Check Sessions and command acknowledgements before trying again.'
+            : receipt?.error?.message || 'Check command acknowledgements before trying again.',
       );
       if (receipt?.status !== 'rejected') closeReview();
       return;
@@ -236,14 +292,21 @@ export function LivingAgents({
     refresh((v) => v + 1);
     if (receipt.result?.branchId) {
       setBranch(receipt.result.branchId);
-      say('Conversation created.');
-    } else say(receipt.status === 'accepted' ? 'Sent to Muse.' : 'Updated.');
+      say('');
+    } else
+      say(
+        action.startsWith('recap/')
+          ? ''
+          : receipt.status === 'accepted'
+            ? 'Sent to Muse.'
+            : 'Updated.',
+      );
   }
   function helper(a: Helper) {
     const options = { target: a.id, expected: a.status, hint: a.name };
     const running = ['running', 'starting', 'accepted'].includes(a.status);
     return (
-      <div className="agent-row" key={a.id}>
+      <div className="agent-row" role="group" aria-label={a.name} key={a.id}>
         {a.id !== selected && <strong>{a.name}</strong>}
         <div className="agent-buttons">
           {running &&
@@ -277,14 +340,30 @@ export function LivingAgents({
     !session.managedWorkspaces?.length &&
     !session.projectContextPending;
   return (
-    <details className="living-agents" onToggle={(e) => setExpanded(e.currentTarget.open)}>
+    <details
+      className="living-agents"
+      onKeyDown={(e) => {
+        if (choice && e.key === 'Escape' && !disabled && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          e.stopPropagation();
+          closeReview();
+          report('');
+        }
+      }}
+      onToggle={(e) => setExpanded(e.currentTarget.open)}
+    >
       <summary ref={heading}>
         {workflow ? 'Workflow controls' : selected ? 'Helper controls' : 'Agent controls'}
         {live.queue?.length > 0 && <span> · {live.queue.length} queued</span>}
       </summary>
       {expanded && (
         <div className="agent-content">
-          {notice && <p role="status">{notice}</p>}
+          <div className="agent-feedback" role="status">
+            {notice}
+            {live.recap?.status === 'completed' && (
+              <span className="agent-announcement"> Recap ready.</span>
+            )}
+          </div>
           {choice ? (
             <div className="agent-review" ref={panel} tabIndex={-1}>
               <strong>{choice.label}</strong>
@@ -316,7 +395,7 @@ export function LivingAgents({
                   disabled={disabled || Boolean(choice.field && !message.trim())}
                   onClick={() => void send()}
                 >
-                  {reviewLabel(choice)}
+                  {creating ? 'Creating conversation…' : reviewLabel(choice)}
                 </button>
                 <button
                   disabled={disabled}
@@ -339,7 +418,11 @@ export function LivingAgents({
                   Return to {source}
                 </button>
               )}
-              {branch && <button onClick={() => go(branch)}>Open new conversation</button>}
+              {branch && (
+                <button className="primary" onClick={() => go(branch)}>
+                  Open new conversation
+                </button>
+              )}
               {linked && helper(linked)}
               {workflow && !newer && (workflow.paused || workflow.status === 'inProgress') && (
                 <div className="agent-buttons">
@@ -373,7 +456,7 @@ export function LivingAgents({
                                 choice: action,
                                 hint:
                                   action === 'skip'
-                                    ? 'Continue without ' + task?.label
+                                    ? 'Continue without ' + (task?.label ?? 'this step')
                                     : task?.label,
                               },
                             )}
@@ -395,7 +478,8 @@ export function LivingAgents({
                       {button('Cancel workflow', 'workflow/cancel', {
                         target: workflow.itemId,
                         expected: workflow.revision,
-                        hint: task?.label + '. Stop this run and its remaining steps.',
+                        hint:
+                          (task?.label ?? 'Workflow') + '. Stop this run and its remaining steps.',
                       })}
                     </>
                   )}
@@ -428,16 +512,26 @@ export function LivingAgents({
                   })}
               </div>
               {live.recap && (
-                <div role="status" className="agent-recap">
+                <div className="agent-recap">
                   <strong>{live.recap.title || 'Session recap'}</strong>
-                  <p>
-                    {live.recap.text ||
-                      (live.recap.status === 'pending'
-                        ? 'Preparing a recap…'
-                        : 'No recap available.')}
-                  </p>
+                  {live.recap.text?.length > 420 ? (
+                    <details>
+                      <summary>Read full recap</summary>
+                      <p>{live.recap.text}</p>
+                    </details>
+                  ) : (
+                    <p>
+                      {live.recap.text ||
+                        (live.recap.status === 'pending'
+                          ? 'Preparing a recap…'
+                          : live.recap.status === 'unconfirmed'
+                            ? 'Muse has not confirmed the recap. Check before requesting another.'
+                            : 'No recap available.')}
+                    </p>
+                  )}
                 </div>
               )}
+              {live.queue?.length > 0 && <strong>Queued instructions</strong>}
               {live.queue?.map((q: { turnId: string; text: string }) => (
                 <div className="agent-row" key={q.turnId}>
                   {q.text}
@@ -480,15 +574,19 @@ export function LivingAgents({
                     ? ' · ' + ((others?.length ?? 0) + data.tasks.length)
                     : ''}
                 </summary>
+                {readFailed && <p role="alert">Could not refresh helpers and tools.</p>}
+                {loading && !data && <p>Reading activity…</p>}
                 {(data?.moreAgents || data?.moreTasks) && (
                   <p>Showing up to 100 helpers and 100 tools.</p>
                 )}
                 {data && (!data.agents || !data.tasks) && <p>Some activity is unavailable.</p>}
                 {others?.map(helper)}
                 {data?.tasks?.map((t) => (
-                  <div className="agent-row" key={t.id}>
+                  <div className="agent-row" role="group" aria-label={t.name} key={t.id}>
                     <strong>{t.name}</strong> {t.mode === 'background' ? 'Background' : 'Running'}
-                    {t.started && ' · ' + new Date(t.started).toLocaleTimeString()}
+                    {t.started &&
+                      Number.isFinite(Date.parse(t.started)) &&
+                      ' · ' + new Date(t.started).toLocaleTimeString()}
                     <div className="agent-buttons">
                       {t.mode === 'foreground' &&
                         button('Run in background', 'task/background', {
@@ -508,7 +606,11 @@ export function LivingAgents({
                 {data && others?.length === 0 && data.tasks?.length === 0 && (
                   <p>No other helpers or running tools.</p>
                 )}
-                <button className="quiet-button" onClick={() => refresh((v) => v + 1)}>
+                <button
+                  className="quiet-button"
+                  disabled={loading || !state.current}
+                  onClick={() => refresh((v) => v + 1)}
+                >
                   Refresh activity
                 </button>
               </details>

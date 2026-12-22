@@ -120,10 +120,20 @@ fn check_others(db: &SharedDb, file: &std::path::Path) -> Result<()> {
         let mut query=guard.0.prepare("SELECT json_object('workspace',json_extract(value,'$.workspace'),
        'managedWorkspaces',json_extract(value,'$.managedWorkspaces'),'managedWorkspace',json_extract(value,'$.managedWorkspace'),
        'projectContext',json_extract(value,'$.projectContext')) FROM sessions WHERE
-       (json_extract(value,'$.state.activeTurnId') IS NOT NULL AND json_extract(value,'$.state.current')=1)
+       (json_extract(value,'$.state.current')=1 AND (
+         json_extract(value,'$.state.activeTurnId') IS NOT NULL
+         OR json_array_length(value,'$.state.living.queue')>0
+         OR EXISTS (SELECT 1 FROM json_each(sessions.value,'$.state.items') AS item
+           WHERE json_extract(item.value,'$.status')='inProgress' AND (
+             (json_extract(item.value,'$.kind')='toolCall' AND json_extract(item.value,'$.background')=1)
+             OR (json_extract(item.value,'$.kind')='workflow' AND json_extract(item.value,'$.paused') IS NOT 1)
+             OR json_extract(item.value,'$.kind')='subagent'))))
        OR id IN (SELECT json_extract(value,'$.sessionId') FROM commands
         WHERE (json_extract(value,'$.operation')='workspace/run' AND json_extract(value,'$.status')='running')
-        OR (json_extract(value,'$.operation')='agentControl' AND json_extract(value,'$.status')='sending')
+        OR (json_extract(value,'$.operation')='agentControl' AND
+          (json_extract(value,'$.status')='sending' OR
+          (json_extract(value,'$.status')='accepted' AND json_extract(value,'$.result.turnId') IS NOT NULL
+          AND json_extract(value,'$.params.action') IN ('turn/start','workflow/resume'))))
         OR (json_extract(value,'$.operation')='turn' AND json_extract(value,'$.status') IN ('sending','accepted')))")?;
         query
             .query_map([], |r| r.get::<_, String>(0))?
@@ -299,6 +309,33 @@ pub async fn handle(db: &SharedDb, p: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn active_work_blocks_only_overlapping_studio_edits() -> Result<()> {
+        let db = std::sync::Arc::new(Mutex::new(crate::db::Db::open(":memory:".as_ref())?));
+        let root = canonical(&std::env::temp_dir()).join("checkout");
+        for (item, busy) in [
+            (json!({"kind":"workflow","status":"inProgress"}), true),
+            (
+                json!({"kind":"workflow","status":"inProgress","paused":true}),
+                false,
+            ),
+            (json!({"kind":"subagent","status":"inProgress"}), true),
+            (json!({"kind":"subagent","status":"completed"}), false),
+            (
+                json!({"kind":"toolCall","status":"inProgress","background":true}),
+                true,
+            ),
+        ] {
+            db.lock().unwrap().put(
+                "sessions",
+                "s",
+                &json!({"workspace":root,"state":{"current":true,"items":[item]}}),
+            )?;
+            assert_eq!(check_others(&db, &root.join("file")).is_err(), busy);
+            check_others(&db, &root.with_file_name("other"))?;
+        }
+        Ok(())
+    }
     #[test]
     fn reserves_secondary_folders_until_change_finishes() -> Result<()> {
         let root = std::env::temp_dir().join(Uuid::new_v4().to_string());

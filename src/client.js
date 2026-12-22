@@ -9,7 +9,10 @@ export async function request(
   operation,
   params = {},
   id = randomUUID(),
-  timeoutMs = process.platform === 'win32' && operation === 'start' ? 65000 : 30000,
+  timeoutMs = (process.platform === 'win32' && operation === 'start') ||
+  (operation === 'agentControl' && ['session/fork', 'session/sideChat'].includes(params?.action))
+    ? 65000
+    : 30000,
 ) {
   const token = readFileSync(join(directory, 'token'), 'utf8');
   const endpoint =

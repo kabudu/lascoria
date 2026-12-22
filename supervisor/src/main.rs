@@ -350,20 +350,7 @@ impl Actor {
             && living_agents::branching(&command["params"])
             && command["status"] == "applied"
         {
-            let source = db
-                .get("sessions", session)?
-                .context("Source session unavailable")?;
-            let branch = living_agents::branch_row(&source, &command)?;
-            let child = branch["id"].as_str().context("Missing branch id")?;
-            let tx = db.0.unchecked_transaction()?;
-            ensure!(
-                db.get("sessions", child)?.is_none(),
-                "Conversation already exists"
-            );
-            db.put("sessions", child, &branch)?;
-            db.put("commands", id, &command)?;
-            tx.commit()?;
-            self.started_session = Some(child.to_owned());
+            self.started_session = living_agents::persist_branch(&db, &mut command)?;
         } else if operation == "turn"
             && let Some(check) = command["params"].get("browserCheck")
             && let Some(turn_id) = command["result"]["turnId"].as_str()
@@ -1105,10 +1092,10 @@ impl Actor {
             return Ok(previous); // No automatic replay of uncertain side effects.
         }
         self.db.lock().unwrap().journal_admits()?;
-        let _session_slot = if operation == "start"
+        let session_slot = if operation == "start"
             || (operation == "agentControl" && living_agents::branching(&params))
         {
-            Some(living_agents::ADMISSION.lock().await)
+            Some(living_agents::reserve(&self.db.lock().unwrap())?)
         } else {
             None
         };
@@ -1137,17 +1124,7 @@ impl Actor {
                     Some(from.to_owned())
                 }
             };
-            ensure!(
-                self.db
-                    .lock()
-                    .unwrap()
-                    .all("sessions")?
-                    .iter()
-                    .filter(|r| r["lifecycle"] != "archived")
-                    .count()
-                    < 10,
-                "You can have 10 open sessions. Archive a session you have finished, then start this one"
-            );
+
             if let Some(profile) = params.get("permissionProfile") {
                 ensure!(
                     matches!(
@@ -1184,10 +1161,7 @@ impl Actor {
                 ensure!(path.is_dir(), "Workspace must be a directory");
                 path
             };
-            ensure!(
-                self.db.lock().unwrap().count("sessions")? < 100,
-                "Lascoria keeps up to 100 sessions, including archived ones. Remove archived sessions in Data & backups, then start this one"
-            );
+
             let reproduction = if let Some(raw) = params.get("browserReproductionId") {
                 let id: Uuid = serde_json::from_value(raw.clone())
                     .context("Browser check identity required")?;
@@ -1293,6 +1267,7 @@ impl Actor {
                 row["projectContextReceipt"] = json!({"requestId":id,"status":"requested"});
             }
             self.save(&row)?;
+            drop(session_slot);
             if let Err(error) = self.launch(&mut row, false, false).await {
                 row["lifecycle"] = json!("failed");
                 row["recoveryError"] = json!(error.to_string());
@@ -1458,17 +1433,6 @@ impl Actor {
         if operation == "agentControl" {
             living_agents::validate(&row, &params)?;
             let _reference = if living_agents::branching(&params) {
-                ensure!(
-                    self.db
-                        .lock()
-                        .unwrap()
-                        .all("sessions")?
-                        .iter()
-                        .filter(|r| r["lifecycle"] != "archived")
-                        .count()
-                        < 10,
-                    "Archive a session before branching. Ten sessions are already open."
-                );
                 Some(storage_cleanup::workspace_reference()?)
             } else {
                 None
@@ -2244,7 +2208,7 @@ async fn supervisor_main() -> Result<()> {
                     if stop { let _ = timeout(Duration::from_secs(5), call.delivered).await; break; }
                     continue;
                 }
-                if (["start", "turn", "agentControl", "steer", "resume", "setModel", "setEffort", "permissionPreflight", "setPermissionProfile", "setApprovalMode", "browserSetupStart", "compact", "answer", "decide", "relay/deliver", "relay/workspaceTrust", "mission/launch", "mission/plan", "mission/advance", "mission/review", "mission/alternativeStart", "mission/alternativeLaunch"].iter().any(|op| call.request["operation"] == *op) || (call.request["operation"] == "mission/control" && matches!(call.request["params"]["action"].as_str(),Some("start" | "resume"))))
+                if ((call.request["operation"]=="agentControl" && !living_agents::safety_action(&call.request["params"])) || ["start", "turn", "steer", "resume", "setModel", "setEffort", "permissionPreflight", "setPermissionProfile", "setApprovalMode", "browserSetupStart", "compact", "answer", "decide", "relay/deliver", "relay/workspaceTrust", "mission/launch", "mission/plan", "mission/advance", "mission/review", "mission/alternativeStart", "mission/alternativeLaunch"].iter().any(|op| call.request["operation"] == *op) || (call.request["operation"] == "mission/control" && matches!(call.request["params"]["action"].as_str(),Some("start" | "resume"))))
                     && !account_ready.load(std::sync::atomic::Ordering::SeqCst) {
                     let _ = call.response.send(Err(anyhow::anyhow!("Sign in or reconnect your Muse account before continuing")));
                     continue;

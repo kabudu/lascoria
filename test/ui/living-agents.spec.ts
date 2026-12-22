@@ -2,12 +2,16 @@ import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 for (const [width, theme, kind] of [
   [1440, 'light', 'turn'],
+  [1440, 'dark', 'turn'],
+  [390, 'dark', 'workflow'],
+  [820, 'light', 'helper'],
   [820, 'dark', 'helper'],
   [390, 'light', 'workflow'],
 ] as const) {
-  test('Living Agents ' + kind + ' controls at ' + width, async ({ page }, info) => {
+  test('Living Agents ' + kind + ' controls at ' + width + ' ' + theme, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 960 });
     const calls: any[] = [];
+    const handoff = Promise.withResolvers<void>();
     let reads = 0;
     const state = {
       current: true,
@@ -100,6 +104,12 @@ for (const [width, theme, kind] of [
       }
       if (args?.operation === 'agentControl') {
         calls.push(args.params);
+        if (kind === 'turn') {
+          await handoff.promise;
+          return theme === 'dark'
+            ? { status: 'outcomeUnknown', error: { message: 'session/fork timed out' } }
+            : { status: 'applied', result: { branchId: 'branch' } };
+        }
         return { status: 'accepted' };
       }
       return {};
@@ -122,7 +132,14 @@ for (const [width, theme, kind] of [
     });
     await expect(button).toBeVisible();
     await expect.poll(() => reads).toBe(1);
-    await controls.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await button.scrollIntoViewIfNeeded();
+    const footer = await page.locator('.surface-foot').boundingBox();
+    const navigation = await page.locator('.canvas-discovery').boundingBox();
+    expect(footer).toBeTruthy();
+    expect(navigation).toBeTruthy();
+    expect(footer!.y).toBeGreaterThan(navigation!.y + navigation!.height);
+    expect(footer!.x + footer!.width).toBeLessThanOrEqual(width);
+
     await page.screenshot({ path: info.outputPath('open.png') });
     expect(await controls.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBeTruthy();
     expect((await new AxeBuilder({ page }).include('.living-agents').analyze()).violations).toEqual(
@@ -130,6 +147,12 @@ for (const [width, theme, kind] of [
     );
     await button.focus();
     await page.keyboard.press('Enter');
+    await page.keyboard.press('Escape');
+    await expect(controls.locator('.agent-review')).toHaveCount(0);
+    const heading = controls.locator('summary').first();
+    await expect(heading).toBeFocused();
+    await expect(heading).toBeInViewport({ ratio: 1 });
+    await button.click();
     if (kind === 'helper') await controls.getByRole('textbox').fill('Check the declined card path');
     await page.screenshot({ path: info.outputPath('review.png') });
     expect(calls.length).toBe(0);
@@ -143,6 +166,17 @@ for (const [width, theme, kind] of [
       })
       .click();
     await expect.poll(() => calls.length).toBe(1);
+    if (kind === 'turn') {
+      await expect(controls.getByText('Creating conversation…')).toBeDisabled();
+      handoff.resolve();
+      if (theme === 'dark') {
+        await expect(controls).toContainText('Could not confirm the new conversation');
+        await expect(controls).not.toContainText('session/fork');
+      } else {
+        await expect(controls.getByText('Open new conversation')).toBeVisible();
+      }
+    }
+    await expect(page.getByRole('button', { name: 'Dismiss notification' })).toHaveCount(0);
     expect(calls[0]).toMatchObject({
       sessionId: 's',
       generation: 7,

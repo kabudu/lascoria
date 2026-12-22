@@ -4,7 +4,7 @@ Started 15 October 2026 from `2253fd4`; reconciled 4 November after v0.1.9. Scop
 
 ## Living Agents, v0.17.0
 
-The [implementation checklist](living-agents.md) records the controlled Muse trials, command tests and inspector checks. The package version stays at the last release until release preparation.
+The [implementation checklist](living-agents.md) records the controlled Muse trials, command tests and inspector checks. Review tightened child registration, session limits, recap expiry, cancellation during authentication outages and Studio edit protection. Native trials use separate state and synthetic conversations. The package version stays at the last release until release preparation.
 
 ## Command palette and release notes, v0.16.1
 

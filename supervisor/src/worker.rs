@@ -212,7 +212,12 @@ impl Broker {
             .lock()
             .unwrap()
             .insert(id.clone(), (key.to_string(), tx));
-        let deadline = if cfg!(windows) && request["operation"] == "start" {
+        let deadline = if request["operation"] == "agentControl"
+            && crate::living_agents::branching(&request["params"])
+        {
+            // Allow creation (32s) and release (10s) plus broker overhead.
+            48
+        } else if cfg!(windows) && request["operation"] == "start" {
             36
         } else if cfg!(windows) && operation == "open" {
             22

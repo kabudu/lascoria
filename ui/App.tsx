@@ -1765,7 +1765,8 @@ export function App() {
       lastCommand.current = { id, operation, params };
       dispatched = true;
       const result = await request(operation, params, id);
-      setNotice(outcomeNotice(operation, result.status));
+      // Agent controls report inline, including the action to open a new conversation.
+      setNotice(operation === 'agentControl' ? '' : outcomeNotice(operation, result.status));
       // An acknowledged command remains acknowledged if the next status read fails.
       if (operation !== 'stop') await refresh().catch(() => setTransportLost(true));
       if (operation === 'turn' && result.result?.turnId && !params.browserCheck?.linkedTabId) {
@@ -3784,7 +3785,10 @@ export function App() {
                     </span>
                     {visible.length > 1 && (
                       <details className="connection-legend">
-                        <summary>Connections · dotted lines show session order</summary>
+                        <summary>
+                          Connections
+                          <span className="legend-detail"> · dotted lines show session order</span>
+                        </summary>
                         <p>
                           Dotted: successive tasks in this session, not dependencies. Solid: started
                           by Muse. Dashed: links you added.
@@ -6410,7 +6414,7 @@ function DecisionPanels({
       {inputs.map((input) => (
         <form
           className="decision"
-          key={input.userInputId}
+          key={JSON.stringify([session.id, session.generation, input.userInputId])}
           onSubmit={(e) => {
             e.preventDefault();
             const data = new FormData(e.currentTarget);

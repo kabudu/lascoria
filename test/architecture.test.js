@@ -1079,7 +1079,10 @@ test(
         .declared,
       true,
     );
+    const waitState = (s) => s.sessions.find((r) => r.id === sessionId)?.state.living?.wait;
+    await until(status, (s) => waitState(s)?.reason === 'Waiting for a check');
     assert.equal((await control('session/clearExternalWait')).result.declared, false);
+    await until(status, (s) => waitState(s) === null);
     await control('recap/request');
     await until(
       status,

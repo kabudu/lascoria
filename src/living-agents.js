@@ -3,6 +3,12 @@
 import { createUuidV7Mint } from '@muse-code/sdk';
 const mint = createUuidV7Mint();
 export class AgentError extends Error {}
+export class HandoffError extends Error {
+  constructor(branchId) {
+    super('Could not confirm the handoff. Check Muse before creating another branch.');
+    this.branchId = branchId;
+  }
+}
 function check(condition, message = 'This target changed. Refresh and try again.') {
   if (!condition) throw new AgentError(message);
 }
@@ -30,10 +36,11 @@ const workflowMethods = new Set([
   'workflow/childControl',
 ]);
 const goals = new Set(['goal/set', 'goal/edit', 'goal/pause', 'goal/resume', 'goal/clear']);
-export function livingAgents(publish, visibleItems = () => []) {
-  let releasing, recap, wait;
+export function livingAgents(publish, visibleItems = () => [], recapTimeout = 120000) {
+  let releasing, recap, wait, recapTimer, submitting;
   const queue = new Map();
   function observe({ method, params: p }) {
+    if (!p) return;
     if (
       method === 'session/leaveCompleted' &&
       releasing &&
@@ -42,6 +49,7 @@ export function livingAgents(publish, visibleItems = () => []) {
     )
       releasing.finish(p.outcome);
     if (method === 'recap/completed' && p.commandId === recap?.id && recap) {
+      clearTimeout(recapTimer);
       recap = {
         id: p.commandId,
         status: p.outcome,
@@ -50,15 +58,17 @@ export function livingAgents(publish, visibleItems = () => []) {
       };
       publish();
     }
-    if (
-      (method === 'turn/started' || method === 'turn/unqueued' || method === 'turn/completed') &&
-      queue.delete(p.turnId)
-    )
-      publish();
+    if (['turn/started', 'turn/unqueued', 'turn/completed'].includes(method) && p.turnId) {
+      // A terminal event can arrive before turn/start returns its receipt.
+      if (submitting && submitting.size < 32) submitting.add(p.turnId);
+      if (queue.delete(p.turnId)) publish();
+    }
   }
   async function branch(runtime, method, wire, id) {
     check(runtime.profile.kind === 'durable', 'Branching requires a durable session.');
-    const { session } = await runtime.command(method, wire, id);
+    // A new conversation can require cold host startup, especially on Windows.
+    // Leave headroom for release inside the broker deadline. Never retry a fork.
+    const { session } = await runtime.command(method, wire, id, 32000);
     const child = session?.sessionId;
     const source = method === 'session/fork' ? session?.forkedFrom : session?.sideFrom;
     if (
@@ -75,14 +85,21 @@ export function livingAgents(publish, visibleItems = () => []) {
     let timer;
     const released = new Promise((resolve) => {
       releasing = { id: child, commandId: leave, finish: resolve };
-      timer = setTimeout(() => resolve('unknown'), 6000);
     });
     try {
-      await runtime.command('session/leave', { sessionId: child, stop: true }, leave);
-      if ((await released) !== 'released')
-        throw Error('Muse did not release the new conversation.');
+      const handoff = Promise.all([
+        released,
+        runtime.command('session/leave', { sessionId: child, stop: true }, leave, 10000),
+      ]);
+      const [outcome] = await Promise.race([
+        handoff,
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve(['unknown']), 10000);
+        }),
+      ]);
+      if (outcome !== 'released') throw Error('Muse did not release the new conversation.');
     } catch {
-      throw Error('Could not confirm the handoff. Check Muse before creating another branch.');
+      throw new HandoffError(child);
     } finally {
       clearTimeout(timer);
       releasing = undefined;
@@ -119,25 +136,29 @@ export function livingAgents(publish, visibleItems = () => []) {
     const [agents, tasks] = await Promise.allSettled(
       ['subagent/list', 'task/list'].map((m) => runtime.request(m, { sessionId })),
     );
-    const available = tasks.status === 'fulfilled' ? tools(tasks.value.tasks) : null;
+    const available =
+      tasks.status === 'fulfilled' && Array.isArray(tasks.value?.tasks)
+        ? tools(tasks.value.tasks)
+        : null;
+    const roster =
+      agents.status === 'fulfilled' && Array.isArray(agents.value?.subagents)
+        ? agents.value.subagents
+        : null;
     return {
-      ...(agents.status === 'fulfilled' && agents.value.subagents.length > 100
-        ? { moreAgents: true }
-        : {}),
+      ...(roster && roster.length > 100 ? { moreAgents: true } : {}),
       ...(available && available.length > 100 ? { moreTasks: true } : {}),
-      agents:
-        agents.status === 'fulfilled'
-          ? agents.value.subagents.slice(0, 100).map((a) => ({
-              id: a.subagentId,
-              name: (a.name || a.objective || a.agentPath).slice(0, 120),
-              status: a.controlStatus,
-              resultReady: a.resultReady,
-            }))
-          : null,
+      agents: roster
+        ? roster.slice(0, 100).map((a) => ({
+            id: a.subagentId,
+            name: (a.name || a.objective || a.agentPath || 'Helper').slice(0, 120),
+            status: a.controlStatus,
+            resultReady: a.resultReady,
+          }))
+        : null,
       tasks: available
         ? available.slice(0, 100).map((t) => ({
             id: t.taskId,
-            name: (t.tool || t.kind).slice(0, 100),
+            name: (t.tool || t.kind || 'Tool').slice(0, 100),
             mode: t.executionMode ?? 'background',
             started: t.startedAt,
           }))
@@ -151,14 +172,21 @@ export function livingAgents(publish, visibleItems = () => []) {
     const wire = { sessionId };
     if (childMethods.has(method)) {
       const roster = await runtime.request('subagent/list', wire);
-      const target = roster.subagents.find((a) => a.subagentId === p.target);
+      const target = roster?.subagents?.find((a) => a.subagentId === p.target);
       check(target && target.controlStatus === p.expected);
+      if (method === 'subagent/readResult') check(target.resultReady);
+      if (method === 'subagent/reopen') check(target.controlStatus === 'closed');
+      if (method === 'subagent/resume') check(target.controlStatus === 'recoveryPending');
+      if (['subagent/sendMessage', 'subagent/interrupt', 'subagent/stop'].includes(method))
+        check(['accepted', 'starting', 'running'].includes(target.controlStatus));
       wire.subagentId = target.subagentId;
       if (method === 'subagent/sendMessage' || method === 'subagent/followupTask')
         wire.body = text(p.text);
     } else if (workflowMethods.has(method)) {
       const item = fold.items.get(p.target);
       check(item?.kind === 'workflow' && item.workflowRunId && item.revision === p.expected);
+      if (method === 'workflow/resume') check(item.paused);
+      if (method === 'workflow/pause') check(!item.paused && item.status === 'inProgress');
       wire.workflowRunId = item.workflowRunId;
       if (method === 'workflow/childControl') {
         check(
@@ -184,6 +212,7 @@ export function livingAgents(publish, visibleItems = () => []) {
       if (['goal/set', 'goal/edit'].includes(method)) wire.objective = text(p.text, 2000);
     } else if (method === 'task/stop' || method === 'task/background') {
       const current = await runtime.request('task/list', wire);
+      check(Array.isArray(current?.tasks));
       const task = tools(current.tasks).find((t) => t.taskId === p.target);
       check(
         task &&
@@ -199,10 +228,21 @@ export function livingAgents(publish, visibleItems = () => []) {
     } else if (method === 'recap/request') {
       check(recap?.status !== 'pending', 'A recap is already being prepared.');
       recap = { id, status: 'pending' };
+      clearTimeout(recapTimer);
+      recapTimer = setTimeout(() => {
+        if (recap?.id === id && recap.status === 'pending') {
+          recap = { id, status: 'unconfirmed' };
+          publish();
+        }
+      }, recapTimeout);
+      recapTimer.unref();
       try {
         return await runtime.command(method, wire, id);
       } catch (error) {
-        if (recap.id === id && recap.status === 'pending') recap = undefined;
+        if (recap?.id === id && recap.status === 'pending') {
+          clearTimeout(recapTimer);
+          recap = undefined;
+        }
         throw error;
       }
     } else if (method === 'recap/cancel') {
@@ -213,24 +253,30 @@ export function livingAgents(publish, visibleItems = () => []) {
         'The running task changed or its queue is full.',
       );
       const message = text(p.text);
-      const result = await runtime.command(
-        method,
-        { sessionId, ifBusy: 'queue', input: [{ type: 'text', text: message }] },
-        id,
-      );
-      if (
-        result.disposition === 'queued' &&
-        result.turnId &&
-        !fold.turns().some((t) => t.turnId === result.turnId)
-      )
-        queue.set(result.turnId, message.slice(0, 180));
-      return result;
+      submitting = new Set();
+      try {
+        const result = await runtime.command(
+          method,
+          { sessionId, ifBusy: 'queue', input: [{ type: 'text', text: message }] },
+          id,
+        );
+        if (
+          result.disposition === 'queued' &&
+          result.turnId &&
+          !submitting.has(result.turnId) &&
+          !fold.turns().some((t) => t.turnId === result.turnId)
+        )
+          queue.set(result.turnId, message.slice(0, 180));
+        return result;
+      } finally {
+        submitting = undefined;
+      }
     } else if (method === 'turn/unqueue') {
       check(queue.has(p.target));
       wire.turnId = p.target;
     } else if (method === 'userInput/clarify') {
       const pending = await runtime.request('approval/listPending', wire);
-      check(pending.userInputs.some((q) => q.userInputId === p.target));
+      check(pending?.userInputs?.some((q) => q.userInputId === p.target));
       wire.userInputId = p.target;
       wire.clarification = { format: 'text', content: text(p.text, 500) };
     } else throw new AgentError('Unsupported agent action');
@@ -241,6 +287,7 @@ export function livingAgents(publish, visibleItems = () => []) {
     run,
     inventory,
     observe,
+    dispose: () => clearTimeout(recapTimer),
     state: () => ({
       recap,
       wait,

@@ -1,4 +1,4 @@
-import { AgentError, livingAgents } from './living-agents.js';
+import { AgentError, HandoffError, livingAgents } from './living-agents.js';
 // Private SDK bridge. Only the Rust supervisor owns the public control API.
 import { Session } from '@muse-code/sdk';
 import { permissionProbe, observedProbe } from './permission-probe.js';
@@ -81,6 +81,7 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
   function close() {
     if (closePromise) return closePromise;
     closing = true;
+    agents.dispose();
     closePromise = (async () => {
       const turnId = runtime?.session?.fold.activeTurnId;
       if (!ended && turnId) {
@@ -1091,7 +1092,7 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
                 error instanceof AgentError ||
                 error instanceof ValidationError ||
                 error instanceof PermissionValidationError),
-            receipt: acceptedReceipt,
+            receipt: error instanceof HandoffError ? { branchId: error.branchId } : acceptedReceipt,
             kind: error.kind,
             code: error.code,
           },
