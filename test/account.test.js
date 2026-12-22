@@ -190,4 +190,11 @@ test('a Keychain save timeout is distinct from a rejected browser login and omit
     assert.equal(loginOutcome({ outcome, message }), outcome);
   assert.equal(loginOutcome({ outcome: 'failed', message: 'unrelated storage failure' }), 'failed');
   assert.equal(loginOutcome({ outcome: 'failed' }), 'failed');
+  for (const params of [
+    null,
+    undefined,
+    { outcome: 'unexpected detail' },
+    { outcome: { message } },
+  ])
+    assert.equal(loginOutcome(params), 'failed');
 });

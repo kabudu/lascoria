@@ -2130,6 +2130,15 @@ main {
   border: 1px solid var(--line);
   border-radius: 16px;
 }
+.account-choice [role='alert'] {
+  display: grid;
+  gap: 0.55rem;
+  margin-top: 0.6rem;
+  line-height: 1.45;
+}
+.account-choice [role='alert'] p {
+  margin: 0;
+}
 .account-choice h3 {
   margin: 0;
 }

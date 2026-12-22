@@ -2,7 +2,8 @@ import { spawnMspConnection, readSessionDurability, Session, MspError } from '@m
 import { MUSE_VERSION } from './muse-version.js';
 
 export function loginOutcome(params) {
-  const { outcome: status, message } = params;
+  const { outcome: status, message } = params ?? {};
+  if (!['granted', 'denied', 'expired', 'cancelled', 'failed'].includes(status)) return 'failed';
   // Muse's display message can include an absolute credential path. Forward
   // only a known local category, never the provider message.
   return status === 'failed' &&
