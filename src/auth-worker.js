@@ -1,7 +1,7 @@
 // Experimental account surface, isolated from transcript/session workers. No API keys cross this protocol.
 import readline from 'node:readline';
 import { spawnMspConnection } from '@muse-code/sdk';
-import { bounded } from './runtime.js';
+import { bounded, loginOutcome } from './runtime.js';
 import { MUSE_VERSION } from './muse-version.js';
 const transport = spawnMspConnection({
   command: process.env.MUSE_BIN ?? 'muse',
@@ -24,7 +24,8 @@ if (
 }
 let outcome;
 host.connection.onNotification((event) => {
-  if (event.method === 'account/loginCompleted') outcome = event.params.outcome;
+  if (event.method !== 'account/loginCompleted') return;
+  outcome = loginOutcome(event.params);
 });
 const input = readline.createInterface({ input: process.stdin });
 let busy = false;

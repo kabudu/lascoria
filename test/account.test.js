@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { request } from '../src/client.js';
-import { bounded } from '../src/runtime.js';
+import { bounded, loginOutcome } from '../src/runtime.js';
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(directory, check) {
   let value;
@@ -181,3 +181,13 @@ test(
     assert.equal(auth.authenticated, false);
   },
 );
+
+test('a Keychain save timeout is distinct from a rejected browser login and omits local paths', () => {
+  const message =
+    'login succeeded but saving failed: failed to write credential file at /fixture/auth.json: macOS Keychain did not answer within 5 s';
+  assert.equal(loginOutcome({ outcome: 'failed', message }), 'keychainTimeout');
+  for (const outcome of ['granted', 'expired', 'cancelled', 'denied'])
+    assert.equal(loginOutcome({ outcome, message }), outcome);
+  assert.equal(loginOutcome({ outcome: 'failed', message: 'unrelated storage failure' }), 'failed');
+  assert.equal(loginOutcome({ outcome: 'failed' }), 'failed');
+});

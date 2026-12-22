@@ -12,7 +12,9 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const { operation } = JSON.parse(line);
   let result = {};
   if (operation === 'login') {
-    if (!existsSync(join(process.env.XDG_CONFIG_HOME, 'hold-login'))) {
+    if (existsSync(join(process.env.XDG_CONFIG_HOME, 'keychain-timeout'))) {
+      outcome = 'keychainTimeout';
+    } else if (!existsSync(join(process.env.XDG_CONFIG_HOME, 'hold-login'))) {
       signedIn = true;
       outcome = 'granted';
     }

@@ -48,6 +48,11 @@ export function Account({
     }
   }
   const subscription = account?.mode === 'subscription' && account.authenticated;
+  const keychainTimeout =
+    account?.mode === 'subscription' &&
+    !subscription &&
+    !account.pending &&
+    account.outcome === 'keychainTimeout';
   const api = account?.mode === 'apiKey' && account.authenticated;
   return (
     <section className="account-panel" aria-label="Muse account">
@@ -72,7 +77,7 @@ export function Account({
           </button>
         </div>
       )}
-      {account?.reconnectRequired && (
+      {account?.reconnectRequired && !keychainTimeout && (
         <p role="alert">
           Muse requires you to reconnect your subscription. Your saved API key remains inactive.
         </p>
@@ -154,8 +159,25 @@ export function Account({
           </div>
         </div>
       )}
-      {account?.outcome && account.outcome !== 'granted' && !account.pending && (
-        <p role="status">Browser sign-in {account.outcome}. You can try again.</p>
+      {keychainTimeout ? (
+        <p role="alert">
+          Your browser approved sign-in, but Muse couldn’t save it in Keychain. Keep your Mac
+          unlocked, choose Continue with Muse and watch for a Keychain prompt.
+        </p>
+      ) : (
+        account?.mode === 'subscription' &&
+        !subscription &&
+        account.outcome &&
+        account.outcome !== 'granted' &&
+        !account.pending && (
+          <p role="status">
+            Browser sign-in{' '}
+            {['denied', 'expired', 'cancelled'].includes(account.outcome)
+              ? account.outcome
+              : 'failed'}
+            . You can try again.
+          </p>
+        )
       )}
       {api && (
         <p className="hint">Provider access and API billing are checked when you run a task.</p>
@@ -199,7 +221,7 @@ export function Account({
             placeholder={account?.keyConfigured ? 'Replace saved key' : 'Paste your API key'}
           />
           <button disabled={busy || !account || !key.trim()} type="submit">
-            {subscription ? 'Save inactive API key' : 'Save and use API key'}
+            {account?.mode === 'subscription' ? 'Save inactive API key' : 'Save and use API key'}
           </button>
         </form>
         {account?.keyConfigured && (
