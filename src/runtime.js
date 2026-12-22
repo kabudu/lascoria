@@ -1,6 +1,19 @@
 import { spawnMspConnection, readSessionDurability, Session, MspError } from '@muse-code/sdk';
 import { MUSE_VERSION } from './muse-version.js';
 
+export function loginOutcome(params) {
+  const { outcome: status, message } = params ?? {};
+  if (!['granted', 'denied', 'expired', 'cancelled', 'failed'].includes(status)) return 'failed';
+  // Muse's display message can include an absolute credential path. Forward
+  // only a known local category, never the provider message.
+  return status === 'failed' &&
+    typeof message === 'string' &&
+    message.startsWith('login succeeded but saving failed:') &&
+    message.includes('macOS Keychain did not answer within')
+    ? 'keychainTimeout'
+    : status;
+}
+
 export async function bounded(promise, ms = 10000, stage = 'Operation') {
   let timer;
   try {

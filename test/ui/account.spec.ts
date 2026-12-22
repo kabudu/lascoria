@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect } from '@playwright/test';
-import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawn, execFile } from 'node:child_process';
@@ -83,7 +83,27 @@ test('account onboarding through native Rust bridge: key, subscription priority,
     await page.getByRole('button', { name: 'Save and use API key', exact: true }).click();
     await expect(page.getByText('API billing selected', { exact: true })).toBeVisible();
     await expect(page.getByLabel('Meta API key', { exact: true })).toHaveValue('');
+    const timeoutFlag = join(directory, 'account-config', 'keychain-timeout');
+    await mkdir(join(directory, 'account-config'), { recursive: true });
+    await writeFile(timeoutFlag, '');
     await page.getByRole('button', { name: 'Continue with Muse', exact: true }).click();
+    await expect(page.getByText(/Muse couldn’t save your sign-in to Keychain/)).toBeVisible();
+    await expect(
+      page.getByText(/Muse requires you to reconnect|Browser sign-in keychainTimeout/),
+    ).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath('keychain-timeout.png') });
+    await expect(page.getByText('Your saved API key is inactive.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sign out of Muse…' })).toHaveCount(0);
+    await rm(timeoutFlag);
+    await expect(page.getByText('API billing selected', { exact: true })).toHaveCount(0);
+    await page.locator('.account-api summary').click();
+    await page.getByLabel('Meta API key', { exact: true }).fill('ui-fixture-inactive');
+    await page.getByRole('button', { name: 'Save inactive API key' }).click();
+    await expect(page.getByLabel('Meta API key', { exact: true })).toHaveValue('');
+    await expect(page.getByText('API billing selected', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Use API billing instead' })).toBeVisible();
+    await page.locator('.account-api summary').click();
+    await page.getByRole('button', { name: 'Try again with Muse', exact: true }).click();
     await expect(page.getByText('Subscription active', { exact: true })).toBeVisible();
     expect(opened).toMatch(/^https:\/\/auth.meta.com\/oauth\/device\//);
     await expect(page.getByRole('button', { name: 'Use API billing instead' })).toHaveCount(0);
@@ -120,6 +140,7 @@ test('account onboarding through native Rust bridge: key, subscription priority,
     ).toEqual([]);
     const db = await readFile(join(directory, 'state.sqlite'));
     expect(db.includes(Buffer.from('ui-fixture-key-never-log'))).toBe(false);
+    expect(db.includes(Buffer.from('ui-fixture-inactive'))).toBe(false);
     expect(db.includes(Buffer.from('ui-fixture-replacement'))).toBe(false);
   } finally {
     try {

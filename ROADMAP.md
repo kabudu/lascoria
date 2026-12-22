@@ -2,6 +2,10 @@
 
 Updated 20 December 2026. The source and binary releases are public. The [release-readiness backlog](docs/release-readiness.md) tracks implementation and acceptance.
 
+## Living Agents (v0.17.0, in development)
+
+[Guide work from the map](docs/living-agents.md). Select the helper or workflow step that needs attention and act there. Explore a different direction without losing the original conversation.
+
 ## Usage insights (v0.16.0)
 
 Follow a usage spike back to its project, task and model calls. See the [exploration and implementation plan](docs/usage-insights.md).

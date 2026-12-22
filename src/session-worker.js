@@ -1,3 +1,4 @@
+import { AgentError, HandoffError, livingAgents } from './living-agents.js';
 // Private SDK bridge. Only the Rust supervisor owns the public control API.
 import { Session } from '@muse-code/sdk';
 import { permissionProbe, observedProbe } from './permission-probe.js';
@@ -80,6 +81,7 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
   function close() {
     if (closePromise) return closePromise;
     closing = true;
+    agents.dispose();
     closePromise = (async () => {
       const turnId = runtime?.session?.fold.activeTurnId;
       if (!ended && turnId) {
@@ -116,6 +118,10 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
     await close();
   }
   class ValidationError extends Error {}
+  const agents = livingAgents(
+    () => publishState(),
+    () => window.items(runtime.session.fold.items),
+  );
   let sessionId;
   let eventCount = 0;
   let eventBytes = 0;
@@ -290,6 +296,7 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
     );
     return {
       sessionId,
+      living: agents.state(),
       ...(shutdown ? { shutdown } : {}),
       itemProvenance: Object.fromEntries(
         items
@@ -347,7 +354,10 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
         },
       },
       (event) => {
-        if (ended || event.params?.sessionId !== sessionId) return;
+        if (ended) return;
+        if (event.method === 'session/leaveCompleted' || event.params?.sessionId === sessionId)
+          agents.observe(event);
+        if (event.params?.sessionId !== sessionId) return;
         if (event.method === 'cua/lockChanged') {
           if (runtime.handshake.grantedCapabilities?.includes('computerUseSetup')) {
             const updated = observeBrowserControl(browserControl, event.params.change);
@@ -693,6 +703,8 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
     }
     if (stale || !runtime.session?.fold.current || sessionId !== params.sessionId)
       throw new ValidationError('Session state is not current');
+    if (operation === 'agentInventory') return agents.inventory(runtime, sessionId);
+    if (operation === 'agentControl') return agents.run(runtime, sessionId, params, commandId);
     if (operation === 'mediaUpload') return uploadChunk(params);
     if (operation === 'permissionPreflight') {
       const effective = await permissions.refresh(sessionId);
@@ -1077,9 +1089,10 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
             rejected:
               !acceptedReceipt &&
               (runtime.isRejection(error) ||
+                error instanceof AgentError ||
                 error instanceof ValidationError ||
                 error instanceof PermissionValidationError),
-            receipt: acceptedReceipt,
+            receipt: error instanceof HandoffError ? { branchId: error.branchId } : acceptedReceipt,
             kind: error.kind,
             code: error.code,
           },

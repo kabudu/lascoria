@@ -4,6 +4,10 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+- Guide a helper directly, pause a workflow or retry a failed step from the task inspector.
+- Fork a conversation at a completed turn or start a linked side chat in the same folder.
+- Ask for a recap, review a session goal, queue a follow-up or manage a running tool.
+
 ## 0.16.1 - 2026-12-20
 
 - Keep Muse background reminders out of the command palette. You can still inspect them in the transcript under Background activity.

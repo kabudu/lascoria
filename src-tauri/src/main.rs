@@ -156,6 +156,8 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
         "setPermissionProfile",
         "setApprovalMode",
         "compact",
+        "agentControl",
+        "agentInventory",
         "start",
         "turn",
         "steer",
@@ -221,7 +223,13 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
     }
     let duration = if operation == "status" {
         Duration::from_millis(1500)
-    } else if cfg!(windows) && operation == "start" {
+    } else if (cfg!(windows) && operation == "start")
+        || (operation == "agentControl"
+            && matches!(
+                params["action"].as_str(),
+                Some("session/fork" | "session/sideChat")
+            ))
+    {
         // A cold SDK host and session can take most of the supervisor's 60s envelope.
         Duration::from_secs(65)
     } else if ["decision/evaluate", "decision/test"].contains(&operation) {

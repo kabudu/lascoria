@@ -1,0 +1,145 @@
+.living-agents {
+  margin: 0.5rem 1.25rem 0.85rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.living-agents summary,
+.agent-clarify summary {
+  font-size: 0.84rem;
+  font-weight: 550;
+  padding-block: 0.55rem;
+  cursor: pointer;
+  color: var(--muted);
+}
+.living-agents[open] > summary {
+  color: var(--ink);
+}
+.agent-content,
+.agent-review,
+.agent-row,
+.agent-clarify label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.65rem;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  padding-block: 0.45rem 0.8rem;
+}
+.living-agents > .agent-content {
+  padding-top: 1rem;
+}
+.living-agents > summary:focus-visible {
+  outline-offset: 1px;
+}
+.agent-content > details {
+  border-top: 1px solid var(--line);
+  padding-top: 0.25rem;
+}
+.agent-content p {
+  margin: 0.25rem 0 0.6rem;
+}
+.agent-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+.agent-content button,
+.agent-clarify button {
+  font-size: 0.825rem;
+  min-height: 36px;
+  justify-self: start;
+  max-width: 100%;
+  white-space: normal;
+}
+.agent-review textarea,
+.agent-clarify textarea {
+  width: 100%;
+  min-height: 5rem;
+  resize: vertical;
+  font: inherit;
+  line-height: 1.55;
+}
+.agent-review label {
+  display: grid;
+  gap: 0.45rem;
+}
+.agent-recap {
+  background: var(--accent-surface);
+  padding: 0.85rem;
+  border-radius: 10px;
+  white-space: pre-wrap;
+}
+.agent-recap p {
+  margin-bottom: 0;
+}
+.agent-review:focus {
+  outline: none;
+}
+.agent-review:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 5px;
+  border-radius: 6px;
+}
+.agent-review {
+  padding: 0.55rem;
+}
+.agent-content button {
+  padding-inline: 0.65rem;
+}
+.agent-content {
+  container-type: inline-size;
+}
+@container (min-width: 17rem) {
+  .agent-conversation:has(> button:nth-child(4)),
+  .agent-row .agent-buttons:has(> button:nth-child(4)) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .agent-content .agent-buttons:has(> button:nth-child(4)) > button {
+    justify-self: stretch;
+  }
+}
+.living-agents summary {
+  border-radius: 0.4rem;
+  scroll-margin-block: 1rem;
+}
+.agent-feedback:empty {
+  display: none;
+}
+.agent-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.agent-content .agent-caution {
+  background: transparent;
+}
+.agent-content .agent-caution:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.agent-review,
+.agent-review textarea,
+.agent-content button {
+  scroll-margin-block: 1rem;
+}
+.agent-clarify [role='status']:not(:empty) {
+  padding-top: 0.5rem;
+}
+
+.agent-result {
+  background: var(--accent-surface);
+  padding: 0.1rem 0.8rem;
+  border-radius: 10px;
+}
+.agent-result p {
+  max-height: min(18rem, 36vh);
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.agent-result[open] summary {
+  color: var(--ink);
+}

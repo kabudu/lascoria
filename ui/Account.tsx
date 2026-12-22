@@ -48,6 +48,11 @@ export function Account({
     }
   }
   const subscription = account?.mode === 'subscription' && account.authenticated;
+  const keychainTimeout =
+    account?.mode === 'subscription' &&
+    !subscription &&
+    !account.pending &&
+    account.outcome === 'keychainTimeout';
   const api = account?.mode === 'apiKey' && account.authenticated;
   return (
     <section className="account-panel" aria-label="Muse account">
@@ -72,11 +77,13 @@ export function Account({
           </button>
         </div>
       )}
-      {account?.reconnectRequired && (
-        <p role="alert">
-          Muse requires you to reconnect your subscription. Your saved API key remains inactive.
-        </p>
-      )}
+      {account?.reconnectRequired &&
+        !keychainTimeout &&
+        (!account.outcome || account.outcome === 'granted') && (
+          <p role="alert">
+            Muse requires you to reconnect your subscription. Your saved API key remains inactive.
+          </p>
+        )}
       {account?.logoutPending && (
         <div role="alert">
           <p>You’re signed out on this device. Lascoria couldn’t confirm that Muse stopped.</p>
@@ -104,7 +111,29 @@ export function Account({
       <div className="account-choice">
         <div>
           <h3>Muse subscription</h3>
-          <p>Preferred whenever you sign in. A saved API key stays inactive.</p>
+          {keychainTimeout ? (
+            <div role="alert">
+              <p>
+                <strong>Muse couldn’t save your sign-in to Keychain.</strong>
+              </p>
+              <p>Keep your Mac unlocked when you try again and watch for a Keychain prompt.</p>
+              {account.keyConfigured && <p>Your saved API key is inactive.</p>}
+            </div>
+          ) : account?.mode === 'subscription' &&
+            !subscription &&
+            account.outcome &&
+            !account.pending &&
+            account.outcome !== 'granted' ? (
+            <p role="status">
+              Browser sign-in{' '}
+              {['denied', 'expired', 'cancelled'].includes(account.outcome)
+                ? account.outcome
+                : 'failed'}
+              . You can try again.
+            </p>
+          ) : (
+            <p>Preferred whenever you sign in. A saved API key stays inactive.</p>
+          )}
         </div>
         <button
           className="primary"
@@ -117,7 +146,11 @@ export function Account({
             })
           }
         >
-          {subscription ? 'Reconnect Muse' : 'Continue with Muse'}
+          {keychainTimeout
+            ? 'Try again with Muse'
+            : subscription
+              ? 'Reconnect Muse'
+              : 'Continue with Muse'}
         </button>
       </div>
       {account?.pending && (
@@ -153,9 +186,6 @@ export function Account({
             </button>
           </div>
         </div>
-      )}
-      {account?.outcome && account.outcome !== 'granted' && !account.pending && (
-        <p role="status">Browser sign-in {account.outcome}. You can try again.</p>
       )}
       {api && (
         <p className="hint">Provider access and API billing are checked when you run a task.</p>
@@ -199,7 +229,7 @@ export function Account({
             placeholder={account?.keyConfigured ? 'Replace saved key' : 'Paste your API key'}
           />
           <button disabled={busy || !account || !key.trim()} type="submit">
-            {subscription ? 'Save inactive API key' : 'Save and use API key'}
+            {account?.mode === 'subscription' ? 'Save inactive API key' : 'Save and use API key'}
           </button>
         </form>
         {account?.keyConfigured && (
@@ -220,11 +250,13 @@ export function Account({
         repeat a command if its outcome is unclear. Meta may ask you to sign in again if your access
         changes.
       </p>
-      {(account?.authenticated || account?.mode !== 'loggedOut') && account?.managed && (
-        <button disabled={busy} onClick={() => setConfirm('logout')}>
-          Sign out of Muse…
-        </button>
-      )}
+      {!keychainTimeout &&
+        (account?.authenticated || account?.mode !== 'loggedOut') &&
+        account?.managed && (
+          <button disabled={busy} onClick={() => setConfirm('logout')}>
+            Sign out of Muse…
+          </button>
+        )}
       {confirm && (
         <section
           className="account-confirm"

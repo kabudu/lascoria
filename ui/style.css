@@ -1576,11 +1576,17 @@ main {
   border-radius: 9px;
 }
 .surface-foot {
-  font-size: 0.62rem;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  padding: 4px;
+  align-items: center;
+  bottom: 6px;
+  flex-wrap: nowrap;
+  gap: 10px;
+  min-height: 34px;
+  max-width: calc(100% - 24px);
+  font-size: 0.72rem;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  padding: 4px 10px;
+  pointer-events: auto;
 }
 .layout-controls {
   border-radius: 12px;
@@ -2123,6 +2129,15 @@ main {
   background: var(--raised);
   border: 1px solid var(--line);
   border-radius: 16px;
+}
+.account-choice [role='alert'] {
+  display: grid;
+  gap: 0.55rem;
+  margin-top: 0.6rem;
+  line-height: 1.45;
+}
+.account-choice [role='alert'] p {
+  margin: 0;
 }
 .account-choice h3 {
   margin: 0;
@@ -3972,7 +3987,23 @@ dialog.update-dialog[open] {
 }
 .connection-legend {
   position: relative;
-  font-size: 0.7rem;
+  font-size: inherit;
+}
+.connection-legend summary {
+  padding: 4px 0;
+  cursor: pointer;
+}
+@media (max-width: 900px) {
+  .connection-legend .legend-detail {
+    display: none;
+  }
+  .surface-foot .connection-legend p {
+    right: auto;
+    left: -5rem;
+  }
+  .canvas-discovery {
+    width: max-content;
+  }
 }
 .connection-legend p {
   position: absolute;
@@ -5449,4 +5480,13 @@ dialog.storage-dialog {
     padding-block: 8px;
     gap: 4px;
   }
+}
+
+.session-settings-trigger:disabled,
+.panel-heading .session-archive-action:disabled,
+.agent-review .primary:disabled {
+  opacity: 1;
+  color: var(--muted);
+  background: var(--accent-surface);
+  border-color: var(--line);
 }
