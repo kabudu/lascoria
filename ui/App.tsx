@@ -3826,7 +3826,10 @@ export function App() {
                           ? taskOwner(task, nodes)
                           : 'A task you gave Muse'
                         : 'Started by Muse'}{' '}
-                      · {task?.status === 'inProgress' ? 'Working' : (task?.status ?? 'idle')}
+                      ·{' '}
+                      {task?.status === 'inProgress' && session
+                        ? nodeActivity(task, session, connected).label
+                        : (task?.status ?? 'idle')}
                     </p>
                     {task && descendants(nodes, task.id).length > 0 && (
                       <div>

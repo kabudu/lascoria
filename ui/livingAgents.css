@@ -128,3 +128,11 @@
 .agent-clarify [role='status']:not(:empty) {
   padding-top: 0.5rem;
 }
+
+.agent-result p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.agent-result[open] summary {
+  color: var(--ink);
+}

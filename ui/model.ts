@@ -382,6 +382,8 @@ export function nodeActivity(task: Task, session: SessionRow, connected = true) 
   if (!active) return { label: task.status, kind: task.status, busy: false };
   if (!connected || !session.state.current || session.lifecycle !== 'connected')
     return { label: 'Reconnecting', kind: 'unavailable', busy: false };
+  if (task.item?.kind === 'subagent' && task.item.controlStatus === 'resultReady')
+    return { label: 'Result ready', kind: 'completed', busy: false };
   if (!task.item) {
     if ((session.state.userInputs ?? []).some((input) => input.turnId === task.turnId))
       return { label: 'Answer needed', kind: 'waiting', busy: false };

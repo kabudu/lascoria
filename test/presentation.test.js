@@ -329,6 +329,18 @@ test('canvas activity distinguishes work, tool use, attention and stale observat
     state: { current: true, items: [], userInputs: [], approvals: [] },
   };
   assert.deepEqual(nodeActivity(task, row), { label: 'Working', kind: 'working', busy: true });
+  const ready = {
+    ...task,
+    status: 'inProgress',
+    item: { kind: 'subagent', controlStatus: 'resultReady' },
+  };
+  assert.deepEqual(nodeActivity(ready, row), {
+    label: 'Result ready',
+    kind: 'completed',
+    busy: false,
+  });
+  assert.equal(nodeActivity(ready, row, false).label, 'Reconnecting');
+  assert.equal(nodeActivity({ ...ready, status: 'failed' }, row).label, 'failed');
   row.state.items.push({
     kind: 'toolCall',
     turnId: 't',

@@ -30,6 +30,11 @@ for (const [width, theme, kind] of [
           kind: 'subagent',
           itemId: 'h',
           subagentId: 'agent',
+          result: {
+            summary: 'Reviewed the checkout path.',
+            text: theme === 'dark' ? '  ' : 'Check the declined card message.',
+            evidenceRefs: ['private-reference'],
+          },
           objective: 'Audit payment states',
           turnId: 'work',
           revision: 1,
@@ -98,7 +103,14 @@ for (const [width, theme, kind] of [
       if (args?.operation === 'agentInventory') {
         reads++;
         return {
-          agents: [{ id: 'agent', name: 'Audit payment states', status: 'running' }],
+          agents: [
+            {
+              id: 'agent',
+              name: 'Audit payment states',
+              status: calls.length ? 'resultReady' : 'running',
+              resultReady: calls.length > 0,
+            },
+          ],
           tasks: [],
         };
       }
@@ -166,6 +178,18 @@ for (const [width, theme, kind] of [
       })
       .click();
     await expect.poll(() => calls.length).toBe(1);
+    if (kind === 'helper') {
+      await controls.getByText('Helper result', { exact: true }).click();
+      await expect(
+        controls.getByText(
+          theme === 'dark' ? 'Reviewed the checkout path.' : 'Check the declined card message.',
+        ),
+      ).toBeVisible();
+      await expect(controls).not.toContainText('private-reference');
+      await expect(controls).not.toContainText('Request result');
+      await page.screenshot({ path: info.outputPath('result.png') });
+      expect(calls).toHaveLength(1);
+    }
     if (kind === 'turn') {
       await expect(controls.getByText('Creating conversation…')).toBeDisabled();
       handoff.resolve();
