@@ -1,8 +1,8 @@
 # Roadmap
 
-Updated 20 December 2026. The source and binary releases are public. The [release-readiness backlog](docs/release-readiness.md) tracks implementation and acceptance.
+Updated 22 December 2026. The source and binary releases are public. The [release-readiness backlog](docs/release-readiness.md) tracks implementation and acceptance.
 
-## Living Agents (v0.17.0, in development)
+## Living Agents (v0.17.0)
 
 [Guide work from the map](docs/living-agents.md). Select the helper or workflow step that needs attention and act there. Explore a different direction without losing the original conversation.
 

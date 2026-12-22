@@ -5,7 +5,7 @@ Updated 8 November 2026, after v0.3.0. This is the consolidated product/release 
 ## Living Agents, v0.17.0
 
 - [x] Implement [task-scoped controls and conversation branches](living-agents.md) with reviewed actions and generation checks.
-- [ ] Validate the release candidate across desktop platforms, including native helper actions, queued work, reconnects and branch handoff. Check live provider behaviour separately.
+- [x] Exercise the inspector on macOS, Windows and Linux. Check helper results, queued work and interrupted branch handoff with controlled sessions. Verify live subscription branching and recap separately on macOS. See the [acceptance evidence](living-agents.md).
 
 ## Command palette and release notes, v0.16.1
 
