@@ -4,6 +4,8 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+## 0.17.0 - 2026-12-22
+
 - Guide a helper directly, pause a workflow or retry a failed step from the task inspector.
 - Fork a conversation at a completed turn or start a linked side chat in the same folder.
 - Ask for a recap, review a session goal, queue a follow-up or manage a running tool.
