@@ -87,7 +87,7 @@ observe('undici:request:create', ({ request }) => {
     id: ++sequence,
     parent: active.getStore()?.closed ? undefined : active.getStore()?.id,
     port: port(Number(url.port || (url.protocol === 'https:' ? 443 : 80))),
-    source: source(),
+    source: count < 32 || Math.floor(performance.now() / 1000) !== second ? source() : undefined,
     start: performance.now(),
   });
 });

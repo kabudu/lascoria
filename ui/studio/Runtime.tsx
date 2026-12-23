@@ -236,7 +236,11 @@ export function Launch({
             {data && (
               <label>
                 Table
-                <select value={table} onChange={(e) => void read(e.target.value)}>
+                <select
+                  disabled={loading}
+                  value={table}
+                  onChange={(e) => void read(e.target.value)}
+                >
                   <option value="">Choose a table</option>
                   {data.tables.map((t) => (
                     <option key={t}>{t}</option>
@@ -369,10 +373,10 @@ export function ServiceTrace({
   const matches = calls.filter(
     (r) => !failures || failed(r) || calls.some((c) => c.parent === r.id && failed(c)),
   );
-  function card(r: (typeof calls)[number], index: number) {
+  function card(r: (typeof calls)[number]) {
     const [path, line] = r.source?.split(':') ?? [];
     return (
-      <article key={index}>
+      <article>
         <strong>
           {r.method || 'Fetch'} · Port {r.port}
         </strong>
@@ -390,7 +394,7 @@ export function ServiceTrace({
     <section className="runtime-tree" aria-label="Service trace">
       <header>
         <strong>Local requests</strong>
-        <button className="quiet" aria-pressed={failures} onClick={() => filter(!failures)}>
+        <button className="studio-resources quiet" onClick={() => filter(!failures)}>
           {failures ? 'All requests' : 'Failures only'}
         </button>
       </header>
@@ -401,16 +405,16 @@ export function ServiceTrace({
         {matches
           .filter((r) => !matches.some((p) => p.kind === 'serve' && p.id === r.parent))
           .reverse()
-          .map((r, i) => {
+          .map((r) => {
             const children = matches.filter((c) => c.parent === r.id);
             return (
-              <li key={i}>
+              <li key={r.id}>
                 {r.parent != null && <small>Parent outside sample</small>}
-                {card(r, i)}
+                {card(r)}
                 {children.length > 0 && (
                   <ul>
-                    {children.map((c, j) => (
-                      <li key={j}>{card(c, j)}</li>
+                    {children.map((c) => (
+                      <li key={c.id}>{card(c)}</li>
                     ))}
                   </ul>
                 )}
@@ -418,7 +422,9 @@ export function ServiceTrace({
             );
           })}
       </ul>
-      <small>Recent HTTP requests and local fetch calls · Sampled from this process</small>
+      <small>
+        Recent HTTP requests and local fetch calls · Fetch timing ends at response headers
+      </small>
     </section>
   );
 }

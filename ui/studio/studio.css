@@ -1107,10 +1107,21 @@ dialog.studio[open] {
   margin-bottom: 8px;
 }
 .studio-run .runtime-tree {
-  min-height: 90px;
-  max-height: 26vh;
-  overflow: auto;
+  overflow: visible;
+  max-height: none;
 }
-.studio-run .runtime-tree:has([data-failure]) {
-  min-height: 180px;
+.runtime-tree article strong {
+  flex: 1 1 12rem;
+}
+.runtime-tree article [data-failure] {
+  min-width: 3em;
+}
+.runtime-tree article [data-failure] + small {
+  min-width: 5em;
+}
+.runtime-tree article:has([data-failure]) strong {
+  flex: 0 1 12rem;
+}
+.runtime-log pre {
+  overflow-wrap: anywhere;
 }

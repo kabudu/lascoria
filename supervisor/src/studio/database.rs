@@ -60,7 +60,8 @@ pub(super) async fn browse(root: &Path, p: &Value) -> Result<Value> {
 }
 
 fn inspect(db: &mut Connection, table: Option<&str>) -> Result<Value> {
-    db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; PRAGMA temp_store=MEMORY;")?;
+    db.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
+    db.execute_batch("PRAGMA cell_size_check=ON; PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; PRAGMA temp_store=MEMORY;")?;
     db.set_limit(Limit::SQLITE_LIMIT_LENGTH, 1024 * 1024)?;
     db.set_limit(Limit::SQLITE_LIMIT_COLUMN, 128)?;
     db.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)?;
@@ -75,25 +76,34 @@ fn inspect(db: &mut Connection, table: Option<&str>) -> Result<Value> {
         return Ok(json!({"tables":tables}));
     };
     ensure!(tables.iter().any(|n| n == name), "Unknown table");
+    let names = db
+        .prepare("SELECT name FROM pragma_table_info(?1,'main') LIMIT 12")?
+        .query_map([name], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    ensure!(
+        !names.is_empty() && names.iter().all(|n| n.len() <= 1024),
+        "Unsupported columns"
+    );
+    let quote = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+    let projection = names.iter().map(|n| quote(n)).collect::<Vec<_>>().join(",");
     let mut query = db.prepare(&format!(
-        "SELECT * FROM main.\"{}\" LIMIT 20",
-        name.replace('"', "\"\"")
+        "SELECT {projection} FROM main.{} LIMIT 20",
+        quote(name)
     ))?;
-    let columns: Vec<_> = query
-        .column_names()
-        .take(12)
+    let columns: Vec<_> = names
+        .iter()
         .map(|n| n.chars().take(96).collect::<String>())
         .collect();
     let mut cursor = query.query([])?;
     let mut rows = vec![];
     while let Some(row) = cursor.next()? {
         let mut values = vec![];
-        for (i, col) in columns.iter().enumerate() {
+        for (i, col) in names.iter().enumerate() {
             let key = col.to_ascii_lowercase();
             values.push(
                 if [
                     "secret",
-                    "password",
+                    "pass",
                     "token",
                     "cookie",
                     "credential",
@@ -129,10 +139,10 @@ mod tests {
     #[test]
     fn only_known_tables_and_bounded_cells() -> Result<()> {
         let mut db = Connection::open_in_memory()?;
-        db.execute_batch("CREATE TABLE example AS SELECT 1 AS n, 'secret' AS access_token, zeroblob(30) AS content;CREATE VIEW hidden AS SELECT * FROM example")?;
+        db.execute_batch("CREATE TABLE example AS SELECT 1 AS n, 'abc' AS passwd, 'secret' AS access_token, zeroblob(30) AS content;CREATE VIEW hidden AS SELECT * FROM example")?;
         let page = inspect(&mut db, Some("example"))?;
         assert_eq!(page["tables"], json!(["example"]));
-        assert_eq!(page["rows"][0], json!(["1", "Hidden", "Binary"]));
+        assert_eq!(page["rows"][0], json!(["1", "Hidden", "Hidden", "Binary"]));
         assert!(inspect(&mut db, Some("hidden")).is_err());
         assert!(inspect(&mut db, Some("example\"; DROP TABLE example;--")).is_err());
         assert!(db.execute("DELETE FROM example", []).is_err());

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 
 export type NetworkEntry = {
   id: number;
@@ -26,7 +26,7 @@ export function RequestTrace({
   return (
     <details className="runtime-trace">
       <summary>Local requests ({entries.length})</summary>
-      <button aria-pressed={errors} onClick={() => filter(!errors)}>
+      <button onClick={() => filter(!errors)}>
         {errors ? 'Show all requests' : 'Failures only'}
       </button>
       {!rows.length && <p>No failed requests in this sample.</p>}
@@ -75,10 +75,11 @@ async function pixels(src: string) {
 }
 export function Difference({ a, b }: { a: string; b: string }) {
   const [label, set] = useState('');
+  const baseline = useMemo(() => pixels(a), [a]);
   useEffect(() => {
     let live = true;
     set('');
-    void Promise.all([pixels(a), pixels(b)])
+    void Promise.all([baseline, pixels(b)])
       .then(async ([first, next]) => {
         if (!live) return;
         if (first.width !== next.width || first.height !== next.height) throw Error();
@@ -111,7 +112,7 @@ export function Difference({ a, b }: { a: string; b: string }) {
     return () => {
       live = false;
     };
-  }, [a, b]);
+  }, [baseline, b]);
   return (
     <small>
       {label || 'Comparing frames…'}

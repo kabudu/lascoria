@@ -42,12 +42,15 @@ export function diagnostics() {
       } catch {
         return;
       }
-      if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))
+      if (
+        !['http:', 'https:'].includes(url.protocol) ||
+        !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
+      )
         return;
       const origin = p.initiator?.stack?.callFrames?.[0];
       const row = {
         id: ++sequence,
-        port: Number(url.port || 80),
+        port: Number(url.port || (url.protocol === 'https:' ? 443 : 80)),
         method: /^(GET|HEAD|OPTIONS|POST|PUT|DELETE|PATCH)$/.test(p.request.method)
           ? p.request.method
           : 'Other',

@@ -3,7 +3,7 @@ import { Terminal as Console } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { request } from '../api';
-import { spans, type Span } from './trace';
+import { traceStream, warnings, type Span } from './trace';
 import { Launch, Tree, ServiceTrace, type Run } from './Runtime';
 import type { Scope, DocumentState } from './document';
 
@@ -52,7 +52,7 @@ export default function Terminal({
   const [rows, setRows] = useState<Span[]>([]);
   const [tools, reveal] = useState(false);
   const [environment, setEnvironment] = useState('');
-  const [events, record] = useState<string[]>([]);
+  const [events, record] = useState<ReturnType<typeof warnings>>([]);
   const [paused, ready] = useState(false);
   const [log, update] = useState<Log>();
   const [busy, working] = useState(false);
@@ -144,7 +144,6 @@ export default function Terminal({
       timer: number | undefined,
       cursor = 0,
       tail = '',
-      serverOutput = '',
       failures = 0,
       pending = Promise.resolve();
     const term = new Console({
@@ -175,6 +174,7 @@ export default function Terminal({
         })
         .catch(report);
     });
+    const stream = traceStream();
     const decoder = new TextDecoder();
     const root = folder.replaceAll('\\', '/').replace(/\/$/, '') + '/';
     // Escape metacharacters in project names. Only drive and UNC paths ignore case.
@@ -192,41 +192,20 @@ export default function Terminal({
         }
         if (frame.lost) term.writeln('[Earlier output expired]');
         const bytes = Uint8Array.from(atob(frame.data), (s) => s.charCodeAt(0));
-        if (bytes.length) {
+        if (bytes.length || (current?.mode === 'trace' && frame.exit !== null)) {
+          const chunk = decoder.decode(bytes, { stream: frame.exit === null });
           if (current?.mode !== 'trace') term.write(bytes);
-          tail = (tail + decoder.decode(bytes, { stream: true }))
-            .slice(-12000)
-            .replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '');
+          tail = (tail + chunk).slice(-12000).replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '');
           if (current?.mode === 'debug')
             ready(tail.lastIndexOf('Ready to step') > tail.lastIndexOf('Resuming execution'));
-          record(
-            tail
-              .split(/\r?\n/)
-              .filter(
-                (row) =>
-                  !row.startsWith('[runtime] ') &&
-                  /\b(error|failed|warn|failure|exception)\b/i.test(row),
-              )
-              .slice(-12)
-              .map((row) => row.slice(0, 240)),
-          );
+          record(warnings(tail));
           const urls: string[] =
             tail.match(/http:\/\/(?:127\.0\.0\.1|localhost):[0-9]{2,5}(?![\w.])/g) ?? [];
           if (current?.mode === 'trace') {
-            const recent = spans(tail);
-            setRows(recent);
-            const plain = tail
-              .split(/\r?\n/)
-              .filter((s) => !s.startsWith('[runtime] '))
-              .join('\r\n')
-              .trim();
-            if (plain !== serverOutput) {
-              serverOutput = plain;
-              term.reset();
-              term.write(plain);
-            }
-            for (const row of recent)
-              if (row.kind === 'listen' && !row.ipv6) urls.push('http://127.0.0.1:' + row.port);
+            const { rows, ports, output } = stream(chunk, frame.lost, frame.exit !== null);
+            setRows(rows);
+            if (output) term.write(output);
+            for (const port of ports) urls.push('http://127.0.0.1:' + port);
           }
           link(Array.from(new Set(urls)).slice(-3));
           const paths =
@@ -245,7 +224,11 @@ export default function Terminal({
         if (frame.exit === null || bytes.length)
           timer = window.setTimeout(
             poll,
-            box.current?.clientWidth ? (bytes.length ? 90 : 500) : 5000,
+            !document.hidden && box.current?.closest('.studio-run')?.clientWidth
+              ? bytes.length
+                ? 90
+                : 500
+              : 5000,
           );
       } catch (e) {
         if (live) {
@@ -432,7 +415,14 @@ export default function Terminal({
             <details className="runtime-log">
               <summary>Warnings and errors ({events.length})</summary>
               {events.map((e, i) => (
-                <pre key={i}>{e}</pre>
+                <article key={i}>
+                  <pre>{e.message}</pre>
+                  {e.file && e.line && (
+                    <button className="quiet" onClick={() => open(e.file!, e.line!)}>
+                      Open {e.file}:{e.line}
+                    </button>
+                  )}
+                </article>
               ))}
             </details>
           )}

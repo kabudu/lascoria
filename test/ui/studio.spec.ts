@@ -78,6 +78,7 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
             ctx.fillStyle = '#294841';
             ctx.font = 'bold 32px system-ui';
             ctx.fillText('Paper harbour', 30, 75);
+            if ((window as any).changedFrame) ctx.fillRect(0, 0, 64, 64);
             ctx.font = '18px system-ui';
             ctx.fillText('Your next voyage starts here.', 30, 112);
             return {
@@ -149,7 +150,8 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
                 data: a.params.cursor
                   ? ''
                   : btoa(
-                      'Listening on http://localhost:3300/\r\n' +
+                      '{"level":"error","message":"Checkout unavailable","file":"src/Welcome.tsx","line":2,"secret":"private"}\r\n' +
+                        'Listening on http://localhost:3300/\r\n' +
                         (innerWidth === 1440 ? 'c:\\demo\\' : '') +
                         'src\\Welcome.tsx:2\r\n',
                     ),
@@ -385,6 +387,12 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
     await expect(button('Preview localhost:3300')).toBeInViewport({ ratio: 0.99 });
     await checkEnd(view.locator('.studio-run'), 'run-end');
     await capture('run');
+    const warnings = view.locator('.runtime-log');
+    await warnings.locator('summary').click();
+    await expect(warnings).toContainText('Checkout unavailable');
+    await expect(warnings).not.toContainText('private');
+    await expect(warnings.getByRole('button')).toHaveText('Open src/Welcome.tsx:2');
+    await warnings.locator('summary').click();
     await button('Resources').click();
     await expect(view.getByText('PID 90')).toBeVisible();
     await capture('resources');
@@ -424,6 +432,12 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
     expect(labelClearance).toBeGreaterThanOrEqual(7);
     await expect(view.getByText(/No visible pixel changes/)).toBeVisible();
     await capture('comparison');
+    if (width === 1440) {
+      await page.evaluate(() => {
+        (window as any).changedFrame = true;
+      });
+      await expect(view.getByText(/pixels changed/)).toBeVisible();
+    }
     await view.getByText('Local requests (1)').click();
     await button('Failures only').click();
     await expect(button('Open caller src/Welcome.tsx:2')).toBeVisible();

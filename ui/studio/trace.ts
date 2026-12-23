@@ -54,3 +54,85 @@ export function spans(tail: string) {
   }
   return result.slice(-32);
 }
+
+// Keep only display fields from structured application logs. Raw output
+// stays in the original terminal. Never treat a logged path as authority.
+export function warnings(tail: string) {
+  const entries: { message: string; file?: string; line?: number }[] = [];
+  for (const row of tail.split(/\r?\n/).slice(-100)) {
+    if (row.startsWith('[runtime] ')) continue;
+    if (row.trimStart().startsWith('{')) {
+      try {
+        const r = JSON.parse(row);
+        const level = r.level ?? r.severity;
+        if (
+          !(typeof level === 'number'
+            ? level >= 40
+            : typeof level === 'string' && /^(warn(ing)?|error|fatal)$/i.test(level))
+        )
+          continue;
+        const message = r.message ?? r.msg;
+        const file =
+          typeof r.file === 'string' &&
+          /^(?:(?!\.\.?\/)[\w. -]+\/)*[\w. -]+\.[\w]+$/.test(r.file) &&
+          Number.isSafeInteger(r.line) &&
+          r.line > 0 &&
+          r.line < 10000000
+            ? r.file
+            : undefined;
+        entries.push({
+          message: (typeof message === 'string' ? message : 'Application warning or error').slice(
+            0,
+            240,
+          ),
+          file,
+          line: file ? r.line : undefined,
+        });
+        continue;
+      } catch {
+        /* A partial JSON record can contain sensitive details. */ continue;
+      }
+    }
+    if (/\b(error|failed|warn(ing)?|failure|exception)\b/i.test(row))
+      entries.push({ message: row.slice(0, 240) });
+  }
+  return entries.slice(-12);
+}
+
+// A PTY read may split a record at any byte. Ordinary output never evicts
+// service addresses or spans, and a truncated marker cannot join a later read.
+export function traceStream() {
+  let partial = '',
+    calls: Span[] = [],
+    ports: number[] = [];
+  return (chunk: string, lost = false, end = false) => {
+    if (lost) {
+      partial = '';
+      calls = [];
+      ports = [];
+    }
+    const lines = (partial + chunk).split(/\r?\n/);
+    partial = end ? '' : (lines.pop() ?? '');
+    const plain: string[] = [];
+    for (const raw of lines) {
+      const line = raw.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '');
+      if (!line.startsWith('[runtime] ')) {
+        plain.push(raw);
+        continue;
+      }
+      for (const r of spans(line)) {
+        if (r.kind === 'listen') {
+          if (!r.ipv6) ports = [...new Set([...ports, r.port])].slice(-3);
+        } else {
+          calls.push(r);
+          if (calls.length > 32) calls.shift();
+        }
+      }
+    }
+    if (partial.length > 1024) {
+      plain.push(partial);
+      partial = '';
+    }
+    return { rows: [...calls], ports, output: plain.length ? plain.join('\r\n') + '\r\n' : '' };
+  };
+}

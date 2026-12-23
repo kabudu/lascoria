@@ -860,7 +860,13 @@ test(
     const edit = (action, extra = {}) =>
       request(directory, 'studio/edit', { ...scope, path: server, action, ...extra });
     const check = async (revision, status) => {
-      const handle = await op('start', { mode: 'trace', entry: server, revision, confirmed: true });
+      const handle = await op('start', {
+        mode: 'trace',
+        entry: server,
+        revision,
+        cols: 16,
+        confirmed: true,
+      });
       try {
         const result = await until(
           () => op('read', handle),
@@ -870,6 +876,7 @@ test(
         assert.equal(result.exit, 0, text);
         assert.doesNotMatch(text, /inventory|private/);
         const rows = text
+          .replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '')
           .split(/\r?\n/)
           .filter((line) => line.startsWith('[runtime] '))
           .map((line) => JSON.parse(line.slice(10)));

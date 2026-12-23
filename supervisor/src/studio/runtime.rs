@@ -64,6 +64,7 @@ struct Runtime {
     exit: Option<u32>,
     script: Option<String>,
     debug: bool,
+    trace: bool,
     _reference: tokio::sync::RwLockReadGuard<'static, ()>,
 }
 impl Drop for Runtime {
@@ -380,7 +381,14 @@ fn start(p: &Value, folder: &Path, owner: Value, script: Option<String>) -> Resu
         "Close the previous terminal or server first"
     );
     drop(held);
-    let pair = native_pty_system().openpty(size(p))?;
+    // ConPTY inserts line breaks at the console width. Trace records are
+    // bounded to 512 ASCII bytes and rendered separately from the terminal.
+    let trace = p["mode"] == "trace";
+    let mut dimensions = size(p);
+    if trace {
+        dimensions.cols = 513;
+    }
+    let pair = native_pty_system().openpty(dimensions)?;
     let mut input = pair.master.take_writer()?;
     let mut read = pair.master.try_clone_reader()?;
     let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(16);
@@ -394,6 +402,7 @@ fn start(p: &Value, folder: &Path, owner: Value, script: Option<String>) -> Resu
     let runtime = Runtime {
         id,
         debug: p["mode"] == "debug",
+        trace,
         owner,
         pid: child.process_id(),
         child: Some(child),
@@ -536,6 +545,9 @@ pub async fn handle(db: &SharedDb, p: &Value) -> Result<Value> {
             p["script"].is_null() || p["script"].is_string(),
             "Choose a script"
         );
+        let permit = super::ADMISSION.lock().await;
+        writable(db, &row, p)?;
+        super::check_others(db, &super::canonical(folder))?;
         let script = if matches!(p["mode"].as_str(), Some("debug" | "test" | "trace")) {
             node_entry(folder, p).await?;
             Some(format!("@{}", p["mode"].as_str().unwrap_or_default()))
@@ -552,9 +564,6 @@ pub async fn handle(db: &SharedDb, p: &Value) -> Result<Value> {
         } else {
             None
         };
-        let permit = super::ADMISSION.lock().await;
-        writable(db, &row, p)?;
-        super::check_others(db, &super::canonical(folder))?;
         let p = p.clone();
         let folder = folder.to_path_buf();
         let result = tokio::task::spawn_blocking(move || start(&p, &folder, owner, script)).await?;
@@ -625,7 +634,9 @@ pub async fn handle(db: &SharedDb, p: &Value) -> Result<Value> {
             Ok(v)
         }
         "resize" => {
-            run.master.resize(size(p))?;
+            if !run.trace {
+                run.master.resize(size(p))?;
+            }
             Ok(json!({}))
         }
         "input" => {
