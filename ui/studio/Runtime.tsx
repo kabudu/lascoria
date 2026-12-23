@@ -230,7 +230,7 @@ export function Launch({
                 ))}
               </select>
             </label>
-            <button disabled={loading} onClick={() => void read(table)}>
+            <button disabled={loading} onClick={() => void read(data ? table : '')}>
               {loading ? 'Reading…' : data ? 'Refresh' : 'View tables'}
             </button>
             {data && (

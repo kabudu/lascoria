@@ -382,10 +382,10 @@ fn start(p: &Value, folder: &Path, owner: Value, script: Option<String>) -> Resu
     );
     drop(held);
     // ConPTY inserts line breaks at the console width. Trace records are
-    // bounded to 512 ASCII bytes and rendered separately from the terminal.
+    // bounded to 512 ASCII bytes. Debug source links also need unbroken lines.
     let trace = p["mode"] == "trace";
     let mut dimensions = size(p);
-    if trace {
+    if trace || (cfg!(windows) && p["mode"] == "debug") {
         dimensions.cols = 513;
     }
     let pair = native_pty_system().openpty(dimensions)?;
@@ -634,7 +634,7 @@ pub async fn handle(db: &SharedDb, p: &Value) -> Result<Value> {
             Ok(v)
         }
         "resize" => {
-            if !run.trace {
+            if !(run.trace || (cfg!(windows) && run.debug)) {
                 run.master.resize(size(p))?;
             }
             Ok(json!({}))

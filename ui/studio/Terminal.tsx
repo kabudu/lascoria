@@ -3,7 +3,7 @@ import { Terminal as Console } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { request } from '../api';
-import { traceStream, warnings, type Span } from './trace';
+import { debugSource, terminalReader, traceStream, warnings, type Span } from './trace';
 import { Launch, Tree, ServiceTrace, type Run } from './Runtime';
 import type { Scope, DocumentState } from './document';
 
@@ -175,7 +175,7 @@ export default function Terminal({
         .catch(report);
     });
     const stream = traceStream();
-    const decoder = new TextDecoder();
+    const decode = terminalReader();
     const root = folder.replaceAll('\\', '/').replace(/\/$/, '') + '/';
     // Escape metacharacters in project names. Only drive and UNC paths ignore case.
     const prefix = new RegExp(
@@ -192,8 +192,9 @@ export default function Terminal({
         }
         if (frame.lost) term.writeln('[Earlier output expired]');
         const bytes = Uint8Array.from(atob(frame.data), (s) => s.charCodeAt(0));
-        if (bytes.length || (current?.mode === 'trace' && frame.exit !== null)) {
-          const chunk = decoder.decode(bytes, { stream: frame.exit === null });
+        if (bytes.length || frame.exit !== null) {
+          const { chunk, end } = decode(bytes, frame.exit, frame.lost);
+          if (frame.lost) tail = '';
           if (current?.mode !== 'trace') term.write(bytes);
           tail = (tail + chunk).slice(-12000).replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '');
           if (current?.mode === 'debug')
@@ -202,7 +203,7 @@ export default function Terminal({
           const urls: string[] =
             tail.match(/http:\/\/(?:127\.0\.0\.1|localhost):[0-9]{2,5}(?![\w.])/g) ?? [];
           if (current?.mode === 'trace') {
-            const { rows, ports, output } = stream(chunk, frame.lost, frame.exit !== null);
+            const { rows, ports, output } = stream(chunk, frame.lost, end);
             setRows(rows);
             if (output) term.write(output);
             for (const port of ports) urls.push('http://127.0.0.1:' + port);
@@ -216,13 +217,9 @@ export default function Terminal({
           trace(
             current?.mode === 'trace'
               ? []
-              : Array.from(
-                  new Set(
-                    (current?.mode === 'debug' ? paths.slice(-1) : paths).map((s) =>
-                      s.replace(/^[\s(]/, ''),
-                    ),
-                  ),
-                ).slice(-4),
+              : current?.mode === 'debug'
+                ? debugSource(tail)
+                : Array.from(new Set(paths.map((s) => s.replace(/^[\s(]/, '')))).slice(-4),
           );
         }
         cursor = frame.cursor;

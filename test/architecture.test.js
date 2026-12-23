@@ -927,7 +927,7 @@ test(
       action: 'open',
       path: entry,
     });
-    const config = { confirmed: true, mode: 'debug', entry, line: 2, revision };
+    const config = { confirmed: true, mode: 'debug', entry, line: 2, cols: 16, revision };
     await assert.rejects(op('start', { ...config, revision: 'stale' }));
     const debug = await op('start', config);
     const output = (r) => Buffer.from(r.data, 'base64').toString();
@@ -936,6 +936,7 @@ test(
         () => op('read', debug),
         (r) => r.exit !== null || output(r).includes('Ready to step'),
       );
+      assert.match(output(first), /Source: checkout\.cjs:2/);
       assert.match(output(first), /n = 7/);
       assert.ok((await op('resources', debug)).nodes.some((p) => p.pid === first.pid));
       await assert.rejects(op('input', { ...debug, input: 'eval\r' }));

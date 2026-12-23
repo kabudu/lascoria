@@ -129,9 +129,11 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
                   { pid: 90, parent: 88, name: 'node', residentBytes: 69206016, cpuMillis: 1250 },
                 ],
               };
+            if (a.params.action === 'database' && a.params.table === 'unavailable')
+              throw new Error('Table unavailable');
             if (a.params.action === 'database')
               return {
-                tables: ['orders'],
+                tables: ['orders', 'unavailable'],
                 columns: ['id', 'total', 'status'],
                 rows: [
                   ['1', '21', 'Pending'],
@@ -368,6 +370,8 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
     await expect(button('Run with coverage')).toBeVisible();
     await capture('tests');
     await button('Data').click();
+    await button('View tables').click();
+    await view.getByRole('combobox', { name: 'Table', exact: true }).selectOption('unavailable');
     await button('View tables').click();
     await view.getByRole('combobox', { name: 'Table', exact: true }).selectOption('orders');
     await expect(view.getByRole('cell', { name: 'Pending' })).toBeVisible();

@@ -62,25 +62,39 @@ function debug() {
       readCommand();
     });
   }
-  let entryScript;
+  const sources = new Map();
+  const path = require('node:path');
+  const { fileURLToPath } = require('node:url');
   debuggerSession.on('Debugger.scriptParsed', ({ params }) => {
-    if (params.url === workerData.url) entryScript = params.scriptId;
+    if (!params.url.startsWith('file:')) return;
+    try {
+      const name = path
+        .relative(process.cwd(), fileURLToPath(params.url))
+        .split(path.sep)
+        .join('/');
+      if (
+        name.length > 320 ||
+        name.startsWith('..') ||
+        path.isAbsolute(name) ||
+        !/^[\w./ -]+$/.test(name)
+      )
+        return;
+      if (sources.size >= 4096) sources.delete(sources.keys().next().value);
+      sources.set(params.scriptId, name);
+    } catch {
+      // Generated scripts can have non-filesystem source URLs.
+    }
   });
   debuggerSession.on('Debugger.paused', async ({ params }) => {
     const frame = params.callFrames[0];
     print(
       'Paused at ' +
         (frame.functionName || 'module').slice(0, 80) +
-        ' · line ' +
+        ', line ' +
         (frame.location.lineNumber + 1),
     );
-    if (frame.location.scriptId === entryScript) {
-      const name = require('node:path')
-        .relative(process.cwd(), require('node:url').fileURLToPath(workerData.url))
-        .replaceAll('\\', '/');
-      if (!name.startsWith('..') && /^[\w./ -]+$/.test(name))
-        print(name + ':' + (frame.location.lineNumber + 1));
-    }
+    const source = sources.get(frame.location.scriptId);
+    if (source) print('Source: ' + source + ':' + (frame.location.lineNumber + 1));
     try {
       const seen = new Set();
       for (const local of frame.scopeChain) {

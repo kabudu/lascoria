@@ -136,3 +136,22 @@ export function traceStream() {
     return { rows: [...calls], ports, output: plain.length ? plain.join('\r\n') + '\r\n' : '' };
   };
 }
+
+// Exit can precede the last buffered reads. Only an empty read after exit ends the stream.
+export function terminalReader() {
+  const decoder = new TextDecoder();
+  return (bytes: Uint8Array, exit: number | null, lost: boolean) => {
+    if (lost) decoder.decode();
+    const end = exit !== null && !bytes.length;
+    return { chunk: decoder.decode(bytes, { stream: !end }), end };
+  };
+}
+
+export function debugSource(tail: string): string[] {
+  const paused = tail.lastIndexOf('Paused at ');
+  if (paused < 0 || paused < tail.lastIndexOf('Resuming execution')) return [];
+  const location = tail
+    .slice(paused)
+    .match(/^Source: ((?:(?!\.\.?\/)[\w. -]+\/)*[\w. -]+:\d{1,7})\r?\n/m);
+  return location ? [location[1]] : [];
+}
