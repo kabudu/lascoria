@@ -89,3 +89,14 @@ test('exit drains split UTF-8 and telemetry before flushing a final record', asy
   assert.match(output, /€/);
   assert.doesNotMatch(output, /runtime|4555|�/);
 });
+
+test('ConPTY source records survive cursor moves without accepting a partial line number', async () => {
+  const { debugSource } = await import('../ui/studio/trace.ts');
+  const tail = 'Paused at total, line 32[Source: lib/check amount.cjs:3';
+  assert.deepEqual(debugSource(tail), []);
+  assert.deepEqual(debugSource(tail + '2]Ready to step'), ['lib/check amount.cjs:32']);
+  assert.deepEqual(
+    debugSource(tail + '2]Resuming executionPaused at module, line 3[Source: ../other.js:3]'),
+    [],
+  );
+});

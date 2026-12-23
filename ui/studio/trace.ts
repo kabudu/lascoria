@@ -150,8 +150,9 @@ export function terminalReader() {
 export function debugSource(tail: string): string[] {
   const paused = tail.lastIndexOf('Paused at ');
   if (paused < 0 || paused < tail.lastIndexOf('Resuming execution')) return [];
+  // ConPTY may use cursor movement instead of newlines between records.
   const location = tail
     .slice(paused)
-    .match(/^Source: ((?:(?!\.\.?\/)[\w. -]+\/)*[\w. -]+:\d{1,7})\r?\n/m);
+    .match(/\[Source: ((?:(?!\.\.?\/)[\w. -]+\/)*[\w. -]+:\d{1,7})\]/);
   return location ? [location[1]] : [];
 }

@@ -94,7 +94,7 @@ function debug() {
         (frame.location.lineNumber + 1),
     );
     const source = sources.get(frame.location.scriptId);
-    if (source) print('Source: ' + source + ':' + (frame.location.lineNumber + 1));
+    if (source) print('[Source: ' + source + ':' + (frame.location.lineNumber + 1) + ']');
     try {
       const seen = new Set();
       for (const local of frame.scopeChain) {
