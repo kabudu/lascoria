@@ -2,6 +2,10 @@
 
 Updated 22 December 2026. The source and binary releases are public. The [release-readiness backlog](docs/release-readiness.md) tracks implementation and acceptance.
 
+## Living Runtime (v0.18.0, in development)
+
+Follow a local request to the source, step through a function and rerun the check from the same task. See the [plan and acceptance evidence](docs/living-runtime.md).
+
 ## Living Agents (v0.17.0)
 
 [Guide work from the map](docs/living-agents.md). Select the helper or workflow step that needs attention and act there. Explore a different direction without losing the original conversation.

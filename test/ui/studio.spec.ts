@@ -82,6 +82,18 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
             ctx.fillText('Your next voyage starts here.', 30, 112);
             return {
               handle: 'frame',
+              requests: [
+                {
+                  id: 2,
+                  port: 3300,
+                  type: 'Fetch',
+                  method: 'GET',
+                  status: 503,
+                  ms: 29,
+                  source: 'src/Welcome.tsx',
+                  line: 2,
+                },
+              ],
               check: a.expected === 'Paper harbour',
               width: a.width,
               height: a.height,
@@ -105,6 +117,26 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
               kind: 'image',
             };
           if (a?.operation === 'studio/runtime') {
+            if (a.params.action === 'testRevision') return { revision: 'test-v1' };
+            if (a.params.action === 'discover')
+              return { tests: ['src/checkout.test.js'], databases: ['checkout.db'] };
+            if (a.params.action === 'resources')
+              return {
+                processes: 2,
+                nodes: [
+                  { pid: 88, name: 'npm', residentBytes: 44040192, cpuMillis: 350 },
+                  { pid: 90, parent: 88, name: 'node', residentBytes: 69206016, cpuMillis: 1250 },
+                ],
+              };
+            if (a.params.action === 'database')
+              return {
+                tables: ['orders'],
+                columns: ['id', 'total', 'status'],
+                rows: [
+                  ['1', '21', 'Pending'],
+                  ['2', '44', 'Complete'],
+                ],
+              };
             if (a.params.action === 'scripts')
               return { revision: 'one', scripts: [{ name: 'dev', command: 'vite' }] };
             if (a.params.action === 'start') return { handle: 'shell' };
@@ -328,6 +360,17 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
     await button('Terminal').click();
     await expect(button('Start shell')).toBeVisible();
     await capture('launcher');
+    await button('Runtime').click();
+    await capture('environment');
+    await button('Tests').click();
+    await expect(button('Run with coverage')).toBeVisible();
+    await capture('tests');
+    await button('Data').click();
+    await button('View tables').click();
+    await view.getByRole('combobox', { name: 'Table', exact: true }).selectOption('orders');
+    await expect(view.getByRole('cell', { name: 'Pending' })).toBeVisible();
+    await capture('data');
+    await button('Runtime').click();
     await view.getByRole('combobox', { name: 'Run in folder' }).selectOption('dev');
     await button('Run script').click();
     await expect(button('Preview localhost:3300')).toBeVisible();
@@ -342,6 +385,10 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
     await expect(button('Preview localhost:3300')).toBeInViewport({ ratio: 0.99 });
     await checkEnd(view.locator('.studio-run'), 'run-end');
     await capture('run');
+    await button('Resources').click();
+    await expect(view.getByText('PID 90')).toBeVisible();
+    await capture('resources');
+    await button('Resources').click();
     await expect(button('src/Welcome.tsx:2')).toBeVisible();
     if (width === 1440) {
       await button('Stop').click();
@@ -375,7 +422,12 @@ for (const width of [1440, 820, 390, 1920, 720, 2560]) {
       );
     });
     expect(labelClearance).toBeGreaterThanOrEqual(7);
+    await expect(view.getByText(/No visible pixel changes/)).toBeVisible();
     await capture('comparison');
+    await view.getByText('Local requests (1)').click();
+    await button('Failures only').click();
+    await expect(button('Open caller src/Welcome.tsx:2')).toBeVisible();
+    await capture('requests');
     await button('End comparison').click();
     await button('Inspect element at pointer or centre').click();
     await expect(button('Open src/Welcome.tsx:2')).toBeVisible();

@@ -371,7 +371,7 @@ async function run(
         page,
         targetPage,
         lifetime,
-        issues: monitor.issues,
+        monitor,
       });
     if (replay) {
       const revision = navigations;

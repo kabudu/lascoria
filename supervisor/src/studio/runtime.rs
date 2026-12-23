@@ -63,6 +63,7 @@ struct Runtime {
     touched: Instant,
     exit: Option<u32>,
     script: Option<String>,
+    debug: bool,
     _reference: tokio::sync::RwLockReadGuard<'static, ()>,
 }
 impl Drop for Runtime {
@@ -169,7 +170,103 @@ async fn scripts(folder: &Path) -> Result<Value> {
     }
     Ok(json!({"scripts":scripts,"revision":package.revision}))
 }
-fn command(folder: &Path, script: Option<&str>) -> Result<CommandBuilder> {
+
+const DEBUGGER: &str = include_str!("../../../src/studio-debug.cjs");
+fn test_path(path: &str) -> bool {
+    [".js", ".mjs", ".cjs"].iter().any(|ext| {
+        path.strip_suffix(ext).is_some_and(|base| {
+            base.ends_with(".test")
+                || base.ends_with(".spec")
+                || base == "test"
+                || base.starts_with("test/")
+                || base.contains("/test/")
+                || base.split('/').any(|s| matches!(s, "tests" | "__tests__"))
+        })
+    })
+}
+async fn discover(folder: &Path) -> Result<Value> {
+    let listing = workspace::git(
+        folder,
+        &[
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "-z",
+            "--",
+            "*.js",
+            "*.cjs",
+            "*.mjs",
+            "*.db",
+            "*.sqlite",
+            "*.sqlite3",
+        ],
+    )
+    .await?;
+    let mut tests = vec![];
+    let mut databases = vec![];
+    for path in listing
+        .split_terminator('\0')
+        .filter(|s| files::validate(s).is_ok())
+    {
+        if test_path(path) && tests.len() < 128 {
+            tests.push(path)
+        }
+        if [".sqlite", ".sqlite3", ".db"]
+            .iter()
+            .any(|ext| path.ends_with(ext))
+            && databases.len() < 64
+        {
+            databases.push(path)
+        }
+    }
+    Ok(json!({"tests":tests,"databases":databases}))
+}
+fn environment(p: &Value) -> Result<Option<&str>> {
+    if p["environment"].is_null() {
+        return Ok(None);
+    }
+    let mode = p["environment"].as_str().context("Choose an environment")?;
+    ensure!(
+        matches!(mode, "test" | "development" | "production"),
+        "Choose a supported environment"
+    );
+    Ok(Some(mode))
+}
+async fn node_entry(folder: &Path, p: &Value) -> Result<()> {
+    let path = p["entry"].as_str().context("Choose a JavaScript file")?;
+    files::visible(folder, path).await?;
+    let source = files::read(folder, path)?;
+    ensure!(
+        p["revision"] == source.revision,
+        "File changed. Reopen the runtime tools to review it."
+    );
+    if p["mode"] == "debug" || p["mode"] == "trace" {
+        ensure!(
+            [".js", ".cjs", ".mjs"]
+                .iter()
+                .any(|ext| path.ends_with(ext))
+                && p["revision"] == source.revision,
+            "Reopen the saved JavaScript file"
+        );
+        if p["mode"] == "trace" {
+            return Ok(());
+        }
+        ensure!(
+            p["line"]
+                .as_u64()
+                .is_some_and(|n| n > 0 && n <= source.text.lines().count() as u64),
+            "Choose an existing breakpoint line"
+        );
+    } else {
+        ensure!(
+            test_path(path) && !path.contains(['*', '?', '[', ']', '{', '}']),
+            "Choose a Node test file"
+        );
+    }
+    Ok(())
+}
+fn command(folder: &Path, script: Option<&str>, p: &Value) -> Result<CommandBuilder> {
     #[cfg(windows)]
     let mut cmd = {
         let mut cmd = CommandBuilder::new(std::env::current_exe()?);
@@ -187,6 +284,38 @@ fn command(folder: &Path, script: Option<&str>) -> Result<CommandBuilder> {
         }
         cmd
     };
+    if matches!(p["mode"].as_str(), Some("debug" | "test" | "trace")) {
+        let entry = files::joined(
+            dunce::simplified(folder),
+            p["entry"].as_str().context("Choose a source file")?,
+        );
+        #[cfg(unix)]
+        {
+            cmd = CommandBuilder::new(lascoria_runtime::node());
+        }
+        #[cfg(windows)]
+        {
+            cmd = CommandBuilder::new(std::env::current_exe()?);
+            cmd.args(["--studio-job", "--node"]);
+            cmd.arg(lascoria_runtime::node());
+        }
+        if p["mode"] == "trace" {
+            cmd.args(["-e", include_str!("../../../src/studio-trace.cjs"), "--"]);
+            cmd.arg(entry);
+        } else if p["mode"] == "debug" {
+            cmd.args(["-e", DEBUGGER, "--"]);
+            cmd.arg(entry);
+            cmd.arg(p["line"].to_string());
+        } else {
+            cmd.args([
+                "--test",
+                "--experimental-test-coverage",
+                "--test-reporter=spec",
+                "--",
+            ]);
+            cmd.arg(entry);
+        }
+    }
     cmd.cwd(folder);
     cmd.env_clear();
     for name in [
@@ -215,6 +344,9 @@ fn command(folder: &Path, script: Option<&str>) -> Result<CommandBuilder> {
         })
         .collect();
     cmd.env("PATH", std::env::join_paths(clean)?);
+    if let Some(mode) = environment(p)? {
+        cmd.env("NODE_ENV", mode);
+    }
     cmd.env("TERM", "xterm-256color");
     cmd.env("HISTFILE", if cfg!(windows) { "NUL" } else { "/dev/null" });
     Ok(cmd)
@@ -257,10 +389,11 @@ fn start(p: &Value, folder: &Path, owner: Value, script: Option<String>) -> Resu
     let id = Uuid::new_v4();
     let child = pair
         .slave
-        .spawn_command(command(folder, script.as_deref())?)?;
+        .spawn_command(command(folder, script.as_deref(), p)?)?;
     drop(pair.slave);
     let runtime = Runtime {
         id,
+        debug: p["mode"] == "debug",
         owner,
         pid: child.process_id(),
         child: Some(child),
@@ -360,6 +493,12 @@ pub async fn handle(db: &SharedDb, p: &Value) -> Result<Value> {
     let row = scope(db, p)?;
     workspace::check_trusted_root(&row)?;
     let folder = Path::new(row["workspace"].as_str().context("Missing workspace")?);
+    if action == "database" {
+        drop(_active);
+        let result = super::database::browse(folder, p).await?;
+        ensure!(scope(db, p)? == row, "Folder changed. Reopen Studio");
+        return Ok(result);
+    }
     if action == "resources" {
         let pid = pool()?
             .iter()
@@ -373,16 +512,34 @@ pub async fn handle(db: &SharedDb, p: &Value) -> Result<Value> {
         );
         return Ok(stats);
     }
+    if action == "testRevision" {
+        let entry = p["entry"]
+            .as_str()
+            .filter(|s| test_path(s))
+            .context("Choose a test")?;
+        files::visible(folder, entry).await?;
+        return Ok(json!({"revision":files::read(folder,entry)?.revision}));
+    }
+    if action == "discover" {
+        return discover(folder).await;
+    }
     if action == "scripts" {
         return scripts(folder).await;
     }
     if action == "start" {
+        ensure!(
+            p["mode"].is_null() || matches!(p["mode"].as_str(), Some("debug" | "test" | "trace")),
+            "Choose a runtime action"
+        );
         ensure!(p["confirmed"] == true, "Confirm running local code first");
         ensure!(
             p["script"].is_null() || p["script"].is_string(),
             "Choose a script"
         );
-        let script = if let Some(name) = p["script"].as_str() {
+        let script = if matches!(p["mode"].as_str(), Some("debug" | "test" | "trace")) {
+            node_entry(folder, p).await?;
+            Some(format!("@{}", p["mode"].as_str().unwrap_or_default()))
+        } else if let Some(name) = p["script"].as_str() {
             let list = scripts(folder).await?;
             ensure!(
                 list["revision"] == p["revision"]
@@ -477,7 +634,11 @@ pub async fn handle(db: &SharedDb, p: &Value) -> Result<Value> {
                 .filter(|s| s.len() <= 8192)
                 .context("Paste up to 8 KiB at once")?;
             ensure!(
-                run.exit.is_none() && (run.script.is_none() || bytes == "\x03"),
+                run.exit.is_none()
+                    && (run.script.is_none()
+                        || bytes == "\x03"
+                        || (run.debug
+                            && matches!(bytes, "next\r" | "resume\r" | "into\r" | "out\r"))),
                 "Open an interactive shell to type"
             );
             run.tx

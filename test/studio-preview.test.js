@@ -85,3 +85,43 @@ test(
     await once(child, 'exit');
   },
 );
+
+test('Local request timing links failures without retaining private HTTP data', () => {
+  const m = diagnostics();
+  const event = (method, p) =>
+    m.event({ method: 'Network.' + method, params: { type: 'Fetch', requestId: 'x', ...p } });
+  const begin = {
+    timestamp: 1,
+    request: {
+      url: 'http://localhost:3000/private?secret',
+      method: 'GET',
+      headers: { cookie: 'secret' },
+    },
+    initiator: {
+      stack: { callFrames: [{ url: 'http://localhost:3000/main.js?secret', lineNumber: 1 }] },
+    },
+  };
+  for (let n = 0; n < 65; n++) event('requestWillBeSent', begin);
+  event('requestWillBeSent', { ...begin, redirectResponse: { status: 302 } });
+  event('responseReceived', { response: { status: 503 } });
+  event('loadingFinished', { timestamp: 1.12, encodedDataLength: 500 });
+  assert.equal(m.requests.length, 32);
+  assert.deepEqual(m.requests.at(-1), {
+    id: 66,
+    port: 3000,
+    method: 'GET',
+    type: 'Fetch',
+    from: 65,
+    source: 'main.js',
+    line: 2,
+    status: 503,
+    ms: 120,
+    bytes: 500,
+    failed: false,
+  });
+  assert.equal(m.issues[0].request, 66);
+  assert.doesNotMatch(JSON.stringify(m), /private|secret/);
+  m.reset();
+  event('requestWillBeSent', { ...begin, request: { url: 'https://example.org', method: 'POST' } });
+  assert.equal(m.requests.length + m.issues.length, 0);
+});

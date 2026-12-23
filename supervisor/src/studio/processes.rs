@@ -44,7 +44,17 @@ pub fn resources(pid: u32) -> Result<Value> {
                     c.saturating_add(p.accumulated_cpu_time()),
                 )
             });
-    Ok(json!({"processes":members.len(),"residentBytes":memory,"cpuMillis":cpu}))
+    let mut services = members
+        .iter()
+        .filter_map(|id| s.process(*id))
+        .collect::<Vec<_>>();
+    services.sort_by_key(|p| (p.pid() != root, p.start_time(), p.pid()));
+    let nodes:Vec<_>=services.into_iter().take(48).map(|p|json!({
+        "pid":p.pid().as_u32(),"parent":p.parent().filter(|id|members.contains(id)).map(Pid::as_u32),
+        "name":p.name().to_string_lossy().chars().take(64).collect::<String>(),
+        "residentBytes":p.memory(),"cpuMillis":p.accumulated_cpu_time()
+    })).collect();
+    Ok(json!({"nodes":nodes,"processes":members.len(),"residentBytes":memory,"cpuMillis":cpu}))
 }
 #[cfg(unix)]
 pub fn exited(pid: u32) -> std::io::Result<bool> {

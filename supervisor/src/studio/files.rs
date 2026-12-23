@@ -71,13 +71,11 @@ pub fn read(folder: &Path, path: &str) -> Result<Snapshot> {
     read_bounded(folder, path, LIMIT)
 }
 
-pub(crate) fn read_bounded(folder: &Path, path: &str, remaining: usize) -> Result<Snapshot> {
-    let limit = remaining.min(LIMIT);
+pub(super) fn contained_file(folder: &Path, path: &str) -> Result<fs::File> {
     validate(path)?;
     let root = fs::canonicalize(folder)?;
     let target = joined(&root, path);
     let f = workspace::open_contained(&root, &target)?;
-    let meta = f.metadata()?;
     ensure!(
         lascoria_runtime::platform::opened_path(&f)? == target,
         "Linked files cannot be edited"
@@ -85,13 +83,19 @@ pub(crate) fn read_bounded(folder: &Path, path: &str, remaining: usize) -> Resul
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        ensure!(meta.nlink() == 1, "Linked files cannot be edited");
+        ensure!(f.metadata()?.nlink() == 1, "Linked files cannot be edited");
     }
     #[cfg(windows)]
     ensure!(
         lascoria_runtime::platform::single_link(&f)?,
         "Linked files cannot be edited"
     );
+    Ok(f)
+}
+pub(crate) fn read_bounded(folder: &Path, path: &str, remaining: usize) -> Result<Snapshot> {
+    let limit = remaining.min(LIMIT);
+    let f = contained_file(folder, path)?;
+    let meta = f.metadata()?;
     ensure!(
         meta.len() <= limit as u64,
         "Choose a text file up to 512 KiB"

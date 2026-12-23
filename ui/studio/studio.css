@@ -962,3 +962,155 @@ dialog.studio[open] {
 .studio-memory > .studio-memory-scroll {
   margin-block-end: 0;
 }
+.studio .runtime-trace article {
+  display: grid;
+  gap: 6px;
+  padding-block: 12px;
+  border-top: 1px solid var(--line);
+}
+.studio .runtime-trace button {
+  margin-block: 8px;
+  justify-self: start;
+  overflow-wrap: anywhere;
+}
+.studio .runtime-trace header span {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+.runtime-tools,
+.runtime-tools nav,
+.runtime-tools label,
+.runtime-tree article {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+.runtime-tools,
+.runtime-tree {
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--bg);
+  min-width: 0;
+}
+.runtime-tools nav,
+.runtime-tools > small,
+.runtime-data {
+  flex-basis: 100%;
+}
+.studio .runtime-tools nav {
+  gap: 4px;
+}
+.studio .runtime-tools nav [aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--accent-surface);
+  font-weight: 600;
+}
+.studio .runtime-tools label {
+  margin: 0;
+  font-size: 0.86rem;
+}
+.studio .runtime-tools input {
+  width: 7em;
+  padding: 8px;
+}
+.studio .runtime-tools select {
+  padding-inline-end: 36px;
+}
+.runtime-data,
+.runtime-tree {
+  overflow: auto;
+}
+.runtime-data table {
+  font-size: 0.83rem;
+  text-align: left;
+  border-collapse: collapse;
+}
+.runtime-data :is(td, th) {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.runtime-tree ul {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+}
+.runtime-tree ul ul {
+  margin-left: 18px;
+  padding-left: 14px;
+  border-left: 1px solid var(--line);
+}
+.runtime-tree article {
+  background: var(--panel);
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.runtime-log pre {
+  white-space: pre-wrap;
+  font-size: 0.8rem;
+}
+.runtime-tools {
+  container-type: inline-size;
+  align-items: end;
+}
+.studio .runtime-tools label {
+  display: grid;
+  gap: 6px;
+  flex: 1 1 230px;
+  align-items: start;
+}
+.studio .runtime-tools label select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.runtime-tree header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.runtime-tree [data-failure='true'] {
+  color: var(--error);
+}
+.runtime-tree article button {
+  overflow-wrap: anywhere;
+}
+.runtime-tree {
+  max-height: 28vh;
+  flex: none;
+}
+@container (width < 480px) {
+  .runtime-tools > label,
+  .runtime-tools > button {
+    flex-basis: 100%;
+  }
+  .studio .runtime-tools nav {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 2px;
+  }
+  .studio .runtime-tools nav button {
+    padding-inline: 2px;
+    font-size: 0.78rem;
+  }
+}
+.studio-run:not([hidden]) {
+  grid-auto-rows: max-content;
+}
+.runtime-output summary {
+  margin-bottom: 8px;
+}
+.studio-run .runtime-tree {
+  min-height: 90px;
+  max-height: 26vh;
+  overflow: auto;
+}
+.studio-run .runtime-tree:has([data-failure]) {
+  min-height: 180px;
+}

@@ -2,6 +2,10 @@
 
 Updated 8 November 2026, after v0.3.0. This is the consolidated product/release backlog; evidence lives in the [running checklist](implementation-progress.md) and the stage documents. The repository has been public since 21 October, hosted three-OS CI runs on every pull request and master push, and versioned binaries have been public since v0.1.2. Publishing a release does not close a gate: an unchecked item stays open until its own acceptance evidence exists, and a checked subtask does not close its parent.
 
+## Living Runtime, v0.18.0
+
+- [ ] Complete the [runtime checklist](living-runtime.md), platform checks and review.
+
 ## Living Agents, v0.17.0
 
 - [x] Implement [task-scoped controls and conversation branches](living-agents.md) with reviewed actions and generation checks.
