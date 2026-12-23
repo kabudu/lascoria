@@ -875,11 +875,9 @@ test(
         const text = Buffer.from(result.data, 'base64').toString();
         assert.equal(result.exit, 0, text);
         assert.doesNotMatch(text, /inventory|private/);
-        const rows = text
-          .replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '')
-          .split(/\r?\n/)
-          .filter((line) => line.startsWith('[runtime] '))
-          .map((line) => JSON.parse(line.slice(10)));
+        const { traceStream } = await import('../ui/studio/trace.ts');
+        const { rows, output } = traceStream()(text, false, true);
+        assert.doesNotMatch(output, /\[runtime\]/);
         const call = rows.find((r) => r.kind === 'fetch' && r.parent);
         assert.equal(call?.source, 'local.cjs:3', text);
         assert.equal(call.status, status);

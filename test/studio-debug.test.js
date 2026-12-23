@@ -84,7 +84,8 @@ test('exit drains split UTF-8 and telemetry before flushing a final record', asy
     const { chunk: text, end } = decode(bytes, 0, false);
     const sample = stream(text, false, end);
     output += sample.output;
-    assert.deepEqual(sample.ports, bytes.length ? [] : [4555]);
+    assert.equal(end, !bytes.length);
+    assert.deepEqual(sample.ports, end || text.endsWith('}') ? [4555] : []);
   }
   assert.match(output, /€/);
   assert.doesNotMatch(output, /runtime|4555|�/);
@@ -99,4 +100,22 @@ test('ConPTY source records survive cursor moves without accepting a partial lin
     debugSource(tail + '2]Resuming executionPaused at module, line 3[Source: ../other.js:3]'),
     [],
   );
+});
+
+test('Windows trace links joined records even without a final newline', async () => {
+  const { traceStream } = await import('../ui/studio/trace.ts');
+  const text =
+    'started\x1b[3;1H[runtime] {"kind":"serve","id":1,"port":1234,"status":503,"ms":5}\x1b[4;1H[runtime] {"kind":"fetch","id":2,"parent":1,"port":1234,"source":"local.cjs:3","status":503,"ms":2}';
+  for (let split = 0; split <= text.length; split++) {
+    const read = traceStream();
+    const first = read(text.slice(0, split));
+    const last = read(text.slice(split));
+    assert.deepEqual(
+      last.rows.map((r) => r.id),
+      [1, 2],
+    );
+    assert.equal(last.rows[1].parent, last.rows[0].id);
+    assert.equal(last.rows[1].source, 'local.cjs:3');
+    assert.doesNotMatch(first.output + last.output, /runtime|503/);
+  }
 });

@@ -111,7 +111,18 @@ export function traceStream() {
       calls = [];
       ports = [];
     }
-    const lines = (partial + chunk).split(/\r?\n/);
+    // ConPTY can join records with cursor moves instead of CRLF. Our producer
+    // emits flat objects with brace-free, ASCII-only fields. Frame them before
+    // parsing, including a complete record while the server stays live.
+    const text = partial + chunk;
+    const lines = (
+      text.includes('[runtime] ')
+        ? text
+            .replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '')
+            .replace(/([^\n])(?=\[runtime\] \{)/g, '$1\n')
+            .replace(/(\[runtime\] \{[^{}\r\n]{0,500}\})(?!\r?\n)/g, '$1\n')
+        : text
+    ).split(/\r?\n/);
     partial = end ? '' : (lines.pop() ?? '');
     const plain: string[] = [];
     for (const raw of lines) {
