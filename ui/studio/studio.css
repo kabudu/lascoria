@@ -1125,3 +1125,18 @@ dialog.studio[open] {
 .runtime-log pre {
   overflow-wrap: anywhere;
 }
+/* Keep status and timing aligned even when only some requests have a caller. */
+.runtime-tree {
+  container-type: inline-size;
+}
+@container (min-width: 590px) {
+  .runtime-tree article:has([data-failure]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 6em 5em minmax(0, 30cqi);
+  }
+  .runtime-tree article button {
+    justify-self: start;
+    max-width: 100%;
+    color: var(--accent);
+  }
+}

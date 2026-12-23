@@ -216,7 +216,13 @@ export default function Terminal({
           trace(
             current?.mode === 'trace'
               ? []
-              : Array.from(new Set(paths.map((s) => s.replace(/^[\s(]/, '')))).slice(-4),
+              : Array.from(
+                  new Set(
+                    (current?.mode === 'debug' ? paths.slice(-1) : paths).map((s) =>
+                      s.replace(/^[\s(]/, ''),
+                    ),
+                  ),
+                ).slice(-4),
           );
         }
         cursor = frame.cursor;
