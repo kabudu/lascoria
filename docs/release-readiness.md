@@ -4,7 +4,7 @@ Updated 8 November 2026, after v0.3.0. This is the consolidated product/release 
 
 ## Living Runtime, v0.18.0
 
-- [x] Exercise the [runtime checklist](living-runtime.md) on macOS, Windows and Linux and review the implementation. See the pull request for final CI and retests.
+- [x] Exercise the [runtime checklist](living-runtime.md) on macOS, Windows and Linux and review the implementation. See [PR #73](https://github.com/kabudu/lascoria/pull/73) for final CI and retests.
 
 ## Living Agents, v0.17.0
 

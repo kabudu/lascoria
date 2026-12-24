@@ -4,7 +4,7 @@ Started 15 October 2026 from `2253fd4`; reconciled 4 November after v0.1.9. Scop
 
 ## Living Runtime, v0.18.0
 
-The [runtime checklist](living-runtime.md) records the controlled checkout failure, correction and recheck, debugger, read-only data review and native QA. Windows testing exposed console wrapping that split trace records. The corrected supervisor passed a narrow terminal regression. Release packaging remains separate.
+The [runtime checklist](living-runtime.md) records the controlled checkout failure, correction and recheck, debugger, read-only data review and native QA. Windows testing exposed console wrapping that split trace records. The corrected supervisor passed a narrow terminal regression. The [reviewed change](https://github.com/kabudu/lascoria/pull/73) passed full local CI and all three hosted checks.
 
 ## Living Agents, v0.17.0
 
