@@ -1,8 +1,8 @@
 # Roadmap
 
-Updated 22 December 2026. The source and binary releases are public. The [release-readiness backlog](docs/release-readiness.md) tracks implementation and acceptance.
+Updated 24 December 2026. The source and binary releases are public. The [release-readiness backlog](docs/release-readiness.md) tracks implementation and acceptance.
 
-## Living Runtime (v0.18.0, in development)
+## Living Runtime (v0.18.0)
 
 Follow a local request to the source, step through a function and rerun the check from the same task. See the [plan and acceptance evidence](docs/living-runtime.md).
 
