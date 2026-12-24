@@ -18,7 +18,71 @@ function pick(x, y) {
 
 export function diagnostics() {
   const issues = [];
+  const requests = [];
+  const pending = new Map();
+  let sequence = 0;
+  function reset() {
+    pending.clear();
+    requests.length = issues.length = 0;
+  }
+  function record(method, p) {
+    const id = p.requestId;
+    if (!id) return;
+    if (method === 'Network.requestWillBeSent') {
+      const prior = pending.get(id);
+      pending.delete(id);
+      if (prior && p.redirectResponse) {
+        prior.row.status = p.redirectResponse.status;
+        prior.row.ms = Math.max(0, Math.round((p.timestamp - prior.start) * 1000));
+      }
+      if (!['Fetch', 'XHR', 'Document'].includes(p.type)) return;
+      let url;
+      try {
+        url = new URL(p.request.url);
+      } catch {
+        return;
+      }
+      if (
+        !['http:', 'https:'].includes(url.protocol) ||
+        !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
+      )
+        return;
+      const origin = p.initiator?.stack?.callFrames?.[0];
+      const row = {
+        id: ++sequence,
+        port: Number(url.port || (url.protocol === 'https:' ? 443 : 80)),
+        method: /^(GET|HEAD|OPTIONS|POST|PUT|DELETE|PATCH)$/.test(p.request.method)
+          ? p.request.method
+          : 'Other',
+        type: p.type,
+        from: prior?.row.id,
+        line: origin?.lineNumber >= 0 ? origin.lineNumber + 1 : undefined,
+      };
+      // Project-relative script hint only. Never include request paths or parameters.
+      if (origin?.url?.startsWith(url.origin + '/')) {
+        const path = origin.url.slice(url.origin.length + 1).split(/[?#]/, 1)[0];
+        if (/^(?:[\w-]+\/)*[\w.-]+\.[cm]?[jt]sx?$/.test(path.slice(0, 160)) && path.length <= 160)
+          row.source = path;
+      }
+      requests.push(row);
+      if (requests.length > 32) requests.shift();
+      if (pending.size >= 32) pending.delete(pending.keys().next().value);
+      pending.set(id, { row, start: p.timestamp });
+    } else {
+      const entry = pending.get(id);
+      if (!entry) return;
+      if (method === 'Network.responseReceived') entry.row.status = p.response.status;
+      else if (method === 'Network.loadingFailed' || method === 'Network.loadingFinished') {
+        entry.row.ms = Math.max(0, Math.round((p.timestamp - entry.start) * 1000));
+        entry.row.failed = method === 'Network.loadingFailed';
+        if (!entry.row.failed) entry.row.bytes = p.encodedDataLength;
+        pending.delete(id);
+      }
+      return entry.row.id;
+    }
+  }
   function event({ method, params }) {
+    const request = record(method, params);
     let label;
     if (method === 'Runtime.exceptionThrown') label = 'Uncaught exception';
     if (method === 'Runtime.consoleAPICalled' && params.type === 'error') label = 'Console error';
@@ -28,10 +92,14 @@ export function diagnostics() {
     if (!label) return;
     const frame = (params.exceptionDetails ?? params).stackTrace?.callFrames?.[0];
     // No messages, URLs, query strings, payloads or stacks enter the desktop.
-    issues.push({ label, line: frame?.lineNumber >= 0 ? frame.lineNumber + 1 : undefined });
+    issues.push({
+      label,
+      request,
+      line: frame?.lineNumber >= 0 ? frame.lineNumber + 1 : undefined,
+    });
     if (issues.length > 24) issues.shift();
   }
-  return { issues, event };
+  return { issues, event, requests, reset };
 }
 
 export async function studioPreview({
@@ -42,8 +110,9 @@ export async function studioPreview({
   page,
   targetPage,
   lifetime,
-  issues,
+  monitor,
 }) {
+  const { issues, requests } = monitor;
   let request = settings;
   while (!lifetime.aborted) {
     const { width, height, x, y } = request;
@@ -63,7 +132,7 @@ export async function studioPreview({
       mobile: false,
     });
     if (request.reload) {
-      issues.length = 0;
+      monitor.reset();
       await send('Page.reload', { ignoreCache: true });
       await delay(450);
     }
@@ -117,14 +186,17 @@ export async function studioPreview({
         { format: 'jpeg', quality, captureBeyondViewport: false },
         4000,
       );
-    let { data } = await capture(70);
+    let quality = 70;
+    let { data } = await capture(quality);
     if (data.length > 460000 && (await targetPage()) === page) {
-      ({ data } = await capture(30));
+      quality = 30;
+      ({ data } = await capture(quality));
     }
     if (data.length > 460000 || (await targetPage()) !== page)
       throw Error('Cannot capture this preview.');
     process.stdout.write(
-      JSON.stringify({ image: data, width, height, element, issues, check }) + '\n',
+      JSON.stringify({ image: data, quality, width, height, element, issues, requests, check }) +
+        '\n',
     );
     const [line] = await once(input, 'line', {
       signal: AbortSignal.any([lifetime, AbortSignal.timeout(30000)]),

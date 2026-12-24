@@ -37,6 +37,27 @@ pub fn workspace_helper() -> std::io::Result<bool> {
     }
     if studio {
         // ConPTY owns stdin. Killing this helper closes its private job, including the shell.
+        if command == "--node" {
+            let root = dunce::canonicalize(std::env::current_dir()?)?;
+            let bundled = std::env::args_os()
+                .nth(3)
+                .map(std::path::PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .and_then(|p| dunce::canonicalize(p).ok());
+            let candidates = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+                .filter(|p| p.is_absolute())
+                .filter_map(|p| dunce::canonicalize(p.join("node.exe")).ok())
+                .collect::<Vec<_>>();
+            let node = bundled
+                .into_iter()
+                .chain(candidates)
+                .find(|p| p.is_file() && !p.starts_with(&root))
+                .ok_or_else(|| std::io::Error::other("Install Node outside the project"))?;
+            let status = std::process::Command::new(node)
+                .args(std::env::args_os().skip(4))
+                .status()?;
+            std::process::exit(status.code().unwrap_or(1));
+        }
         let shell = std::path::PathBuf::from(
             std::env::var_os("SystemRoot")
                 .ok_or_else(|| std::io::Error::other("Missing Windows directory"))?,

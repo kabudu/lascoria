@@ -3,7 +3,9 @@ import { Terminal as Console } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { request } from '../api';
-import type { Scope } from './document';
+import { debugSource, terminalReader, traceStream, warnings, type Span } from './trace';
+import { Launch, Tree, ServiceTrace, type Run } from './Runtime';
+import type { Scope, DocumentState } from './document';
 
 type Script = { name: string; command: string };
 type Scripts = { revision?: string; scripts: Script[] };
@@ -15,24 +17,43 @@ type Log = {
   retained: number;
   lost: boolean;
 };
-type Running = { handle: string; revision?: string; script?: string };
+type Running = Run & { handle: string };
 type Props = {
   scope: Scope;
   task: string;
+  doc?: DocumentState;
+  owner?: string;
+  revealTask?: () => void;
   folder: string;
   visible: boolean;
   open: (path: string, line: number) => void;
   preview: (url: string) => void;
 };
 const held = new Map<string, Running>();
-export default function Terminal({ scope, task, folder, visible, open, preview }: Props) {
+export default function Terminal({
+  scope,
+  task,
+  doc,
+  owner,
+  revealTask,
+  folder,
+  visible,
+  open,
+  preview,
+}: Props) {
   const key = JSON.stringify([scope, task]);
   const box = useRef<HTMLDivElement>(null);
   const [list, setList] = useState<Scripts>({ scripts: [] });
   const [name, choose] = useState(held.get(key)?.script ?? '');
   const [current, show] = useState(() => held.get(key));
   const [error, fail] = useState('');
-  const [stats, sample] = useState('');
+  const [inspect, sample] = useState(false);
+  const [mode, setMode] = useState('Launch');
+  const [rows, setRows] = useState<Span[]>([]);
+  const [tools, reveal] = useState(false);
+  const [environment, setEnvironment] = useState('');
+  const [events, record] = useState<ReturnType<typeof warnings>>([]);
+  const [paused, ready] = useState(false);
   const [log, update] = useState<Log>();
   const [busy, working] = useState(false);
   const [links, link] = useState<string[]>([]);
@@ -66,29 +87,46 @@ export default function Terminal({ scope, task, folder, visible, open, preview }
     } catch (e) {
       if (!String(e).includes('This terminal has closed')) throw e;
     }
+    setRows([]);
     held.delete(key);
-    sample('');
+    sample(false);
+    record([]);
+    ready(false);
     show(undefined);
     update(undefined);
     link([]);
     trace([]);
   }
-  async function launch(restart: boolean) {
+  async function launch(restart: boolean, options?: Run) {
     working(true);
     fail('');
     try {
       if (current) await stop();
       if (!current || restart) {
-        const run = await call<Running>('start', {
-          confirmed: true,
-          script: name || undefined,
-          revision: current?.revision ?? list.revision,
-        });
-        const next = {
-          ...run,
-          revision: current?.revision ?? list.revision,
-          script: name || undefined,
-        };
+        const settings: Run = current
+          ? {
+              mode: current.mode,
+              script: current.script,
+              entry: current.entry,
+              line: current.line,
+              environment: current.environment,
+              revision:
+                current.mode &&
+                current.entry === doc?.path &&
+                doc &&
+                !doc.external &&
+                doc.text === doc.base
+                  ? doc.revision
+                  : current.revision,
+            }
+          : {
+              environment: environment || undefined,
+              ...(options ?? { script: name || undefined, revision: list.revision }),
+            };
+        const run = await call<Running>('start', { confirmed: true, ...settings });
+        const next = { ...settings, handle: run.handle };
+        setEnvironment('');
+        reveal(false);
         if (held.size >= 16) held.delete(held.keys().next().value!);
         held.set(key, next);
         show(next);
@@ -129,14 +167,15 @@ export default function Terminal({ scope, task, folder, visible, open, preview }
       void call('resize', { ...dim, handle }).catch(report);
     });
     term.onData((input) => {
-      if (script && input !== '\x03') return;
+      if ((script || current?.mode) && input !== '\x03') return;
       pending = pending
         .then(async () => {
           if (live) await call('input', { handle, input });
         })
         .catch(report);
     });
-    const decoder = new TextDecoder();
+    const stream = traceStream();
+    const decode = terminalReader();
     const root = folder.replaceAll('\\', '/').replace(/\/$/, '') + '/';
     // Escape metacharacters in project names. Only drive and UNC paths ignore case.
     const prefix = new RegExp(
@@ -153,34 +192,57 @@ export default function Terminal({ scope, task, folder, visible, open, preview }
         }
         if (frame.lost) term.writeln('[Earlier output expired]');
         const bytes = Uint8Array.from(atob(frame.data), (s) => s.charCodeAt(0));
-        if (bytes.length) {
-          term.write(bytes);
-          tail = (tail + decoder.decode(bytes, { stream: true }))
-            .slice(-12000)
-            .replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '');
-          const urls = tail.match(/http:\/\/(?:127\.0\.0\.1|localhost):[0-9]{2,5}(?![\w.])/g) ?? [];
+        if (bytes.length || frame.exit !== null) {
+          const { chunk, end } = decode(bytes, frame.exit, frame.lost);
+          if (frame.lost) tail = '';
+          if (current?.mode !== 'trace') term.write(bytes);
+          tail = (tail + chunk).slice(-12000).replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '');
+          if (current?.mode === 'debug')
+            ready(tail.lastIndexOf('Ready to step') > tail.lastIndexOf('Resuming execution'));
+          record(warnings(tail));
+          const urls: string[] =
+            tail.match(/http:\/\/(?:127\.0\.0\.1|localhost):[0-9]{2,5}(?![\w.])/g) ?? [];
+          if (current?.mode === 'trace') {
+            const { rows, ports, output } = stream(chunk, frame.lost, end);
+            setRows(rows);
+            if (output) term.write(output);
+            for (const port of ports) urls.push('http://127.0.0.1:' + port);
+          }
           link(Array.from(new Set(urls)).slice(-3));
           const paths =
             tail
               .replaceAll('\\', '/')
               .replace(prefix, ' ')
               .match(/(?:^|[\s(])([\w.-]+(?:\/[\w.-]+)*\.[a-z]+:\d{1,7})(?=[:)\s]|$)/gm) ?? [];
-          trace(Array.from(new Set(paths.map((s) => s.replace(/^[\s(]/, '')))).slice(-4));
+          trace(
+            current?.mode === 'trace'
+              ? []
+              : current?.mode === 'debug'
+                ? debugSource(tail)
+                : Array.from(new Set(paths.map((s) => s.replace(/^[\s(]/, '')))).slice(-4),
+          );
         }
         cursor = frame.cursor;
         update((old) => (old?.cursor === cursor && old.exit === frame.exit ? old : frame));
         if (frame.exit === null || bytes.length)
           timer = window.setTimeout(
             poll,
-            box.current?.clientWidth ? (bytes.length ? 90 : 500) : 5000,
+            !document.hidden && box.current?.closest('.studio-run')?.clientWidth
+              ? bytes.length
+                ? 90
+                : 500
+              : 5000,
           );
       } catch (e) {
         if (live) {
           if (String(e).includes('This terminal has closed')) {
+            setRows([]);
             held.delete(key);
             show(undefined);
             update(undefined);
-            sample('');
+            sample(false);
+            record([]);
+            ready(false);
             link([]);
             trace([]);
             report(e);
@@ -205,44 +267,62 @@ export default function Terminal({ scope, task, folder, visible, open, preview }
       <div>
         {current ? (
           <>
-            <strong>{current.script ? 'npm run ' + current.script : 'Local shell'}</strong>
+            <strong>
+              {current.entry
+                ? (current.mode === 'test'
+                    ? 'Tests · '
+                    : current.mode === 'trace'
+                      ? 'Trace · '
+                      : 'Debug · ') + current.entry
+                : current.script
+                  ? 'npm run ' + current.script
+                  : 'Local shell'}
+            </strong>
             <small>
-              {log?.exit != null ? 'Exited · ' + log.exit : log ? 'Running' : 'Starting…'}
+              {log?.exit != null
+                ? 'Exited · ' + log.exit
+                : paused
+                  ? 'Paused'
+                  : log
+                    ? 'Running'
+                    : 'Starting…'}
             </small>
             {log?.exit == null && (
               <button
                 className="quiet studio-resources"
-                onClick={() =>
-                  void call<{ residentBytes: number; processes: number; cpuMillis: number }>(
-                    'resources',
-                    { handle: current.handle },
-                  )
-                    .then((r) =>
-                      sample(
-                        (log
-                          ? 'PID ' +
-                            log.pid +
-                            ' · ' +
-                            Math.ceil(log.retained / 1024) +
-                            ' KiB log · '
-                          : '') +
-                          (r.residentBytes / 1048576).toFixed(1) +
-                          ' MiB resident · ' +
-                          (r.cpuMillis / 1000).toFixed(2) +
-                          ' CPU seconds · ' +
-                          r.processes +
-                          (r.processes === 1 ? ' process' : ' processes'),
-                      ),
-                    )
-                    .catch(report)
-                }
+                aria-expanded={inspect}
+                onClick={() => sample(!inspect)}
               >
                 Resources
               </button>
             )}
-            {current.script && (
+            {current.mode === 'debug' &&
+              log?.exit == null &&
+              Object.entries({
+                next: 'Step over',
+                into: 'Step in',
+                out: 'Step out',
+                resume: 'Continue',
+              }).map(([action, label]) => (
+                <button
+                  key={action}
+                  disabled={!paused || busy}
+                  onClick={() => {
+                    ready(false);
+                    void call('input', { handle: current.handle, input: action + '\r' }).catch(
+                      (e) => {
+                        ready(true);
+                        report(e);
+                      },
+                    );
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            {(current.script || current.mode) && (
               <button disabled={busy} onClick={() => void launch(true)}>
-                Restart
+                {current.mode === 'test' ? 'Rerun' : 'Restart'}
               </button>
             )}
             <button disabled={busy} onClick={() => void launch(false)}>
@@ -251,26 +331,51 @@ export default function Terminal({ scope, task, folder, visible, open, preview }
           </>
         ) : (
           <>
-            <select
-              aria-label="Run in folder"
-              value={name}
-              onChange={(e) => choose(e.target.value)}
-            >
-              <option value="">Interactive shell</option>
-              {list.scripts.map((s) => (
-                <option value={s.name} key={s.name}>
-                  npm run {s.name}
-                </option>
-              ))}
-            </select>
-            <button className="primary" disabled={busy} onClick={() => void launch(false)}>
-              {cmd ? 'Run script' : 'Start shell'}
+            <button aria-expanded={tools} onClick={() => reveal(!tools)}>
+              Runtime
             </button>
+            {(!tools || mode === 'Launch') && (
+              <>
+                <select
+                  aria-label="Run in folder"
+                  value={name}
+                  onChange={(e) => choose(e.target.value)}
+                >
+                  <option value="">Interactive shell</option>
+                  {list.scripts.map((s) => (
+                    <option value={s.name} key={s.name}>
+                      npm run {s.name}
+                    </option>
+                  ))}
+                </select>
+                <button className="primary" disabled={busy} onClick={() => void launch(false)}>
+                  {cmd ? 'Run script' : 'Start shell'}
+                </button>
+              </>
+            )}
           </>
         )}
       </div>
-      {current && stats && <small role="status">{stats}</small>}
-      {!current && (
+      {current?.environment && <small>NODE_ENV={current.environment}</small>}
+      {current && inspect && log?.exit == null && (
+        <Tree handle={current.handle} active={visible} call={call} />
+      )}
+      {!current && tools && (
+        <Launch
+          mode={mode}
+          set={setMode}
+          environment={environment}
+          setEnvironment={setEnvironment}
+          busy={busy}
+          call={call}
+          doc={doc}
+          run={(options) => void launch(false, options)}
+        />
+      )}
+      {!current && (!tools || mode !== 'Launch') && environment && (
+        <small>NODE_ENV={environment}</small>
+      )}
+      {!current && (!tools || mode === 'Launch') && (
         <>
           <code>{folder}</code>
           {cmd && <code>{cmd.command}</code>}
@@ -282,8 +387,7 @@ export default function Terminal({ scope, task, folder, visible, open, preview }
       )}
       {current && (
         <>
-          <div className="studio-xterm" ref={box} />
-          <div>
+          <div className="runtime-links">
             {links.map((u) => (
               <button key={u} onClick={() => preview(u)}>
                 Preview {u.slice(7)}
@@ -301,7 +405,38 @@ export default function Terminal({ scope, task, folder, visible, open, preview }
               </button>
             ))}
           </div>
-          <small>Stops 90 seconds after you leave Studio. Reopen this task to reconnect.</small>
+          {current.mode === 'trace' && <ServiceTrace rows={rows} open={open} />}
+          {current.mode === 'trace' ? (
+            <details className="runtime-output">
+              <summary>Server output</summary>
+              <div className="studio-xterm" ref={box} />
+            </details>
+          ) : (
+            <div className="studio-xterm" ref={box} />
+          )}
+          {!!events.length && (
+            <details className="runtime-log">
+              <summary>Warnings and errors ({events.length})</summary>
+              {events.map((e, i) => (
+                <article key={i}>
+                  <pre>{e.message}</pre>
+                  {e.file && e.line && (
+                    <button className="quiet" onClick={() => open(e.file!, e.line!)}>
+                      Open {e.file}:{e.line}
+                    </button>
+                  )}
+                </article>
+              ))}
+            </details>
+          )}
+          <div>
+            {revealTask && (
+              <button className="quiet" onClick={revealTask}>
+                Show task on map{owner ? ' · ' + owner : ''}
+              </button>
+            )}
+            <small>Stops 90 seconds after you leave Studio. Reopen this task to reconnect.</small>
+          </div>
         </>
       )}
       {error && <p role="alert">{error}</p>}

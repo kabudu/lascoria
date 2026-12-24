@@ -1,6 +1,7 @@
 //! Desktop-only task editing. Session lanes serialize turns and saves; the short
 //! lease also covers other Lascoria sessions using the same working folder.
 pub mod assets;
+mod database;
 pub(crate) mod files;
 mod processes;
 pub mod runtime;

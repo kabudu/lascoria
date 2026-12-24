@@ -835,6 +835,147 @@ test(
   },
 );
 test(
+  'Living Runtime executes covered tests and debug steps in a scoped PTY',
+  { timeout: 90000 },
+  async (t) => {
+    const { directory, repos, status } = await fixture(t);
+    const { sessionId } = await request(directory, 'start', { workspace: repos.app }, 'runtime');
+    const state = await until(
+      status,
+      (s) => s.sessions.find((x) => x.id === sessionId)?.state.permissions?.current,
+    );
+    const { generation } = state.sessions.find((x) => x.id === sessionId);
+    const scope = { sessionId, generation, task: 'checkout' };
+    const op = (action, p = {}) => request(directory, 'studio/runtime', { ...scope, action, ...p });
+    const server = 'local.cjs';
+    const serverFile = join(repos.app, server);
+    const broken = [
+      "const http=require('node:http');",
+      'const app=http.createServer(async(req,res)=>{',
+      "if(req.url==='/'){const response=await fetch('http://127.0.0.1:'+app.address().port+'/inventory?private');res.writeHead(response.status)}",
+      'else res.writeHead(503);res.end();});',
+      "app.listen(0,'127.0.0.1',async()=>{await fetch('http://127.0.0.1:'+app.address().port+'/');app.close()});",
+    ].join('\n');
+    await writeFile(serverFile, broken);
+    const edit = (action, extra = {}) =>
+      request(directory, 'studio/edit', { ...scope, path: server, action, ...extra });
+    const check = async (revision, status) => {
+      const handle = await op('start', {
+        mode: 'trace',
+        entry: server,
+        revision,
+        cols: 16,
+        confirmed: true,
+      });
+      try {
+        const result = await until(
+          () => op('read', handle),
+          (r) => r.exit !== null,
+        );
+        const text = Buffer.from(result.data, 'base64').toString();
+        assert.equal(result.exit, 0, text);
+        assert.doesNotMatch(text, /inventory|private/);
+        const { traceStream } = await import('../ui/studio/trace.ts');
+        const { rows, output } = traceStream()(text, false, true);
+        assert.doesNotMatch(output, /\[runtime\]/);
+        const call = rows.find((r) => r.kind === 'fetch' && r.parent);
+        assert.equal(call?.source, 'local.cjs:3', text);
+        assert.equal(call.status, status);
+        assert.equal(rows.find((r) => r.id === call.parent)?.status, status);
+      } finally {
+        await op('stop', handle);
+      }
+    };
+    const initial = await edit('open');
+    await check(initial.revision, 503);
+    const { lease } = await edit('claim', { revision: initial.revision });
+    const meta = { lease, transfer: randomUUID(), revision: initial.revision };
+    const fixed = broken.replace('503', '200');
+    await edit('chunk', { ...meta, offset: 0, text: fixed });
+    const saved = await edit('save', { ...meta, bytes: Buffer.byteLength(fixed) });
+    assert.equal(await readFile(serverFile, 'utf8'), fixed);
+    await edit('release', { lease });
+    await assert.rejects(
+      op('start', { mode: 'trace', entry: server, revision: initial.revision, confirmed: true }),
+    );
+    await check(saved.revision, 200);
+    const entry = 'checkout.cjs';
+    await writeFile(
+      join(repos.app, entry),
+      'function total(n){\n  const price=n*3;\n  console.log(price);\n}\ntotal(7);',
+    );
+    await writeFile(
+      join(repos.app, 'checkout.test.cjs'),
+      "require('node:test')('environment',()=>require('node:assert/strict').equal(process.env.NODE_ENV,'test'));",
+    );
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(join(repos.app, 'checkout.db'));
+    db.exec("CREATE TABLE orders AS SELECT 21 AS total,'private' AS token");
+    db.close();
+    const catalog = await op('discover');
+    assert.ok(catalog.tests.includes('checkout.test.cjs'));
+    assert.ok(catalog.databases.includes('checkout.db'));
+    assert.deepEqual((await op('database', { path: 'checkout.db', table: 'orders' })).rows, [
+      ['21', 'Hidden'],
+    ]);
+    await assert.rejects(op('database', { path: '../checkout.db' }));
+    await assert.rejects(op('start', { confirmed: true, environment: 'NODE_OPTIONS' }));
+    const { revision } = await request(directory, 'studio/edit', {
+      ...scope,
+      action: 'open',
+      path: entry,
+    });
+    const config = { confirmed: true, mode: 'debug', entry, line: 2, cols: 16, revision };
+    await assert.rejects(op('start', { ...config, revision: 'stale' }));
+    const debug = await op('start', config);
+    const output = (r) => Buffer.from(r.data, 'base64').toString();
+    try {
+      const first = await until(
+        () => op('read', debug),
+        (r) => r.exit !== null || output(r).includes('Ready to step'),
+      );
+      assert.match(output(first), /Source: checkout\.cjs:2/);
+      assert.match(output(first), /n = 7/);
+      assert.ok((await op('resources', debug)).nodes.some((p) => p.pid === first.pid));
+      await assert.rejects(op('input', { ...debug, input: 'eval\r' }));
+      await op('input', { ...debug, input: 'next\r' });
+      await until(
+        () => op('read', debug),
+        (r) => output(r).includes('price = 21'),
+      );
+      await op('input', { ...debug, input: 'resume\r' });
+      assert.equal(
+        (
+          await until(
+            () => op('read', debug),
+            (r) => r.exit !== null,
+          )
+        ).exit,
+        0,
+      );
+    } finally {
+      await op('stop', debug);
+    }
+    const run = await op('start', {
+      confirmed: true,
+      mode: 'test',
+      revision: (await op('testRevision', { entry: 'checkout.test.cjs' })).revision,
+      entry: 'checkout.test.cjs',
+      environment: 'test',
+    });
+    try {
+      const last = await until(
+        () => op('read', run),
+        (r) => r.exit !== null,
+      );
+      assert.equal(last.exit, 0, output(last));
+      assert.match(output(last), /coverage/i);
+    } finally {
+      await op('stop', run);
+    }
+  },
+);
+test(
   'Living Studio only starts a confirmed shell or reviewed script and isolates output',
   { timeout: 90000 },
   async (t) => {

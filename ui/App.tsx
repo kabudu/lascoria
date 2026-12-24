@@ -2432,6 +2432,18 @@ export function App() {
         >
           <Studio
             target={studio}
+            revealTask={
+              nodes.some((n) => n.id === studio.task)
+                ? () => {
+                    const node = nodes.find((n) => n.id === studio.task);
+                    if (node) {
+                      showTask(node);
+                      openInspector();
+                    }
+                    setStudio(undefined);
+                  }
+                : undefined
+            }
             draft={drafts[session.id] ?? ''}
             session={session}
             close={() => setStudio(undefined)}

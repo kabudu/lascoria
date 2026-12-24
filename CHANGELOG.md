@@ -4,6 +4,9 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+- Trace local Node.js requests to source, step through a saved JavaScript file and run tests with coverage in Studio.
+- Inspect process resources and SQLite snapshots. Compare visual changes and review browser request timings in Preview.
+
 ## 0.17.0 - 2026-12-22
 
 - Guide a helper directly, pause a workflow or retry a failed step from the task inspector.

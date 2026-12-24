@@ -1,3 +1,4 @@
+import { Difference, RequestTrace, type NetworkEntry } from './RuntimePreview';
 import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import type { Scope, Snapshot } from './document';
@@ -8,11 +9,13 @@ const sizes = { Desktop: [1280, 800], Tablet: [768, 1024], Phone: [390, 844] } a
 export type Size = keyof typeof sizes;
 type Frame = {
   image: string;
+  quality?: number;
   width: number;
   height: number;
   handle: string;
   check?: boolean | null;
-  issues: { label: string; line?: number }[];
+  requests?: NetworkEntry[];
+  issues: { label: string; line?: number; request?: number }[];
   element?: { tag: string; hint?: string; rect: number[] };
 };
 type Props = {
@@ -341,6 +344,13 @@ export default function Preview({
               />
             </label>
           )}
+          {before &&
+            (before.quality === image.quality ? (
+              <Difference a={src(before)} b={src(image)} />
+            ) : (
+              <small>Image quality changed. Compare visually with the slider.</small>
+            ))}
+          {!!image.requests?.length && <RequestTrace entries={image.requests} open={open} />}
           {rect && (
             <details className="studio-asset-picker">
               <summary>Try project assets</summary>
@@ -373,6 +383,7 @@ export default function Preview({
               {image.issues.map((issue, i) => (
                 <p key={i}>
                   {issue.label}
+                  {issue.request ? ' · Request #' + issue.request : ''}
                   {issue.line ? ' · line ' + issue.line : ''}
                 </p>
               ))}

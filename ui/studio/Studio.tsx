@@ -32,6 +32,7 @@ export type StudioTarget = {
 type Props = {
   session: SessionRow;
   target: StudioTarget;
+  revealTask?: () => void;
   close: () => void;
   draft: string;
   append: (text: string, file?: File) => void;
@@ -50,7 +51,7 @@ type Position = {
 const compact = () => matchMedia('(max-width:950px), (max-height:600px)').matches;
 const positions = new Map<string, Position>();
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
-export default function Studio({ session, target, close, append, draft }: Props) {
+export default function Studio({ session, target, close, append, draft, revealTask }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const key = JSON.stringify([session.id, session.projectContext?.revision, target.task]);
   const [prior] = useState(() => positions.get(key));
@@ -958,6 +959,9 @@ export default function Studio({ session, target, close, append, draft }: Props)
             key={JSON.stringify([scope, target.task])}
             scope={scope}
             task={target.task || session.id}
+            doc={doc}
+            owner={session.displayName}
+            revealTask={revealTask && !dirty && !busy ? () => void finish(revealTask) : undefined}
             visible={terminal && !focus && !memory}
             folder={root}
             open={(p, line) => {
