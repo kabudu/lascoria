@@ -26,7 +26,8 @@ From Architecture, explore what replacing an authentication provider could affec
 - [x] Controlled supervisor and three Git repositories. Confirmed no model calls during exploration, membership and generation checks, changed imports, stale draft protection, revision conflicts, correction after restart and unchanged working trees.
 - [x] Light and dark browser fixtures across 375, 480, 820 and 1440 pixels. Inspected map, results, review and draft layouts. Automated checks cover overflow, accessibility, linked source, exclusion, a changed snapshot and unlinking.
 - [x] Matched synthetic addition task. Run `SCH_BENCH_IMPACT=1 SCH_BENCH_RUNS=2 node testing/token-benchmark.js` with the pinned local host. Both variants passed twice at the same effort. Full input was 3,143 bytes, selection 194 bytes. The controlled model reports four tokens for both, so actual subscription savings are unknown.
-- [ ] Review final local and hosted CI evidence in the development PR. Native desktop and live model acceptance remain separate from controlled validation.
+- [x] Local CI on `ff94c83` passed 194 Rust tests, 175 JavaScript tests (two skipped) and 110 UI tests. All four focused layouts also passed in WebKit. Windows exposed a fixture race between supervisor availability and worker recovery. Seed both linked sessions with controlled turns, wait for their new generations to become current, then require rejection of the old generations.
+- [ ] Review final local and hosted CI evidence in [PR #76](https://github.com/kabudu/lascoria/pull/76). Native desktop and live model acceptance remain separate from controlled validation.
 
 ## Limits and safety
 

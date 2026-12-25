@@ -28,9 +28,9 @@ import { provider } from '../testing/provider.js';
 const exec = promisify(execFile);
 const git = async (cwd, ...args) => (await exec('git', args, { cwd })).stdout.trim();
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(fn, predicate) {
+async function until(fn, predicate, attempts = 200) {
   let value;
-  for (let i = 0; i < 200; i++) {
+  for (let i = 0; i < attempts; i++) {
     try {
       value = await fn();
       if (predicate(value)) return value;
@@ -1330,6 +1330,18 @@ test(
       scopes.push({ sessionId, folderId, generation: row(live).generation, projectRevision: 1 });
       members.push({ project: projectId, revision: 1, after: [] });
     }
+    // Empty sessions can be omitted from Muse history. Give the two linked
+    // sessions durable turns through the controlled provider before exploring.
+    for (const { sessionId } of scopes.slice(0, 2)) {
+      const seed = await call('turn', { sessionId, text: 'Inspect app.ts' });
+      assert.ok(['applied', 'accepted'].includes(seed.status));
+      await until(
+        status,
+        (s) =>
+          s.sessions.find((r) => r.id === sessionId)?.state.turns?.at(-1)?.terminal === 'completed',
+      );
+    }
+    const beforeExploring = model.requests.length;
     const scan = (selected = scopes.slice(0, 2), q = query) =>
       call('architecture/intelligence', { query: q, scopes: selected, outcomeRevision: 1 });
     await assert.rejects(scan(), /Linked projects changed/);
@@ -1395,9 +1407,20 @@ test(
     await assert.rejects(call('architecture/knowledge', changed), /changed/);
     const baseline = await Promise.all(roots.map((path) => git(path, 'status', '--porcelain')));
     await restart();
-    const restored = await status();
-    for (const s of scopes)
-      s.generation = restored.sessions.find((row) => row.id === s.sessionId).generation;
+    // The supervisor can answer status before session recovery has run.
+    const linked = scopes.slice(0, 2);
+    const restored = await until(
+      status,
+      (s) =>
+        linked.every((scope) => {
+          const row = s.sessions.find((r) => r.id === scope.sessionId);
+          return row?.generation > scope.generation && row.state.current;
+        }),
+      600, // Two hosts can recover concurrently on a cold Windows runner.
+    );
+    await assert.rejects(scan(), /Refresh/);
+    for (const scope of linked)
+      scope.generation = restored.sessions.find((row) => row.id === scope.sessionId).generation;
     const current = await scan();
     assert.ok(current.results[0].hits.some((h) => h.note === changed.note));
     assert.ok(!JSON.stringify(current).includes(save.note));
@@ -1405,7 +1428,7 @@ test(
     assert.equal(history.entries[0].history.at(-1).note, save.note);
     await call('workspace/outcome', { action: 'clear', confirm: true, revision: 1 });
     await assert.rejects(scan(), /Linked projects changed/);
-    assert.equal(model.requests.length, 0);
+    assert.equal(model.requests.length, beforeExploring);
     assert.deepEqual(
       await Promise.all(roots.map((path) => git(path, 'status', '--porcelain'))),
       baseline,
