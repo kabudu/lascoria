@@ -104,7 +104,7 @@ Everything here is in the public builds. Unless a row says otherwise, macOS has 
 
 ### Planned
 
-Branches, merge/conflict help and hooks/signing (after D1); an embedded editor and interactive terminal (after D2); Muse skill, plugin, MCP and settings management (D5); Windows publisher signing; and the research candidates. See the [roadmap](../ROADMAP.md). None is authorised for implementation by this document.
+The [roadmap](../ROADMAP.md) records the release sequence and proposals separately. [Living Studio](living-studio.md) delivered the embedded editor and interactive terminal. Broader Git operations, hooks and signing, Muse capability management and Windows publisher signing remain future work. Planning alone does not authorise implementation.
 
 The sections below keep the detailed acceptance contract and dated evidence. Dated notes describe the state on their date.
 

@@ -2,6 +2,8 @@
 
 Use Lazarus mode for implementation, reviews, validation and release work. The Rust supervisor owns durable control; the official Node SDK worker owns the Muse integration; Tauri/React owns presentation. Keep the default UI quiet and progressively disclose diagnostics.
 
+For roadmap questions and planning, read ROADMAP.md first. Keep new ideas separate from the release sequence and record agreed changes in its decision history.
+
 The authoritative release inventory is docs/release-readiness.md with evidence/status in docs/implementation-progress.md. Public-opening gates are in docs/public-launch.md. Documentation alone does not complete a feature or platform gate.
 
 When upgrading Muse, use the latest verified stable CLI and official SDK together, pinning the exact version/build and schema fingerprint. Never auto-update or restart active user hosts to change that pin.

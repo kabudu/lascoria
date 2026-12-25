@@ -1,98 +1,133 @@
-# Roadmap
+# Lascoria roadmap
 
-Updated 24 December 2026. The source and binary releases are public. The [release-readiness backlog](docs/release-readiness.md) tracks implementation and acceptance.
+**Next: v0.19.0, Project Intelligence.** The current baseline starts with [Living Runtime](docs/living-runtime.md), shipped in v0.18.0. Updated 25 December 2026.
 
-## Living Runtime (v0.18.0)
+Our goal for v1.0.0 is a **Spatial Development Environment**. Select a component on the map, describe a change, see how work spreads across projects, intervene and verify the outcome. A developer should be able to take over from an agent at any point and return weeks later to understand why a decision was made.
 
-Follow a local request to the source, step through a function and rerun the check from the same task. See the [plan and acceptance evidence](docs/living-runtime.md).
+## Release sequence
 
-## Living Agents (v0.17.0)
+Use this table to answer what comes next. These are planning targets, with no promised dates. The [release inventory](docs/release-readiness.md) owns implementation status and [implementation progress](docs/implementation-progress.md) records evidence. An unchecked item below describes future work.
 
-[Guide work from the map](docs/living-agents.md). Select the helper or workflow step that needs attention and act there. Explore a different direction without losing the original conversation.
+| Target | Milestone | What a developer should be able to do |
+| --- | --- | --- |
+| v0.19.0 | [Project Intelligence](#project-intelligence) | Understand a proposed change across repositories before editing. |
+| v0.20.0 | [Agent Ecosystem](#agent-ecosystem) | Equip an agent for a project and see what access it has. |
+| v0.21.0 | [Living Delivery](#living-delivery) | Review, ship and verify a change, with a way back. |
+| v0.22.0 | [Living Operations](#living-operations) | Trace a production problem to a change and check the remedy. |
+| v0.23.0 | [Personal Workspace](#personal-workspace) | Make the workspace a dependable everyday development environment. |
+| v1.0.0 | [Spatial Development Environment](#spatial-development-environment) | Complete the whole journey without losing context. |
 
-## Usage insights (v0.16.0)
+## Project Intelligence
 
-Follow a usage spike back to its project, task and model calls. See the [exploration and implementation plan](docs/usage-insights.md).
+Build on [Living Architecture](docs/living-architecture.md), [Living Workspace](docs/living-workspace.md) and Studio's existing search. Start with one question: **What would replacing our authentication provider affect?**
 
-## Living Studio (v0.15.0)
+- [ ] Give newcomers a map of entry points, services, ownership and tests, with links to the source.
+- [ ] Keep architectural knowledge current as code changes. Surface drift from reviewed boundaries and distinguish observed links from inferences.
+- [ ] Find related work by meaning across explicitly linked projects. Respect folder access and remove results when access is withdrawn.
+- [ ] Suggest important decisions for review. Connect each accepted decision to its rationale, alternatives, source revision and subsequent corrections.
+- [ ] Learn project conventions and engineering preferences from reviewed examples. Let developers inspect, correct and retire them.
+- [ ] Simulate a change on the map before writing files. Show affected callers, services, tests and decisions, including gaps in coverage.
+- [ ] Recognise recurring defects and link to previous fixes and their verification. Explain why a match was suggested.
+- [ ] Show the source and freshness of each result. Flag stale or contradictory evidence and offer a way to resolve it.
+- [ ] Select small, relevant excerpts for Muse. Show what will be sent, allow exclusions and measure token savings against equivalent completed tasks.
 
-Move from a task to its source, local preview and terminal. Bring selected project knowledge back to Muse in a focused draft. See the [implementation and acceptance plan](docs/living-studio.md).
+**Acceptance journey.** Link two repositories and leave a third outside the project. Explore the authentication change, follow a dependency to its source, correct a stale decision and inspect the draft. Reopen the project and repeat. The correction must persist, excluded material must stay out of search and the draft, and the simulation must leave working files unchanged.
 
-## Creative Workspace (v0.14.0)
+## Agent Ecosystem
 
-Compare visual alternatives and bring a reviewed asset into implementation and verification. See the [acceptance checklist](docs/creative-workspace.md).
+- [ ] Discover, install, update and remove Muse plugins and marketplaces. Preview the skills, hooks and tools they introduce.
+- [ ] Create and manage skills by user, project or plugin. Explain which version is active in a session and how conflicts are resolved.
+- [ ] Configure and monitor MCP servers, custom tools and integrations. Show unavailable capabilities and recovery actions.
+- [ ] Save agent specialisations, workflows and mission templates with project-specific capability profiles.
+- [ ] Review permissions and trust before activation. Detect conflicting settings edits and support revocation.
+- [ ] Share reviewed configurations without credentials. Show capability usage, outcomes and cost where reported.
 
-## Living Workspace (v0.13.0)
+**Acceptance journey.** Import a review template into one project, inspect its access, run it, disable a capability and verify that another project is unaffected. Keep Muse Code as the execution engine.
 
-Carry reviewed knowledge between sessions, coordinate independent projects and explore connected source on the map. See the [implementation plan and acceptance checklist](docs/living-workspace.md).
+## Living Delivery
 
-## Autonomous Missions (v0.12.0)
+Extend [selective staging](docs/staging.md), [review to delivery](docs/review-to-delivery.md), [PR follow-through](docs/pr-follow-through.md) and [parallel delivery](docs/parallel-delivery.md).
 
-Turn a project goal into a plan, choose how ready work starts and review results before delivery. Existing projects stay manual by default. See the [25-item checklist](docs/autonomous-missions.md).
+- [ ] Explore branches, commits and worktrees alongside owning tasks and agents. Create, switch, rename and delete branches with dirty-worktree safeguards.
+- [ ] Compare revisions and review changes inline. Link feedback to the exact revision and responsible task.
+- [ ] Guide merges and conflict resolution beyond PR base updates. Preserve local work and explain how to abort or recover.
+- [ ] Honour configured repository hooks and commit signing after reviewing execution and trust requirements. Report failures clearly.
+- [ ] Investigate CI failures from a task, inspect logs and verify the corrected revision.
+- [ ] Prepare semantic versions and changelogs, review artifacts and choose a deployment environment.
+- [ ] Approve consequential actions separately. Verify what was deployed, reconcile uncertain outcomes before retrying and rehearse rollback.
 
-## Continuous Intelligence (v0.11.0)
+**Acceptance journey.** Deliver two overlapping changes through a failed check, a conflict and a test deployment. Recover a lost acknowledgement without a duplicate push or deployment. Verify rollback against the previous release.
 
-Workspace insights uses local activity to surface possible regressions, affected files, overlapping work and completed dependencies. Choose which suggestion to investigate or dismiss.
+## Living Operations
 
-## Living Architecture (v0.10.0)
+- [ ] Connect explicitly selected monitoring sources with read-only access by default. Bound retention and redact sensitive data.
+- [ ] Place service health, errors, regressions and performance changes alongside deployment history.
+- [ ] Connect an incident to candidate changes, source, decisions and tasks. Show confidence and competing explanations.
+- [ ] Open an investigation mission and reproduce the failure locally with sanitised inputs.
+- [ ] Compare a proposed fix with rollback, verify recovery after release and carry reviewed lessons into project knowledge.
 
-Trace dependencies, review the impact of a change and select context for Muse. The [implementation checklist](docs/living-architecture.md) covers the ten workflows.
+**Acceptance journey.** Investigate a simulated production slowdown, reproduce it locally, verify the remedy and retain the evidence. Observation alone must never change production.
 
-## Project Mission (v0.6.0)
+## Personal Workspace
 
-Shipped in v0.6.0. Give a saved project a shared goal and a spatial plan, see which tasks are ready or need input, and rehearse committed changes together in a dedicated worktree. A separate Muse session reviews the tested diff, and findings go back to the tasks that own them. The [Project Mission checklist](docs/project-mission.md) tracks validation.
+- [ ] Add advanced navigation, refactoring and multi-file search and replace with reviewed edits.
+- [ ] Personalise shortcuts, commands, themes and accessibility preferences. Support keyboard-only use.
+- [ ] Save perspectives and workspace snapshots. Restore open work, selections and unsaved edits safely after interruption.
+- [ ] Support remote development environments with clear execution location and access boundaries.
+- [ ] Configure personal automations and securely transfer preferences without copying secrets.
+- [ ] Make offline behaviour predictable, simplify the interface across workflows and improve startup, CPU and memory use on large projects.
 
-## Explore alternatives
+**Acceptance journey.** Move between local and remote work, disconnect during a task, restart and recover the same context. Confirm outstanding approvals remain visible and commands are never silently repeated.
 
-Targeted for v0.7.0. Compare two approaches to one mission task from a shared Git baseline. Give each approach its own Muse session, compare the diff and the same check, then record which result to carry forward and why. See the [implementation plan and checklist](docs/explore-alternatives.md).
+## Spatial Development Environment
 
-The proposed items below are candidates for future releases. An item moves into the release-readiness checklist when scheduled, with its own acceptance criteria.
+Use one realistic project throughout the v1.0.0 acceptance trial.
 
-## Git delivery (after D1)
+- [ ] Understand an unfamiliar codebase, propose a substantial architectural change and coordinate agents across repositories.
+- [ ] Take over an edit, run and debug the application, compare previews and verify the fix.
+- [ ] Review, commit, deploy and confirm the intended revision is running.
+- [ ] Investigate an incident, recover and return later to reconstruct the decisions from retained evidence.
+- [ ] Validate installation, upgrades, signing, accessibility, security, crash recovery, data integrity and resource use on macOS, Windows and Linux. Track Windows Authenticode separately from updater signatures.
 
-Shipped in v0.2.0: in isolated task worktrees, stage and unstage whole files or individual hunks and commit exactly the staged content ([selective staging](docs/staging.md)). Commits never push automatically; hooks and commit signing are not run. Shipped in v0.3.0: [guided review to delivery](docs/review-to-delivery.md), with current validation, reviewed pushes and GitHub pull requests through the GitHub CLI, using the user's own credentials. Proposed:
+### Quality throughout
 
-- Show and switch branches, with clear warnings before anything changes the working tree.
-- Add broader branch merge and conflict workflows after the v0.5.0 PR base-update flow.
-- Respect repository hooks and commit signing where the user has set them up.
+Keep the constellation primary. Reveal detail through selection and zoom, reuse Studio and the inspector, and reserve interruptions for decisions or failures requiring action. Keep background activity quiet and local work bounded.
 
-## Pull request follow-through
+Repeat the same coding tasks against the same repository and Muse model. Record time to find work, intervene, verify and deliver, plus missed failures, recovery errors, repeat use, token use, startup, CPU and memory. Compare with the prior release. Review narrow windows, keyboard focus, light and dark themes, scrolling, footer spacing and error states on each supported platform.
 
-Shipped in v0.4.0: PR observations and feedback in the task inspector, with blocking review and check results in Attention. The [technical plan and checklist](docs/pr-follow-through.md) track acceptance.
+## Proposals awaiting a scheduling decision
 
-## Parallel delivery (v0.5.0)
+These ideas are preserved for review. They do not change the sequence above.
 
-Shipped in v0.5.0: task delivery cues, revision-bound task handoffs, file overlap between isolated worktrees, and reviewed PR base updates with conflict recovery. The [implementation checklist](docs/parallel-delivery.md) records the three-session acceptance workflow.
+| Proposal | Additional scope to evaluate |
+| --- | --- |
+| Living Changes | Spatial time travel through historical architecture, agents, decisions, checks and available previews. Explore a revision in isolation. Evaluate semantic diffs, review by agent or period, overlap prediction, stashing, selective recovery, rebase and cherry-pick alongside Living Delivery. |
+| Living Environments | Detect dependencies and runtime versions, manage tools, secrets and environment profiles, orchestrate containers and services, diagnose ports and reproduce isolated environments. Build on local launch controls in Living Runtime. |
+| Living Intelligence | The core scope belongs to Project Intelligence. Evaluate proactive suggestions and natural-language exploration against the cost of interruptions. |
+| Living Workspace 2.0 | Evaluate semantic zoom, focus mode, adaptive panels, unified search and transitions between the map, Studio and delivery alongside Personal Workspace. |
+| Release candidate | Evaluate a dedicated stabilisation release. Keep onboarding, documentation, independent review, publisher signing and performance testing in the v1.0.0 acceptance work regardless of numbering. |
 
-## Editing and terminal (after D2)
+Other candidates remain open: additional decision providers, a [Rust Muse adapter](docs/rust-sdk-assessment.md) subject to parity, dependency scheduling beyond [Autonomous Missions](docs/autonomous-missions.md), automatic acceptance of evidence with defined trust boundaries, and passphrase-protected backups and exports.
 
-Shipped today: open a session's folder or a changed file in the user's own editor; test commands run in a bounded, non-interactive runner. Proposed:
+## Shipped foundations
 
-- An embedded editor for quick changes without leaving Lascoria.
-- An interactive terminal tied to a session's folder, with the same process-tree cleanup as test commands. The current runner stays bounded and non-interactive.
+See the [changelog](CHANGELOG.md) for individual releases and fixes.
 
-## Muse capabilities management (D5)
+| Versions | Foundation |
+| --- | --- |
+| v0.2.0 to v0.5.0 | Selective staging, guided delivery, PR feedback, handoffs and conflict recovery. |
+| v0.6.0 to v0.7.0 | [Project Mission](docs/project-mission.md) and [Explore alternatives](docs/explore-alternatives.md). |
+| v0.8.0 to v0.9.0 | [Browser verification](docs/browser-verification.md), [computer use](docs/computer-use.md) and [reusable project checks](docs/browser-reproduction-roadmap.md). |
+| v0.10.0 to v0.12.0 | Living Architecture, Continuous Intelligence and Autonomous Missions. |
+| v0.13.0 to v0.15.0 | Living Workspace, [Creative Workspace](docs/creative-workspace.md) and [Living Studio](docs/living-studio.md), including the editor and interactive terminal. |
+| v0.16.0 to v0.18.0 | [Usage insights](docs/usage-insights.md), [Living Agents](docs/living-agents.md) and Living Runtime, including local Node.js tracing and debugging. |
 
-Shipped today: native skill discovery, selection and requested/observed attribution (R9, still incompletely validated). Proposed:
+## Roadmap decisions
 
-- Turn skills on or off for the user, a project or a plugin through Muse's native activation controls.
-- Browse, install and update plugins and marketplaces, and show which hooks and MCP servers they add.
-- Show and change Muse settings that affect sessions, with the same revision and conflict handling as the rest of Settings.
+Before changing a target, record the proposed change separately. When the project owner agrees, update the sequence and append a dated entry with the previous target, new target, reason and affected scope. Link the implementation checklist when work starts. Only mark features shipped after publication and link the evidence. Patch releases do not automatically move milestones.
 
-## Windows publisher signing
-
-- Add Authenticode publisher signing for the Windows app and installer, with secure key/service ownership and native validation. Current Windows installers are not publisher-signed; their updater artifacts are signed. Until signing ships, Smart App Control and managed policies that refuse unsigned apps can block installation.
-
-## Browser verification
-
-Connect a local preview check to the task and revision it verifies. Reuse Muse's approval flow in Attention and retain the observed result for review. See the [implementation plan and acceptance checklist](docs/browser-verification.md).
-
-## Show Muse and project checks (v0.8.1 and v0.9.0)
-
-Show Muse a browser problem and verify the fix with the same check. Promote proven checks to a project library, compare alternatives and verify the integrated changes. See the [implementation plan and running checklist](docs/browser-reproduction-roadmap.md).
-
-## Other candidates
-
-- A Rust-native Muse protocol adapter, only after it passes the parity gates in the [SDK assessment](docs/rust-sdk-assessment.md). The official SDK stays the production path until then.
-- A dependency-aware task scheduler and automatic evidence acceptance, once their meaning and trust boundaries are agreed.
-- Optional passphrase encryption for backups and exports (security finding F5).
+| Recorded | Decision and reason |
+| --- | --- |
+| 2026-12-25 | Reconciled the original v1.0.0 vision with shipped releases. Spatial Editor and Spatial Runtime became parts of Living Studio and Living Runtime. Creative Workspace, Usage Insights and Living Agents occupied earlier proposed slots. |
+| 2026-12-25 | Retained the sequence proposed before v0.18.0. Earlier Production Workspace and Continuous Delivery ideas span Living Delivery and Living Operations. Personal development and extensibility span Personal Workspace and Agent Ecosystem. |
+| 2026-12-25 | Kept the later alternative v0.19.0 to v0.25.0 sequence as proposals. It would have displaced Project Intelligence with Living Changes and dropped a dedicated operations milestone without an agreed change. |
