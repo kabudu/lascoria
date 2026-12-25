@@ -15,7 +15,7 @@ npm run desktop:dev
 
 Use disposable repositories and isolated Lascoria state for tests. Preserve existing sessions, pending questions and user work; never restart someone else's supervisor to test a build. Local CI uses controlled providers, not paid model accounts.
 
-Run focused checks while working, then validate the final reviewed revision:
+For documentation alone, follow the [focused checks](docs/RELEASE.md#local-validation) without building the app. For other changes, run full local CI on the final reviewed revision.
 
 ```sh
 ./scripts/ci-local.sh

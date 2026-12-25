@@ -2,7 +2,13 @@
 
 Lascoria source is public under the owner’s explicit approval on 21 October. The native validation workflow is enabled and has passed on macOS, Windows and Linux. Master protection requires the verified native check names, zero required approving reviews, resolved conversations and linear history; force pushes and deletions are disabled. Public source opening does not approve binary, release or website publication. Local and hosted evidence must name the exact revision and scope; running or absent checks are never reported as passing.
 
-Run the same entry point for each final reviewed increment:
+## Local validation
+
+For a documentation-only diff, review the entire change against the base branch. Run `node scripts/check-repository.js` and `git diff --check origin/master...HEAD`, check any changed anchors, examples and factual claims, and inspect rendering where layout changes. Before committing, also run `git diff --cached --check`. Record the scoped results in the PR. Skip the local application build and test suites.
+
+Use full local CI for any mixed change, executable input, generated application content, release preparation or publication, even when the input is Markdown. Hosted checks and branch protection still apply.
+
+Run full local CI on the final reviewed revision when required.
 
 ```sh
 ./scripts/ci-local.sh
