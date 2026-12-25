@@ -1,3 +1,4 @@
+import { reviewedImports } from './impactEvidence';
 import { literal, memoryContext } from './memoryContext';
 import { MemoryActivity } from './MemoryActivity';
 import type { Snapshot } from './ArchitectureHistory';
@@ -847,6 +848,7 @@ function Notebook({
                   rejected: editing.kind === 'Decision' ? editing.rejected : undefined,
                   confirmGlobal: confirm,
                   digest: nodes.find((n) => n.path === editing.path)?.digest,
+                  imports: reviewedImports(nodes.find((n) => n.path === editing.path)),
                 });
               }}
             >

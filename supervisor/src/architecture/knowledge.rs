@@ -234,6 +234,16 @@ pub(crate) fn knowledge(db: &Db, p: &Value) -> Result<Value> {
                         );
                         entry["path"] = json!(path);
                         entry["digest"] = json!(digest);
+                        if let Some(paths) = p.get("imports").and_then(Value::as_array) {
+                            ensure!(
+                                paths.len() <= 16
+                                    && paths.iter().all(|v| v
+                                        .as_str()
+                                        .is_some_and(|s| s.len() <= 240 && valid(s))),
+                                "Invalid reviewed imports"
+                            );
+                            entry["imports"] = json!(paths);
+                        }
                     }
                 }
                 if !p["expires"].is_null() {
@@ -389,6 +399,7 @@ pub(crate) fn knowledge(db: &Db, p: &Value) -> Result<Value> {
     } else if action != "read" {
         db.put("presentation", &key, &book)?;
     }
+    book["compareImports"] = json!(!disabled(&policy, "drift") && !disabled(&peer, "drift"));
     book["disabled"] = policy["disabled"].clone();
     book["settingsRevision"] = policy["revision"].clone();
     book["otherSettingsRevision"] = peer["revision"].clone();

@@ -234,9 +234,9 @@ type Evidence = {
   at: number;
   matches: string;
 };
-export function recoveries(commands: Json[], session: SessionRow, folder?: string): Evidence[] {
-  if (!available(session, folder)) return [];
+function scopedRuns(commands: Json[], session: SessionRow, folder?: string) {
   const groups = new Map<string, Json[]>();
+  if (!available(session, folder)) return groups;
   for (const c of commands.slice(0, 100)) {
     if (
       c.operation !== 'workspace/run' ||
@@ -256,6 +256,47 @@ export function recoveries(commands: Json[], session: SessionRow, folder?: strin
     group.push(c);
     groups.set(c.params.command, group);
   }
+  return groups;
+}
+
+// A changed snapshot and a passing run are evidence, not proof of the cause.
+export function relatedChecks(
+  commands: Json[],
+  session: SessionRow,
+  folder: string | undefined,
+  paths: string[],
+) {
+  const evidence = [];
+  for (const [command, runs] of scopedRuns(commands, session, folder)) {
+    const path = paths.find((p) => command.split(/[\s'"]+/).some((t) => t === p || t === './' + p));
+    if (!path) continue;
+    const latest = runs[0];
+    if (!comparable(latest) || latest.result.outcome !== 'failed') continue;
+    let start = latest.result.startedAtMillis;
+    for (let i = 1; i < runs.length - 1; i++) {
+      const pass = runs[i],
+        failure = runs[i + 1];
+      if (
+        !comparable(pass) ||
+        !Number.isSafeInteger(start) ||
+        !Number.isSafeInteger(pass.result.completedAtMillis) ||
+        pass.result.completedAtMillis > start
+      )
+        break;
+      start = pass.result.startedAtMillis;
+      if (pass.result.outcome !== 'passed') continue;
+      const previous = recoveries([pass, failure], session, folder)[0];
+      if (previous?.status === 'recovered') {
+        evidence.push({ id: latest.id, path, previous });
+        break;
+      }
+    }
+    if (evidence.length === 4) break;
+  }
+  return evidence;
+}
+export function recoveries(commands: Json[], session: SessionRow, folder?: string): Evidence[] {
+  const groups = scopedRuns(commands, session, folder);
   const result: Evidence[] = [];
   for (const [command, group] of groups) {
     const [latest, ...prior] = group;

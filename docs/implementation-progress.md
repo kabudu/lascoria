@@ -2,6 +2,10 @@
 
 Started 15 October 2026 from `2253fd4`; reconciled 4 November after v0.1.9. Scope, acceptance criteria and the current status summary are in [release readiness](release-readiness.md#status-summary-4-november). **Implemented** and **verified** are separate; whole release gates stay unchecked until every acceptance item has evidence. The source has been public since 21 October and versioned binaries since v0.1.2; a published release does not close an open gate. Dated sections below record the state on their date.
 
+## Project Intelligence, v0.19.0
+
+The [implementation and validation record](project-intelligence.md) covers linked folder scope, local search, import impact, reviewed decisions and conventions, recurring checks and draft selection. The controlled comparison measures input size. No live token savings are claimed.
+
 ## Living Runtime, v0.18.0
 
 The [runtime checklist](living-runtime.md) records the controlled checkout failure, correction and recheck, debugger, read-only data review and native QA. Windows testing exposed console wrapping that split trace records. The corrected supervisor passed a narrow terminal regression. The [reviewed change](https://github.com/kabudu/lascoria/pull/73) passed full local CI and all three hosted checks.

@@ -143,3 +143,54 @@ test('receipts cannot follow a removed folder or compare across project folders'
   session.projectContext.folders.shift();
   assert.deepEqual(insights({ sessions: [session], commands }), []);
 });
+
+import { relatedChecks } from '../ui/deriveInsights.ts';
+import { contextFor, reviewedImports } from '../ui/impactEvidence.ts';
+test('Project intelligence connects a recurring check only to a matching verified recovery', () => {
+  const paths = ['auth.test.ts'];
+  const command = 'node auth.test.ts';
+  const history = [
+    run(3, 'c', 'failed', command),
+    run(2, 'b', 'passed', command),
+    run(1, 'a', 'failed', command),
+  ];
+  const find = (rows) => relatedChecks(rows, sessions[0], undefined, paths);
+  assert.deepEqual(find(history)[0].previous.runs, [2, 1]);
+  assert.equal(find([history[0], { ...history[1], sessionId: 'b' }, history[2]]).length, 0);
+  assert.equal(find([history[0], history[1], run(1, 'b', 'failed', command)]).length, 0);
+  assert.equal(
+    find([history[0], history[1], { ...history[2], params: { command, folderId: 'other' } }])
+      .length,
+    0,
+  );
+  assert.equal(relatedChecks(history, sessions[0], undefined, ['other.test.ts']).length, 0);
+});
+test('Project intelligence bounds drafts by bytes and never includes other evidence or partial import sets', () => {
+  const hit = { id: 'a', kind: 'Source', path: 'a.ts', line: 1, note: 'selected' };
+  const draft = (note, prior = '') =>
+    contextFor(
+      [
+        {
+          hits: [
+            { ...hit, note },
+            { ...hit, id: 'b', note: 'excluded' },
+          ],
+        },
+      ],
+      [{ name: 'Example' }],
+      ['0:a'],
+      prior,
+      'Try this',
+    );
+  const first = draft(hit.note);
+  assert.match(first.content, /a.ts:1/);
+  assert.doesNotMatch(first.content, /excluded/);
+  assert.equal(draft(hit.note, first.content).content, '');
+  assert.equal(draft('あ'.repeat(1400)).fits, false);
+  assert.equal(draft(hit.note, 'x'.repeat(15999)).fits, false);
+  assert.equal(
+    reviewedImports({ links: Array.from({ length: 17 }, (_, i) => ({ path: String(i) })) }),
+    undefined,
+  );
+  assert.equal(reviewedImports({ links: [{ path: 'あ'.repeat(81) }] }), undefined);
+});

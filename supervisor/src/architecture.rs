@@ -14,6 +14,7 @@ use std::{
 use tokio::sync::Semaphore;
 
 mod history;
+pub(crate) mod intelligence;
 mod knowledge;
 mod studio_recall;
 pub(crate) use knowledge::knowledge;

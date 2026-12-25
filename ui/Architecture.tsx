@@ -1,3 +1,4 @@
+import { ProjectIntelligence } from './ProjectIntelligence';
 import { mapLabels, lenses, type Lens } from './mapLens';
 import type { Book } from './ProjectKnowledge';
 import { ImpactPreview, impact } from './ImpactPreview';
@@ -17,6 +18,7 @@ import { ArchitectureReferences } from './ArchitectureReferences';
 type Props = {
   studio?: (path: string, folder?: string, line?: number) => void;
   living?: boolean;
+  intelligence?: boolean;
   initialFolder?: string;
   editorError?: string;
   turn?: string;
@@ -28,7 +30,7 @@ type Props = {
   sessionName: (session: SessionRow) => string;
   isolate?: (prompt: string, folder?: string) => void;
   jump: (sessionId: string, folderId?: string, turnId?: string) => void;
-  delivery: (folderId?: string) => void;
+  delivery: (folderId?: string, checkIds?: string[], targetId?: string) => void;
   refreshOverlap: () => void;
   open: (path: string, folder?: string) => void;
   append: (text: string) => void;
@@ -76,6 +78,7 @@ export function Architecture(props: Props) {
 
 function MapView({
   studio,
+  intelligence,
   living,
   turn,
   session,
@@ -97,6 +100,7 @@ function MapView({
   const [pivot, focus] = useState('');
   const [lens, changeLens] = useState<Lens>('Dependencies');
   const [book, report] = useState<Book>();
+  const [exploring, explore] = useState(false);
   const [map, showMap] = useState(true);
   const [revision, refresh] = useState(0);
   const [busy, loading] = useState(false);
@@ -278,12 +282,29 @@ function MapView({
       )}
       <div className="arch-current" hidden={!!history || !!source}>
         <div className="arch-actions">
-          <button aria-pressed={map} onClick={() => showMap(true)}>
+          <button
+            aria-pressed={map && !exploring}
+            onClick={() => {
+              explore(false);
+              showMap(true);
+            }}
+          >
             Map
           </button>
-          <button aria-pressed={!map} onClick={() => showMap(false)}>
+          <button
+            aria-pressed={!map && !exploring}
+            onClick={() => {
+              explore(false);
+              showMap(false);
+            }}
+          >
             Files
           </button>
+          {intelligence && (
+            <button aria-pressed={exploring} onClick={() => explore(true)}>
+              Explore impact
+            </button>
+          )}
           <small>
             {nodes.length} tracked source {nodes.length === 1 ? 'file' : 'files'} ·{' '}
             {nodes.filter((n) => n.changed).length} changed{' '}
@@ -298,11 +319,45 @@ function MapView({
             {busy ? 'Refreshing…' : 'Refresh'}
           </button>
         </div>
+        {exploring && !history && !source && (
+          <ProjectIntelligence
+            key={session.generation}
+            {...{
+              sessions,
+              session,
+              commands,
+              overlaps,
+              sessionName,
+              folder,
+              draft,
+              append,
+              studio,
+              delivery,
+            }}
+            blocked={busy || error || needsScan}
+            read={inspect}
+            memory={() => {
+              explore(false);
+              changeLens('Knowledge');
+              requestAnimationFrame(() => {
+                const panel = document.querySelector<HTMLDetailsElement>(
+                  '.architecture .knowledge',
+                );
+                if (panel) {
+                  panel.open = true;
+                  panel.querySelector('summary')?.focus();
+                  panel.scrollIntoView({ block: 'center' });
+                }
+              });
+            }}
+          />
+        )}
+
         {error && <p role="alert">Refresh failed. Showing the previous scan.</p>}
         {partial && (
           <p role="status">Partial map. Some files or references could not be included.</p>
         )}
-        {!map && (
+        {!exploring && !map && (
           <input
             type="search"
             aria-label="Filter files"
@@ -311,7 +366,7 @@ function MapView({
             onChange={(e) => search(e.target.value)}
           />
         )}
-        <div className="arch-grid">
+        <div className="arch-grid" hidden={exploring}>
           {map ? (
             <ArchitectureMap
               labels={lens === 'Dependencies' ? undefined : labels}

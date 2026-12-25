@@ -113,7 +113,7 @@ fn references(root: &Path, map: &Value, query: &str, focus: &str) -> Result<Scan
     })
 }
 
-fn check_scope(db: &crate::db::Db, input: &Value) -> Result<Value> {
+pub(super) fn check_scope(db: &crate::db::Db, input: &Value) -> Result<Value> {
     let generation = input["generation"]
         .as_i64()
         .context("Refresh the session")?;

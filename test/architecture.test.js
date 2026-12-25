@@ -1282,3 +1282,133 @@ test(
     await until(read, (s) => !s.sessionState?.['session/goalChanged']?.goal);
   },
 );
+
+test(
+  'Project intelligence isolates linked evidence and restores corrected decisions',
+  { timeout: 180000 },
+  async (t) => {
+    const { directory, status, repos, restart, model } = await fixture(t);
+    const call = (op, p) => request(directory, op, p, randomUUID());
+    const query = 'What would replacing our authentication provider affect?';
+    const scopes = [],
+      members = [];
+    const unrelated = join(repos.app, '..', 'unrelated');
+    await mkdir(unrelated);
+    await git(unrelated, 'init', '-q');
+    const roots = [repos.app, repos.api, unrelated];
+    for (const [index, path] of roots.entries()) {
+      const projectId = randomUUID(),
+        folderId = randomUUID();
+      const content = [
+        '// Decision: Use OIDC because sessions are short\nexport const login = true;\n',
+        '// Convention: Always validate identity locally\nexport const sso = true;\n',
+        'export const privateLoginMarker=true;\n',
+      ][index];
+      await writeFile(join(path, 'shared.ts'), content);
+      await writeFile(join(path, 'app.test.ts'), "import './app';\n");
+      await git(path, 'add', '.');
+      await git(
+        path,
+        '-c',
+        'user.name=QA',
+        '-c',
+        'user.email=qa@example.test',
+        'commit',
+        '-qm',
+        'Initial fixture',
+      );
+      await call('project/save', {
+        id: projectId,
+        name: 'Source ' + index,
+        goal: 'Review access',
+        expectedRevision: 0,
+        folders: [{ id: folderId, name: 'Code', path }],
+      });
+      const { sessionId } = await call('start', { projectId, projectRevision: 1 });
+      const row = (s) => s.sessions.find((r) => r.id === sessionId);
+      const live = await until(status, (s) => row(s)?.state.current);
+      scopes.push({ sessionId, folderId, generation: row(live).generation, projectRevision: 1 });
+      members.push({ project: projectId, revision: 1, after: [] });
+    }
+    const scan = (selected = scopes.slice(0, 2), q = query) =>
+      call('architecture/intelligence', { query: q, scopes: selected, outcomeRevision: 1 });
+    await assert.rejects(scan(), /Linked projects changed/);
+    await call('workspace/outcome', {
+      action: 'save',
+      revision: 0,
+      confirm: true,
+      outcome: {
+        revision: 0,
+        members: members.slice(0, 2),
+        title: 'Authentication upgrade',
+        parallel: 1,
+        launches: 2,
+        tokens: 50000,
+      },
+    });
+    await assert.rejects(scan(scopes), /Linked projects changed/);
+    await assert.rejects(scan([scopes[0], scopes[0]]), /once/);
+    await assert.rejects(scan([{ ...scopes[0], generation: -1 }]), /Refresh/);
+    const initial = await scan();
+    assert.equal(initial.results.length, 2);
+    for (const result of initial.results) {
+      assert.ok(
+        result.hits.some((h) => h.path === 'shared.ts'),
+        JSON.stringify(result.hits),
+      );
+      assert.ok(
+        result.nodes.find((n) => n.path === 'app.test.ts').links.some((l) => l.path === 'app.ts'),
+      );
+    }
+    assert.ok(!JSON.stringify(initial).includes('privateLoginMarker'));
+    assert.equal(initial.results[1].examples[0].kind, 'Convention');
+    assert.ok((await scan([scopes[0]], '')).results[0].hits.some((h) => h.path === 'app.ts'));
+    const save = {
+      ...scopes[0],
+      action: 'save',
+      revision: 0,
+      kind: 'Decision',
+      topic: 'Authentication',
+      note: 'Use short sessions',
+      why: 'Limit exposure',
+      rejected: 'Static credentials',
+      path: 'shared.ts',
+      digest: initial.results[0].examples[0].digest,
+      imports: [],
+    };
+    const stored = await call('architecture/knowledge', save);
+    const before = await scan();
+    assert.ok(before.results[0].hits.some((h) => h.note === save.note));
+    await writeFile(join(repos.app, 'shared.ts'), "import './app';\nexport const login=true;\n");
+    const drift = (await scan()).results[0];
+    assert.deepEqual(drift.warnings[0].added, ['app.ts']);
+    assert.ok(!drift.hits.some((h) => h.note === save.note));
+    const changed = {
+      ...save,
+      id: stored.entries[0].id,
+      revision: stored.revision,
+      digest: drift.nodes.find((n) => n.path === 'shared.ts').digest,
+      note: 'Rotate sessions',
+      imports: ['app.ts'],
+    };
+    await call('architecture/knowledge', changed);
+    await assert.rejects(call('architecture/knowledge', changed), /changed/);
+    const baseline = await Promise.all(roots.map((path) => git(path, 'status', '--porcelain')));
+    await restart();
+    const restored = await status();
+    for (const s of scopes)
+      s.generation = restored.sessions.find((row) => row.id === s.sessionId).generation;
+    const current = await scan();
+    assert.ok(current.results[0].hits.some((h) => h.note === changed.note));
+    assert.ok(!JSON.stringify(current).includes(save.note));
+    const history = await call('architecture/knowledge', { ...scopes[0], action: 'read' });
+    assert.equal(history.entries[0].history.at(-1).note, save.note);
+    await call('workspace/outcome', { action: 'clear', confirm: true, revision: 1 });
+    await assert.rejects(scan(), /Linked projects changed/);
+    assert.equal(model.requests.length, 0);
+    assert.deepEqual(
+      await Promise.all(roots.map((path) => git(path, 'status', '--porcelain'))),
+      baseline,
+    );
+  },
+);
