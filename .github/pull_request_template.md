@@ -4,7 +4,7 @@
 
 ## Validation
 
-<!-- Record the reviewed revision, commands and results. Use ./scripts/ci-local.sh for final-head validation. -->
+<!-- Record the reviewed revision, commands and results. See docs/RELEASE.md for focused documentation checks or full local CI. -->
 
 <!-- For native changes, name the OS/architecture, build revision, outcome and any untested cases. -->
 
