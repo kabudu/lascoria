@@ -3956,6 +3956,7 @@ export function App() {
                   </div>
                   {session.specialist && (
                     <Access
+                      busy={busy}
                       key={session.id}
                       session={session}
                       archive={() => {

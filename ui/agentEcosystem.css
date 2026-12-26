@@ -126,6 +126,10 @@
     grid-template-columns: 1fr;
   }
 }
+.start-session-dialog > .dialog-heading,
+.start-session-dialog > .segmented {
+  flex-shrink: 0;
+}
 .start-session-dialog > .segmented {
   margin-bottom: 14px;
   align-self: flex-start;

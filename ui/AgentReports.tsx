@@ -348,7 +348,8 @@ export function AgentResults({ sessions, lib }: { sessions: SessionRow[]; lib: L
           durations = tasks?.filter((x) => Number.isFinite(x.duration)),
           retries = events?.filter((x) => x.kind === 'retry').length;
         const totals = list.flatMap((s) => tokenFacts(s.state).session ?? []),
-          costs = totals.flatMap((t) => t.costUsd ?? []);
+          tokens = totals.map((t) => t.totalTokens).filter(Number.isFinite),
+          costs = totals.flatMap((t) => t.costUsd ?? []).filter(Number.isFinite);
         const tools = new Set<string>();
         for (const s of list)
           for (const item of s.state.items ?? []) {
@@ -393,9 +394,9 @@ export function AgentResults({ sessions, lib }: { sessions: SessionRow[]; lib: L
               · {events?.length ? retries + ' observed retries' : 'Retries unavailable'}
             </p>
             <p>
-              {totals.length
-                ? totals.reduce((n, x) => n + x.totalTokens, 0).toLocaleString() +
-                  (totals.length < list.length ? ' tokens (partial)' : ' tokens')
+              {tokens.length
+                ? tokens.reduce((n, x) => n + x, 0).toLocaleString() +
+                  (tokens.length < list.length ? ' tokens (partial)' : ' tokens')
                 : 'Tokens unavailable'}{' '}
               ·{' '}
               {costs.length

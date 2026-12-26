@@ -193,7 +193,7 @@ async fn execute(db: &SharedDb, p: &Value, request: &str) -> Result<Value> {
         }
         "installAvailable" => {
             path = format!("{}@{}", id, name(p, "market")?);
-            args.extend(["install", &path]);
+            args.extend(["install", &path, "--scope", "user"]);
             let list = cli(managed, &["plugins", "list", "--available"]).await?;
             let entry = list["available"]
                 .as_array()

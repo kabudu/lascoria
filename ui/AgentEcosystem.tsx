@@ -644,6 +644,7 @@ export function AgentEcosystem({
                     disabled={!raw}
                     onClick={() => {
                       try {
+                        fail('');
                         check({
                           title: 'Import template?',
                           value: imported(raw, lib, destination),

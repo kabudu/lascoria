@@ -3449,7 +3449,9 @@ dialog.settings-dialog[open] {
   overflow-y: auto;
 }
 .settings-shell > nav {
-  padding: 8px;
+  padding: 8px 8px 20px;
+  scroll-padding-block: 8px 20px;
+  mask-image: linear-gradient(black calc(100% - 14px), transparent);
 }
 .settings-section {
   /* Reserve the complete keyboard focus outline inside this scrolling pane. */

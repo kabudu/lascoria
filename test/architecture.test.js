@@ -1605,6 +1605,7 @@ test(
   { timeout: 180000 },
   async (t) => {
     const { createServer } = await import('node:http');
+    let probing = true;
     const methods = [];
     const server = createServer(async (req, res) => {
       if (req.method !== 'POST') {
@@ -1639,6 +1640,11 @@ test(
                 ],
               }
             : {};
+      if (probing) {
+        res.writeHead(200, { 'Content-Type': 'Text/Event-Stream; charset=utf-8' });
+        res.end('data: ' + JSON.stringify({ jsonrpc: '2.0', id, result }));
+        return;
+      }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ jsonrpc: '2.0', id, result }));
     });
@@ -1655,6 +1661,7 @@ test(
     const tools = await call('agent/probe', { url, confirmed: true });
     assert.equal(tools.tools[0].name, 'read_example');
     assert.deepEqual(methods, ['initialize', 'notifications/initialized', 'tools/list']);
+    probing = false;
     methods.length = 0;
     const conn = { id: randomUUID(), name: 'Example', url, project: '' };
     const profile = {
@@ -1700,8 +1707,11 @@ test(
     await chat(2);
     assert.ok(methods.includes('tools/list'));
     assert.ok(JSON.stringify(model.requests.at(-1)).includes('read_example'));
-    await trust(false);
+    await call('resume', { sessionId });
     await chat(3);
+    assert.ok(JSON.stringify(model.requests.at(-1)).includes('read_example'));
+    await trust(false);
+    await chat(4);
     assert.ok(!JSON.stringify(model.requests.at(-1)).includes('read_example'));
     assert.equal(methods.includes('tools/call'), false);
   },

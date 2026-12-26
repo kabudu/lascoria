@@ -52,6 +52,7 @@ export function ProjectStart({
   /** T4: start with the lowest reasoning effort the model offers. */
   economical?: boolean;
 }) {
+  const [initialLaunch, setInitialLaunch] = useState(launch);
   const [projects, setProjects] = useState<Project[]>([]);
   const [project, setProject] = useState<Project>(fresh);
   const [saved, setSaved] = useState<Project | null>(null);
@@ -202,6 +203,7 @@ export function ProjectStart({
               const selected = projects.find((p) => p.id === e.target.value);
               const next = selected ?? fresh();
               setTask('');
+              setInitialLaunch(undefined);
               setProject(next);
               setSaved(selected ?? null);
               setError('');
@@ -440,7 +442,7 @@ export function ProjectStart({
       )}
       {ecosystem && permissionControls && (
         <AgentPicker
-          launch={launch}
+          launch={initialLaunch}
           sessions={sessions}
           key={project.id}
           project={project.id}

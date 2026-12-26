@@ -135,7 +135,9 @@ for (const width of [1440, 375, 820])
       },
     ];
     session.state.sessionState = {
-      'session/tokenUsage': { cumulative: { totalTokens: 5020, cost: { usd: 0.14 } } },
+      'session/tokenUsage': {
+        cumulative: { ...(width === 820 ? {} : { totalTokens: 5020 }), cost: { usd: 0.14 } },
+      },
     };
     await page.goto('/');
     await page.getByLabel('Workspace menu', { exact: true }).click();
@@ -147,6 +149,8 @@ for (const width of [1440, 375, 820])
     await expect(dialog.getByText(/Repeated retries/)).toBeVisible();
     await expect(dialog.getByText(/read · \/inspect/)).toBeVisible();
     await expect(dialog.getByText(/131 bytes/)).toBeVisible();
+    if (width === 820) await expect(dialog.getByText(/Tokens unavailable/)).toBeVisible();
+    await expect(dialog.getByText(/NaN/)).toHaveCount(0);
     await expect(dialog.getByText(/0.1400/)).toBeVisible();
     await checkEnd(dialog.locator('.settings-section'), 'results');
     await dialog.getByLabel('Agent library').selectOption({ label: 'Specialists' });
@@ -194,7 +198,12 @@ for (const width of [1440, 375, 820])
     const json = await dialog.getByLabel('Template JSON').inputValue();
     expect(json).not.toContain('LongName');
     expect(json).not.toContain('instructions');
+    await dialog.getByLabel('Template JSON').fill('{');
     await button('Review import').click();
+    await expect(dialog.getByText(/Check the template format/)).toBeVisible();
+    await dialog.getByLabel('Template JSON').fill(json);
+    await button('Review import').click();
+    await expect(dialog.getByText(/Check the template format/)).toHaveCount(0);
     await checkEnd(panel, 'import');
     await button('Confirm changes').click();
     expect(book.value.profiles).toHaveLength(4);

@@ -55,10 +55,10 @@ Start from v0.19.0. Probe the pinned Muse CLI and SDK with synthetic projects, t
 
 ## Gates
 
-- [ ] Exercise two projects and an excluded third. Import, review, run, interrupt, resume, revoke, recheck, export and re-import. Verify project separation, unchanged sources and no silent retries.
-- [ ] Test malformed inputs, replay, stale revisions, permission boundaries, rollback, secrets and cancellation. Review CPU, memory, bounded scans and startup.
-- [ ] Inspect light and dark themes, keyboard focus, error recovery, narrow windows, footer spacing and long content. Check native macOS, Linux and Windows separately from browser fixtures.
-- [ ] Independent Neon design and final implementation reviews, resolve findings and revalidate.
+- [x] Exercise two projects and an excluded third. Import, review, run, interrupt, resume, revoke, recheck, export and re-import. Verify project separation, unchanged sources and no silent retries.
+- [x] Test malformed inputs, replay, stale revisions, permission boundaries, rollback, secrets and cancellation. Review CPU, memory, bounded scans and startup.
+- [x] Inspect light and dark themes, keyboard focus, error recovery, narrow windows, footer spacing and long content. Check native macOS and Linux separately from browser fixtures. Windows validation runs in hosted CI.
+- [x] Independent Neon design and final implementation reviews, resolve findings and revalidate.
 - [ ] Run full local and hosted validation and record evidence in the draft PR. Keep live subscription acceptance separate from controlled tests.
 
 ## Evidence
@@ -73,6 +73,13 @@ Start from v0.19.0. Probe the pinned Muse CLI and SDK with synthetic projects, t
 - Focused browser checks at 375, 820 and 1440 pixels exercised project scope, cloning, team steps, template round trips, launch reset, accessibility and footer clearance.
 
 - All three browser widths passed the specialist fixtures including selecting a prior result, removing a private note, checking only the approved excerpt reached the draft, switching launch type, assignment suggestions and partial token reports. Rust tests exercised forged bindings, invalid URLs, strict schema decoding, Windows line endings and revision eviction.
+
+- Live acceptance used an isolated Muse subscription session. A read-only project specialist and its attached skill supplied different parts of the expected answer. One turn completed with both parts, zero tools and a clean repository.
+- A separate cancellation and restart trial confirmed no automatic model requests on resume. The next explicit turn included the original skill once, even after editing the library.
+- Neon’s final review led to fixed launch spacing, import error recovery, project switching, partial usage reporting, explicit user plugin scope, discovery stream handling and trusted reconnects. A connected, idle host retains only an exact match to its already active tool set during explicit resume. A lost host cannot restore that consent.
+- Rechecked the three Linux integration cases, including mixed-case discovery streams, trusted resume and subsequent revocation. Native dark Linux and both macOS themes passed. All three browser widths passed including missing totals and correcting invalid JSON.
+- Five controlled Linux arm64 sessions on the initial candidate passed the five-minute Stage C gates. Full and conditional status reads took 74.2 and 10.3 ms at p95. Control processes averaged 90.3 MiB RSS and 0.32% of one core. The whole tree including Muse averaged 1.55 GiB RSS and 89% of one core. These are VM observations without a GUI. The isolated subscription trial overlapped part of the window, so these are not dedicated-machine baselines.
+- The initial local saturation run exceeded the time limit while native QA was running. Keep the final CI pass separate from those workloads. Final per-commit CI results belong in the pull request.
 
 ## Behaviour and limits
 

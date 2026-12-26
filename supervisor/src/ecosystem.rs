@@ -324,6 +324,21 @@ pub fn save_binding(db: &Db, session: &str, settings: &Value) -> Result<()> {
         settings,
     )
 }
+pub fn connections_active(row: &Value) -> bool {
+    let (Some(granted), Some(active)) = (
+        row["specialist"]["servers"].as_array(),
+        row["state"]["agentServers"].as_array(),
+    ) else {
+        return false;
+    };
+    !granted.is_empty()
+        && active.len() == granted.len()
+        && granted.iter().all(|id| {
+            id.as_str()
+                .and_then(|s| Uuid::parse_str(s).ok())
+                .is_some_and(|id| active.contains(&json!(format!("agent_{}", id.simple()))))
+        })
+}
 pub fn wire(db: &Db, session: &str, op: &str, params: &mut Value) -> Result<bool> {
     let Some(map) = params.as_object_mut() else {
         return Ok(false);

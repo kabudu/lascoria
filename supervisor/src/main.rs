@@ -1470,6 +1470,11 @@ impl Actor {
             row["attempts"] = json!(0);
             self.save(&row)?;
             let session = session.to_owned();
+            // Preserve only an already active, complete grant on an idle, current host.
+            // Recovery from a lost host still requires explicit workspace consent.
+            if retain_workspace_trust && ecosystem::connections_active(&row) {
+                params["agentConnections"] = row["specialist"]["servers"].clone();
+            }
             let result = self
                 .recover(&session, Some((id, params)), retain_workspace_trust)
                 .await;

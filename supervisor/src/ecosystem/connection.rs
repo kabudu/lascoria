@@ -60,7 +60,11 @@ async fn exchange(
         .headers()
         .get("content-type")
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|s| s.starts_with("text/event-stream"));
+        .is_some_and(|s| {
+            s.split(';')
+                .next()
+                .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("text/event-stream"))
+        });
     let mut data = Vec::new();
     let mut offset = 0;
     let mut event = Vec::new();
@@ -93,6 +97,18 @@ async fn exchange(
         }
     }
     if stream {
+        // Some servers close after the final data line without an empty separator.
+        let tail = data[offset..]
+            .strip_suffix(b"\r")
+            .unwrap_or(&data[offset..]);
+        if let Some(payload) = tail.strip_prefix(b"data:") {
+            event.extend_from_slice(payload);
+        }
+        if let Ok(v) = serde_json::from_slice::<Value>(&event)
+            && v["id"] == body["id"]
+        {
+            return Ok((v, sid));
+        }
         bail!("Server closed the discovery stream")
     }
     let answer: Value = serde_json::from_slice(&data).context("Expected an MCP response")?;

@@ -312,11 +312,13 @@ export function AgentPicker({
   );
 }
 export function Access({
+  busy,
   session,
   archive,
   trust,
 }: {
   session: SessionRow;
+  busy: boolean;
   archive: () => void;
   trust: () => void;
 }) {
@@ -367,6 +369,7 @@ export function Access({
                   </small>
                   <button
                     disabled={
+                      busy ||
                       session.lifecycle !== 'connected' ||
                       !!session.state.activeTurnId ||
                       (!session.state.relayWorkspaceTrusted &&
@@ -385,7 +388,9 @@ export function Access({
               Editing a specialist changes future sessions. Archive this one to stop it and end its
               access.
             </small>
-            <button onClick={archive}>End access and archive…</button>
+            <button disabled={busy} onClick={archive}>
+              End access and archive…
+            </button>
           </>
         )}
       </div>
