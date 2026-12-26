@@ -19,6 +19,11 @@ export const SETTINGS_GROUPS = [
   {
     name: 'Muse',
     sections: [
+      [
+        'ecosystem',
+        'Agents & integrations',
+        'specialist team workflow profile mcp connection skills plugins catalog',
+      ],
       ['usage', 'Account & usage', 'subscription allowance weekly window toolbar plan'],
       [
         'efficiency',

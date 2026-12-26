@@ -135,6 +135,7 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
   let permissionRefreshPending = false;
   let lastPermissionProbe;
   let shutdown;
+  let agentServers = [];
   let modelRoute;
   let skillsRevision = 0;
   let browserControl;
@@ -305,6 +306,7 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
       ),
       current: !stale && !opening && !!fold?.current,
       relayWorkspaceTrusted: trustWorkspace,
+      agentServers,
       sessionState: Object.fromEntries(
         (fold?.sessionState.families() ?? []).map((family) => [
           family,
@@ -638,6 +640,12 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
               },
             }
           : {};
+      if (trustWorkspace && Object.keys(params.agentConfig?.servers ?? {}).length) {
+        if (!relayConfig.config)
+          throw new ValidationError('Muse does not support session connections');
+        Object.assign(relayConfig.config.mcpServers, params.agentConfig.servers);
+        agentServers = Object.keys(params.agentConfig.servers);
+      }
       const result = await runtime.command(
         operation === 'start' ? 'session/start' : 'session/resume',
         operation === 'start'
@@ -852,6 +860,10 @@ export async function createSession(send, onDeath, trustWorkspace = false, compu
             'Apply Project folder changes with a plain task, then use the shortcut',
           );
         wire.input = [{ type: 'text', text: params.projectNote }, ...input];
+        wire.displayText ??= params.text;
+      }
+      if (operation === 'turn' && params.agentInstructions) {
+        wire.input = [{ type: 'text', text: params.agentInstructions + '\n\n' }, ...wire.input];
         wire.displayText ??= params.text;
       }
       if (operation === 'steer') {

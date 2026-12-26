@@ -1,6 +1,6 @@
 import { tokenFacts } from './model';
 
-const n = (value: number) => value.toLocaleString();
+const n = (value: number) => (Number.isFinite(value) ? value.toLocaleString() : 'Not reported');
 
 /** Model-call facts, separate from the subscription allowance in Account & usage. */
 export function TokenUse({

@@ -1469,3 +1469,330 @@ test(
     );
   },
 );
+
+test(
+  'Agent ecosystem binds selected instructions once and isolates grants',
+  { timeout: 180000 },
+  async (t) => {
+    const { directory, model, status, repos } = await fixture(t);
+    const call = (op, p, id = randomUUID()) => request(directory, op, p, id);
+    const library = (p, id) => call('agent/library', p, id);
+    assert.ok((await status()).features.includes('agentEcosystem'));
+    const projects = [];
+    for (const name of ['App', 'API', 'Excluded']) {
+      projects.push(
+        await call('project/save', {
+          id: randomUUID(),
+          name,
+          expectedRevision: 0,
+          folders: [{ id: randomUUID(), name, path: name === 'API' ? repos.api : repos.app }],
+        }),
+      );
+    }
+    const project = projects[0].id;
+    const skill = {
+      id: randomUUID(),
+      project,
+      name: 'Triage',
+      text: 'Inspect the signature SAMPLE_TRIAGE.',
+    };
+    const p = {
+      id: randomUUID(),
+      project,
+      name: 'Reviewer',
+      permission: ':read-only',
+      instructions: 'Start with SAMPLE_REVIEW.',
+      model: 'stage-a-fixture',
+      effort: 'medium',
+      skills: [skill.id],
+      servers: [],
+    };
+    const team = {
+      id: randomUUID(),
+      name: 'Pair',
+      project,
+      goal: 'Review changes',
+      criteria: 'One example',
+      steps: [{ profile: p.id, task: 'Verify' }],
+    };
+    const value = { profiles: [p], skills: [skill], servers: [], teams: [team] };
+    const save = { action: 'save', revision: 0, confirmed: true, value };
+    await assert.rejects(library({ ...save, confirmed: false }));
+    await assert.rejects(
+      library({ ...save, value: { ...value, profiles: [{ ...p, project: '' }] } }),
+      /unavailable skill/,
+    );
+    await assert.rejects(
+      library({
+        ...save,
+        value: {
+          ...value,
+          servers: [
+            { id: randomUUID(), project, name: 'Bad', url: 'https:\/\/example.test/?test=1' },
+          ],
+        },
+      }),
+      /HTTPS/,
+    );
+    const result = await library(save, 'agent-library-1');
+    assert.equal(result.revision, 1);
+    assert.deepEqual(await library(save, 'agent-library-1'), result);
+    await assert.rejects(library(save), /changed/);
+    const params = {
+      projectId: project,
+      projectRevision: 1,
+      modelId: p.model,
+      permissionProfile: p.permission,
+      specialist: { id: p.id, revision: 1, confirmed: true, team: team.id, step: 0 },
+    };
+    for (const x of projects.slice(1))
+      await assert.rejects(call('start', { ...params, projectId: x.id }), /not available/);
+    await assert.rejects(
+      call('start', {
+        ...params,
+        permissionProfile: ':unrestricted',
+        permissionProfileConfirmed: true,
+      }),
+      /permission/,
+    );
+    const started = await call('start', params, 'reviewer-1');
+    assert.equal(started.status, 'applied', JSON.stringify(started));
+    const sessionId = started.sessionId;
+    const current = (s) => s.sessions.find((x) => x.id === sessionId);
+    assert.equal(current(await status()).specialist.assignment.team, team.id);
+    assert.equal(current(await status()).state.modelRoute.modelId, p.model);
+    assert.equal(current(await status()).effortPreset.preset, 'specialist');
+    const revised = await library({
+      ...save,
+      revision: 1,
+      value: { ...value, profiles: [{ ...p, instructions: 'New version' }] },
+    });
+    assert.equal(revised.history[0].value.profiles[0].instructions, p.instructions);
+    await assert.rejects(call('start', params), /current specialist/);
+    const before = model.requests.length;
+    await call('turn', { sessionId, text: 'Check the file' });
+    await until(status, (s) => current(s)?.state.turns.at(-1)?.terminal === 'completed');
+    const observed = JSON.stringify(model.requests.slice(before));
+    assert.ok(observed.includes('SAMPLE_REVIEW') && observed.includes('SAMPLE_TRIAGE'));
+    assert.equal(current(await status()).specialistBriefed, true);
+    const other = await call('start', { projectId: projects[1].id, projectRevision: 1 });
+    const second = other.sessionId;
+    assert.equal(other.status, 'applied');
+    assert.equal((await status()).sessions.find((x) => x.id === second).specialist, undefined);
+    const cursor = model.requests.length;
+    await call('turn', { sessionId: second, text: 'Inspect shared.ts' });
+    await until(
+      status,
+      (s) => s.sessions.find((x) => x.id === second)?.state.turns.at(-1)?.terminal === 'completed',
+    );
+    assert.doesNotMatch(
+      JSON.stringify(model.requests.slice(cursor)),
+      /SAMPLE_REVIEW|SAMPLE_TRIAGE/,
+    );
+    const restored = await library({ ...save, revision: 2, value: revised.history[0].value });
+    assert.equal(restored.revision, 3);
+    assert.deepEqual(restored.value, value);
+    assert.equal(await git(repos.api, 'status', '--porcelain'), '');
+    assert.equal(await git(repos.app, 'status', '--porcelain'), '');
+    await call('session/archive', { sessionId });
+    assert.equal(current(await status()).lifecycle, 'archived');
+    await assert.rejects(call('resume', { sessionId }));
+    assert.equal((await status()).sessions.find((x) => x.id === second).lifecycle, 'connected');
+  },
+);
+test(
+  'Specialist connections require trust and only contact the approved server',
+  { timeout: 180000 },
+  async (t) => {
+    const { createServer } = await import('node:http');
+    const methods = [];
+    const server = createServer(async (req, res) => {
+      if (req.method !== 'POST') {
+        res.writeHead(405);
+        res.end();
+        return;
+      }
+      let text = '';
+      for await (const chunk of req) text += chunk;
+      const { method, id, params } = JSON.parse(text);
+      methods.push(method);
+      if (!id && id !== 0) {
+        res.writeHead(202);
+        res.end();
+        return;
+      }
+      const result =
+        method === 'initialize'
+          ? {
+              protocolVersion: params.protocolVersion,
+              serverInfo: { name: 'Example', version: '1' },
+              capabilities: { tools: {} },
+            }
+          : method === 'tools/list'
+            ? {
+                tools: [
+                  {
+                    name: 'read_example',
+                    description: 'Read the fixture',
+                    inputSchema: { type: 'object', properties: {} },
+                  },
+                ],
+              }
+            : {};
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ jsonrpc: '2.0', id, result }));
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    t.after(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+    const url = 'http://127.0.0.1:' + server.address().port + '/mcp';
+    const { directory, status, repos, model } = await fixture(t);
+    const call = (op, p) => request(directory, op, p, randomUUID());
+    await assert.rejects(call('agent/probe', { url }), /Confirm/);
+    assert.equal(methods.length, 0);
+    const tools = await call('agent/probe', { url, confirmed: true });
+    assert.equal(tools.tools[0].name, 'read_example');
+    assert.deepEqual(methods, ['initialize', 'notifications/initialized', 'tools/list']);
+    methods.length = 0;
+    const conn = { id: randomUUID(), name: 'Example', url, project: '' };
+    const profile = {
+      id: randomUUID(),
+      name: 'Reviewer',
+      permission: ':ask-me',
+      project: '',
+      instructions: 'Review one example.',
+      model: '',
+      effort: '',
+      skills: [],
+      servers: [conn.id],
+    };
+    await call('agent/library', {
+      action: 'save',
+      revision: 0,
+      confirmed: true,
+      value: { profiles: [profile], servers: [conn], skills: [], teams: [] },
+    });
+    const { sessionId } = await call('start', {
+      workspace: repos.app,
+      permissionProfile: profile.permission,
+      specialist: { id: profile.id, revision: 1, confirmed: true },
+    });
+    const find = (s) => s.sessions.find((r) => r.id === sessionId);
+    const chat = async (n) => {
+      await call('turn', { sessionId, text: 'Review ' + n });
+      await until(
+        status,
+        (s) => find(s).state.turns.filter((t) => t.terminal === 'completed').length === n,
+      );
+    };
+    await chat(1);
+    assert.equal(methods.length, 0);
+    const trust = (trusted) =>
+      call('relay/workspaceTrust', {
+        sessionId,
+        workspace: repos.app,
+        trusted,
+        ...(trusted ? { agentConnections: [conn.id] } : {}),
+      });
+    await trust(true);
+    await chat(2);
+    assert.ok(methods.includes('tools/list'));
+    assert.ok(JSON.stringify(model.requests.at(-1)).includes('read_example'));
+    await trust(false);
+    await chat(3);
+    assert.ok(!JSON.stringify(model.requests.at(-1)).includes('read_example'));
+    assert.equal(methods.includes('tools/call'), false);
+  },
+);
+test(
+  'Review plugin content and lifecycle in an isolated Muse user catalog',
+  { timeout: 180000 },
+  async (t) => {
+    const { directory, repos } = await fixture(t);
+    const call = (action, params = {}) =>
+      request(directory, 'agent/catalog', { action, ...params }, randomUUID());
+    const apply = async (action, params) => {
+      const review = await call(action, params);
+      assert.ok(review.review);
+      assert.equal((await call(action, { ...params, confirm: review.review })).applied, true);
+    };
+    const path = join(repos.app, 'plug');
+    const name = 'example';
+    await mkdir(join(path, '.muse-plugin'), { recursive: true });
+    await mkdir(join(path, 'skills', 'fixture'), { recursive: true });
+    const skill = join(path, 'skills', 'fixture', 'SKILL.md');
+    const content = '---\nname: fixture\ndescription: QA fixture\n---\nOnly reply HELLO.\n';
+    await writeFile(skill, content);
+    await writeFile(
+      join(path, '.muse-plugin', 'plugin.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        id: name,
+        name,
+        version: '1.0.0',
+        description: 'Example',
+        compat: { manifestDir: '.muse-plugin' },
+        capabilities: { skills: [{ path: './skills/fixture/SKILL.md', id: 'fixture' }] },
+      }),
+    );
+    const review = await call('install', { path, name });
+    assert.ok(review.capabilities.includes('skills: fixture'));
+    await writeFile(skill, content + 'Changed');
+    await assert.rejects(call('install', { path, name, confirm: review.review }), /changed/);
+    await writeFile(skill, content);
+    assert.ok(!(await call('plugins')).items.some((x) => x.id === name));
+    await apply('install', { path, name });
+    assert.ok((await call('plugins')).items.find((x) => x.id === name).enabled);
+    const installed = (await call('skills')).items.find((x) => x.name === 'plugin:example:fixture');
+    assert.equal(installed.scope, 'plugin');
+    await apply('skillManual', { name: installed.name, scope: installed.scope });
+    await apply('skillOn', { name: installed.name, scope: installed.scope });
+    await apply('disable', { name });
+    assert.ok(!(await call('plugins')).items.find((x) => x.id === name).enabled);
+    await apply('enable', { name });
+    await apply('update', { name });
+    const { stdout } = await exec(
+      process.env.MUSE_BIN || 'muse',
+      ['plugins', 'inspect', name, '--json'],
+      {
+        cwd: repos.app,
+        env: {
+          ...process.env,
+          XDG_DATA_HOME: join(directory, '..', 'data'),
+          XDG_CONFIG_HOME: join(directory, '..', 'config'),
+        },
+      },
+    );
+    const digest = JSON.parse(stdout).record.package_sha256;
+    await apply('remove', { name });
+    const market = join(repos.app, 'market.json');
+    await writeFile(
+      market,
+      JSON.stringify({
+        schemaVersion: 1,
+        name: 'demo',
+        source: 'local',
+        plugins: [
+          {
+            name,
+            version: '1.0.0',
+            description: 'Example',
+            availability: { status: 'available' },
+            install: { transport: 'local-path', source: './plug' },
+            integrity: { digest },
+          },
+        ],
+      }),
+    );
+    await apply('marketAdd', { name: 'demo', path: market });
+    await apply('marketUpdate', { name: 'demo' });
+    assert.ok((await call('marketplaces')).items.find((x) => x.name === 'demo'));
+    const available = (await call('available')).items.find((x) => x.name === name);
+    assert.equal(available.scope, 'demo');
+    await apply('installAvailable', { market: 'demo', name });
+    await apply('remove', { name });
+    await apply('marketRemove', { name: 'demo' });
+  },
+);

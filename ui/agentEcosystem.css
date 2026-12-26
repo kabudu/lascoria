@@ -1,0 +1,159 @@
+.equip,
+.equip-preview,
+.equip-row > div:first-child {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.equip {
+  container-type: inline-size;
+}
+.settings-heading + .equip,
+.equip-access > .equip {
+  padding: 10px 0 24px;
+}
+.equip :is(p, small, strong, summary, label) {
+  margin: 0;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+.equip small {
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+.equip label:not(.toggle-switch) {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: 0.88rem;
+}
+.equip :is(input:not([type='checkbox']), textarea, select) {
+  margin: 0;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 40px;
+  font-size: 0.9rem;
+}
+.equip select {
+  padding-inline-end: 34px;
+  text-overflow: ellipsis;
+}
+.equip textarea {
+  min-height: 88px;
+  resize: vertical;
+  line-height: 1.5;
+}
+.equip-preview {
+  background: var(--raised);
+  border-radius: 12px;
+  padding: 15px;
+  gap: 8px;
+  font-size: 0.9rem;
+}
+.equip-preview :is(input:not([type='checkbox']), select, textarea, button:not(.primary)) {
+  background: var(--panel);
+}
+.equip-actions,
+.equip-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.equip-row {
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  padding-block: 12px 4px;
+}
+.equip-row > div:first-child {
+  gap: 3px;
+  flex: 1 1 155px;
+}
+.equip button {
+  margin: 0;
+  min-height: 36px;
+  font-size: 0.86rem;
+  line-height: 1.4;
+  padding: 7px 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  justify-self: start;
+}
+.equip-nav {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.equip .equip-nav select {
+  flex: 1 1 152px;
+  width: auto;
+}
+.equip .equip-nav button {
+  min-height: 40px;
+}
+.equip input[type='range'] {
+  accent-color: var(--accent);
+}
+.equip-access {
+  margin: 12px 18px;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+.equip details > .equip {
+  padding: 10px 3px;
+}
+.equip summary {
+  cursor: pointer;
+  color: var(--accent);
+  padding-block: 5px;
+}
+.equip [role='alert'] {
+  color: var(--error);
+}
+.equip-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+@container (max-width:370px) {
+  .equip-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.start-session-dialog > .segmented {
+  margin-bottom: 14px;
+  align-self: flex-start;
+}
+.start-session-fields:has(.equip) {
+  mask-image: linear-gradient(transparent, black 8px, black calc(100% - 8px), transparent);
+  padding-block: 12px 24px;
+}
+.start-session-fields > .equip {
+  margin: 18px 0;
+}
+.start-session-dialog .start-session-actions {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  margin-top: 4px;
+}
+.equip-row details[open] {
+  flex-basis: 100%;
+}
+.equip-row .equip-actions:has(details[open]) {
+  width: 100%;
+}
+.equip :is(details, summary) {
+  min-width: 0;
+  max-width: 100%;
+}
+.equip progress {
+  accent-color: var(--accent);
+  width: 100%;
+  height: 7px;
+}

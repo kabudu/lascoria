@@ -1,6 +1,7 @@
+import { AgentPicker, type Launch, type Choice } from './AgentPicker';
 import { useEffect, useRef, useState } from 'react';
 import { request } from './api';
-import type { Json } from './types';
+import type { SessionRow, Json } from './types';
 import { PermissionProfileField } from './Permissions';
 import { FolderPath } from './FolderPath';
 import { InitialModelOptions } from './SessionSettings';
@@ -22,6 +23,9 @@ const fresh = (): Project => ({
 });
 
 export function ProjectStart({
+  launch,
+  sessions = [],
+  ecosystem,
   started,
   disabled,
   economical,
@@ -32,6 +36,9 @@ export function ProjectStart({
   permissionControls,
   defaultPermissionProfile = ':ask-me',
 }: {
+  launch?: Launch;
+  sessions?: SessionRow[];
+  ecosystem?: boolean;
   started: (id: string) => void;
   permissionControls?: boolean;
   defaultPermissionProfile?: string;
@@ -52,10 +59,17 @@ export function ProjectStart({
   const [picking, setPicking] = useState(false);
   const [error, setError] = useState('');
   const [task, setTask] = useState('');
+  const [specialist, pick] = useState<Choice>();
   const [model, setModel] = useState('');
   const [isolated, setIsolated] = useState(false);
   const [permissionProfile, setPermissionProfile] = useState(defaultPermissionProfile);
   const [permissionConfirmed, setPermissionConfirmed] = useState(false);
+  useEffect(() => {
+    pick(undefined);
+    setPermissionConfirmed(false);
+    setPermissionProfile(defaultPermissionProfile);
+    setModel('');
+  }, [project.id]);
   const unrestricted = permissionControls && permissionProfile === ':unrestricted';
   const [attempt, setAttempt] = useState<{ operation: string; params: Json; id: string } | null>(
     null,
@@ -65,7 +79,14 @@ export function ProjectStart({
     mounted.current = true;
     void request('project/list')
       .then((r) => {
-        if (mounted.current) setProjects(r.projects);
+        if (mounted.current) {
+          setProjects(r.projects);
+          const selected = r.projects.find((x: Project) => x.id === launch?.project);
+          if (selected) {
+            setProject(selected);
+            setSaved(selected);
+          }
+        }
       })
       .catch((e) => {
         if (mounted.current) setError(String(e));
@@ -180,6 +201,7 @@ export function ProjectStart({
             onChange={(e) => {
               const selected = projects.find((p) => p.id === e.target.value);
               const next = selected ?? fresh();
+              setTask('');
               setProject(next);
               setSaved(selected ?? null);
               setError('');
@@ -416,14 +438,38 @@ export function ProjectStart({
       ) : (
         <p className="muted">Project sessions work in these existing folders.</p>
       )}
-      <label>
-        Project model
-        <select value={model} disabled={locked} onChange={(e) => setModel(e.target.value)}>
-          <InitialModelOptions />
-        </select>
-      </label>
-      {permissionControls && (
+      {ecosystem && permissionControls && (
+        <AgentPicker
+          launch={launch}
+          sessions={sessions}
+          key={project.id}
+          project={project.id}
+          disabled={locked}
+          task={task}
+          draft={(v) => setTask((s) => [s, v].filter(Boolean).join('\n\n'))}
+          select={(c, p) => {
+            pick(c);
+            setModel(p?.model ?? '');
+            setPermissionProfile(p?.permission ?? defaultPermissionProfile);
+            setPermissionConfirmed(false);
+          }}
+        />
+      )}
+      {!specialist && (
+        <label>
+          Project model
+          <select
+            value={model}
+            disabled={locked || !!specialist}
+            onChange={(e) => setModel(e.target.value)}
+          >
+            <InitialModelOptions />
+          </select>
+        </label>
+      )}
+      {permissionControls && (!specialist || unrestricted) && (
         <PermissionProfileField
+          fixed={!!specialist}
           value={permissionProfile}
           onChange={(profile) => {
             setPermissionProfile(profile);
@@ -487,6 +533,7 @@ export function ProjectStart({
           }
           onClick={() =>
             void run('start', {
+              ...(specialist ? { specialist } : {}),
               projectId: saved!.id,
               projectRevision: saved!.revision,
               name: saved!.name,

@@ -570,6 +570,8 @@ pub fn apply_pending_restore(root: &Path, database: &Path) -> Result<Option<Valu
             restored.put("presentation", POLICY, &pending["policy"])?;
         }
         let outcome = json!({"status":"restored","backupId":pending["backupId"],"safetyBackupId":pending["safetyBackupId"],"atMillis":now_ms() as u64});
+        // Restore definitions and transcripts, never a previously granted specialist binding.
+        restored.0.execute_batch("UPDATE sessions SET value=json_set(value,'$.lifecycle','archived') WHERE json_type(value,'$.specialist')='object'; DELETE FROM presentation WHERE id LIKE 'agent-binding:%';")?;
         restored.put("presentation", LAST_RESTORE, &outcome)?;
         drop(restored);
         fs::remove_file(root.join(PENDING))?;
@@ -831,6 +833,7 @@ pub fn remove_archived(
             [format!("creative:{id}:"), format!("creative-run:{id}:")],
         )?;
         for key in [
+            format!("agent-binding:{id}"),
             format!("draft:{id}"),
             format!("session-name:{id}"),
             format!("architecture-session:{id}"),

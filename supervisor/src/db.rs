@@ -437,6 +437,9 @@ impl Db {
                 "json_extract(value,'$.sessionId')=?1 AND json_extract(value,'$.commandId') IN (SELECT value FROM json_each(?2))",
                 &[&id, &applied.as_str()],
             )? {
+                if command["specialistBrief"]==true{
+                    self.0.execute("UPDATE sessions SET value=json_set(value,'$.specialistBriefed',json('true')) WHERE id=?1",[id])?;
+                }
                 command["status"] = json!("applied");
                 self.put("commands", command["id"].as_str().unwrap(), &command)?;
             }
