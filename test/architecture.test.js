@@ -28,9 +28,9 @@ import { provider } from '../testing/provider.js';
 const exec = promisify(execFile);
 const git = async (cwd, ...args) => (await exec('git', args, { cwd })).stdout.trim();
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(fn, predicate) {
+async function until(fn, predicate, attempts = 200) {
   let value;
-  for (let i = 0; i < 200; i++) {
+  for (let i = 0; i < attempts; i++) {
     try {
       value = await fn();
       if (predicate(value)) return value;
@@ -1280,5 +1280,192 @@ test(
     const edited = await until(goal, (g) => g?.objective === 'Review the app');
     await control('goal/clear', { expected: edited.updatedAtMs });
     await until(read, (s) => !s.sessionState?.['session/goalChanged']?.goal);
+  },
+);
+
+test(
+  'Project intelligence isolates linked evidence and restores corrected decisions',
+  { timeout: 180000 },
+  async (t) => {
+    const { directory, status, repos, restart, model } = await fixture(t);
+    const call = (op, p) => request(directory, op, p, randomUUID());
+    const query = 'What would replacing our authentication provider affect?';
+    const scopes = [],
+      members = [];
+    const unrelated = join(repos.app, '..', 'unrelated');
+    await mkdir(unrelated);
+    await git(unrelated, 'init', '-q');
+    const roots = [repos.app, repos.api, unrelated];
+    for (const [index, path] of roots.entries()) {
+      const projectId = randomUUID(),
+        folderId = randomUUID();
+      const content = [
+        '// Decision: Use OIDC because sessions are short\nexport const login = true;\n',
+        '// Convention: Always validate identity locally\nexport const sso = true;\n',
+        'export const privateLoginMarker=true;\n',
+      ][index];
+      await writeFile(join(path, 'shared.ts'), content);
+      await writeFile(join(path, 'app.test.ts'), "import './app';\n");
+      await git(path, 'add', '.');
+      await git(
+        path,
+        '-c',
+        'user.name=QA',
+        '-c',
+        'user.email=qa@example.test',
+        'commit',
+        '-qm',
+        'Initial fixture',
+      );
+      await call('project/save', {
+        id: projectId,
+        name: 'Source ' + index,
+        goal: 'Review access',
+        expectedRevision: 0,
+        folders: [{ id: folderId, name: 'Code', path }],
+      });
+      const { sessionId } = await call('start', { projectId, projectRevision: 1 });
+      const row = (s) => s.sessions.find((r) => r.id === sessionId);
+      const live = await until(status, (s) => row(s)?.state.current);
+      scopes.push({ sessionId, folderId, generation: row(live).generation, projectRevision: 1 });
+      members.push({ project: projectId, revision: 1, after: [] });
+    }
+    // Empty sessions can be omitted from Muse history. Give the two linked
+    // sessions durable turns through the controlled provider before exploring.
+    for (const { sessionId } of scopes.slice(0, 2)) {
+      const seed = await call('turn', { sessionId, text: 'Inspect app.ts' });
+      assert.ok(['applied', 'accepted'].includes(seed.status));
+      await until(
+        status,
+        (s) =>
+          s.sessions.find((r) => r.id === sessionId)?.state.turns?.at(-1)?.terminal === 'completed',
+      );
+    }
+    const beforeExploring = model.requests.length;
+    const scan = (selected = scopes.slice(0, 2), q = query) =>
+      call('architecture/intelligence', { query: q, scopes: selected, outcomeRevision: 1 });
+    await assert.rejects(scan(), /Linked projects changed/);
+    await call('workspace/outcome', {
+      action: 'save',
+      revision: 0,
+      confirm: true,
+      outcome: {
+        revision: 0,
+        members: members.slice(0, 2),
+        title: 'Authentication upgrade',
+        parallel: 1,
+        launches: 2,
+        tokens: 50000,
+      },
+    });
+    await assert.rejects(scan(scopes), /Linked projects changed/);
+    await assert.rejects(scan([scopes[0], scopes[0]]), /once/);
+    await assert.rejects(scan([{ ...scopes[0], generation: -1 }]), /Refresh/);
+    const initial = await scan();
+    assert.equal(initial.results.length, 2);
+    for (const result of initial.results) {
+      assert.ok(
+        result.hits.some((h) => h.path === 'shared.ts'),
+        JSON.stringify(result.hits),
+      );
+      assert.ok(
+        result.nodes.find((n) => n.path === 'app.test.ts').links.some((l) => l.path === 'app.ts'),
+      );
+    }
+    assert.ok(!JSON.stringify(initial).includes('privateLoginMarker'));
+    assert.equal(initial.results[1].examples[0].kind, 'Convention');
+    assert.match(
+      initial.results[0].hits.find((h) => h.path === 'shared.ts').note,
+      /export const login/,
+    );
+    const comments = await scan([scopes[0]], 'short');
+    assert.equal(comments.results[0].hits.find((h) => h.path === 'shared.ts').line, 1);
+    assert.ok((await scan([scopes[0]], '')).results[0].hits.some((h) => h.path === 'app.ts'));
+    const save = {
+      ...scopes[0],
+      action: 'save',
+      revision: 0,
+      kind: 'Decision',
+      topic: 'Authentication',
+      note: 'Use short sessions',
+      why: 'Limit exposure',
+      rejected: 'Static credentials',
+      path: 'shared.ts',
+      digest: initial.results[0].examples[0].digest,
+      imports: [],
+    };
+    await assert.rejects(
+      call('architecture/knowledge', { ...save, imports: 'invalid' }),
+      /Invalid reviewed imports/,
+    );
+    const stored = await call('architecture/knowledge', save);
+    const verify = () =>
+      call('architecture/intelligence', {
+        query,
+        scopes: scopes.slice(0, 2),
+        outcomeRevision: 1,
+        validateOnly: true,
+      });
+    const policy = async (settingsRevision, disabled) =>
+      call('architecture/knowledge', {
+        ...scopes[0],
+        action: 'settings',
+        settingsRevision,
+        disabled,
+      });
+    const off = await policy(stored.settingsRevision, ['recall']);
+    const sourceOnly = await scan();
+    assert.ok(sourceOnly.results[0].hits.some((h) => h.kind === 'Source'));
+    assert.ok(!JSON.stringify(sourceOnly).includes(save.note));
+    assert.deepEqual(await verify(), { authority: sourceOnly.authority });
+    const noSuggestions = await policy(off.settingsRevision, ['suggestions']);
+    assert.notEqual((await verify()).authority, sourceOnly.authority);
+    assert.deepEqual((await scan()).results[0].examples, []);
+    await policy(noSuggestions.settingsRevision, []);
+    const before = await scan();
+    assert.ok(before.results[0].hits.some((h) => h.note === save.note));
+    await writeFile(join(repos.app, 'shared.ts'), "import './app';\nexport const login=true;\n");
+    const drift = (await scan()).results[0];
+    assert.deepEqual(drift.warnings[0].added, ['app.ts']);
+    assert.ok(!drift.hits.some((h) => h.note === save.note));
+    const changed = {
+      ...save,
+      id: stored.entries[0].id,
+      revision: stored.revision,
+      digest: drift.nodes.find((n) => n.path === 'shared.ts').digest,
+      note: 'Rotate sessions',
+      imports: ['app.ts'],
+    };
+    await call('architecture/knowledge', changed);
+    await assert.rejects(call('architecture/knowledge', changed), /changed/);
+    const baseline = await Promise.all(roots.map((path) => git(path, 'status', '--porcelain')));
+    await restart();
+    // The supervisor can answer status before session recovery has run.
+    const linked = scopes.slice(0, 2);
+    const restored = await until(
+      status,
+      (s) =>
+        linked.every((scope) => {
+          const row = s.sessions.find((r) => r.id === scope.sessionId);
+          return row?.generation > scope.generation && row.state.current;
+        }),
+      600, // Two hosts can recover concurrently on a cold Windows runner.
+    );
+    await assert.rejects(scan(), /Refresh/);
+    for (const scope of linked)
+      scope.generation = restored.sessions.find((row) => row.id === scope.sessionId).generation;
+    const current = await scan();
+    assert.ok(current.results[0].hits.some((h) => h.note === changed.note));
+    assert.ok(!JSON.stringify(current).includes(save.note));
+    const history = await call('architecture/knowledge', { ...scopes[0], action: 'read' });
+    assert.equal(history.entries[0].history.at(-1).note, save.note);
+    await call('workspace/outcome', { action: 'clear', confirm: true, revision: 1 });
+    await assert.rejects(scan(), /Linked projects changed/);
+    await assert.rejects(verify(), /Linked projects changed/);
+    assert.equal(model.requests.length, beforeExploring);
+    assert.deepEqual(
+      await Promise.all(roots.map((path) => git(path, 'status', '--porcelain'))),
+      baseline,
+    );
   },
 );
