@@ -29,8 +29,9 @@ From Architecture, explore what replacing an authentication provider could affec
 - [x] Local CI on `ff94c83` passed 194 Rust tests, 175 JavaScript tests (two skipped) and 110 UI tests. All four focused layouts also passed in WebKit. Windows exposed a fixture race between supervisor availability and worker recovery. Seed both linked sessions with controlled turns, wait for their new generations to become current, then require rejection of the old generations.
 - [x] Neon review and follow-up. Checked that files beyond the excerpt limit still participate in import analysis, the selected session stays unambiguous and a changed policy or generation invalidates a draft. Matching implementation lines take priority over comments. Errors and simulated impacts are labelled separately.
 - [x] Native macOS and Linux controlled walkthroughs. Inspected linked search, map, decision form, draft footer and composer insertion. The narrow Linux run used an 838 x 665 virtual display. The four focused layouts also passed in Chromium, Firefox and WebKit.
-- [ ] Native Windows walkthrough and live subscription answer from selected evidence.
-- [ ] Review final local and hosted CI evidence in [PR #76](https://github.com/kabudu/lascoria/pull/76). Native desktop and live model acceptance remain separate from controlled validation.
+- [x] Hosted Windows validation including the packaged three-session workflow. Windows desktop rendering was not inspected on a physical laptop.
+- [x] Live Linux subscription trial. Muse returned both selected facts without tools. The unrelated folder was refused and all three working trees remained clean.
+- [x] Review final local and hosted CI evidence in [PR #76](https://github.com/kabudu/lascoria/pull/76). The reviewed head `c1cff85` passed 195 Rust, 175 JavaScript and 110 UI tests with two optional skips. All three hosted jobs passed.
 
 ## Limits and safety
 

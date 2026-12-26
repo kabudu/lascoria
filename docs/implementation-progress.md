@@ -4,7 +4,7 @@ Started 15 October 2026 from `2253fd4`; reconciled 4 November after v0.1.9. Scop
 
 ## Project Intelligence, v0.19.0
 
-The [implementation and validation record](project-intelligence.md) covers linked folder scope, local search, import impact, reviewed decisions and conventions, recurring checks and draft selection. The controlled comparison measures input size. No live token savings are claimed. After review, source excerpts are collected during the same bounded scan as the import graph. The graph remains available beyond the excerpt budget. Native macOS and Linux checks confirmed the reviewed draft reached the composer. Windows desktop and live subscription checks are pending.
+The [implementation and validation record](project-intelligence.md) covers linked folder scope, local search, import impact, reviewed decisions and conventions, recurring checks and draft selection. The controlled comparison measures input size. No live token savings are claimed. After review, source excerpts are collected during the same bounded scan as the import graph. The graph remains available beyond the excerpt budget. Native macOS and Linux checks confirmed the reviewed draft reached the composer. Hosted Windows checks passed, including packaged Architecture. The live Linux subscription trial returned both selected facts without tools or file changes.
 
 ## Living Runtime, v0.18.0
 
