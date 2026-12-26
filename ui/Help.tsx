@@ -21,6 +21,10 @@ const guides: { title: string; text: string; destination?: Destination; action?:
     action: 'New session',
   },
   {
+    title: 'Explore a change before editing',
+    text: 'Open Explore architecture from the command palette and select Explore impact. Leave the question blank for starting points or describe a change. Choose scope to include folders from linked projects. Follow imports, check test coverage and review suggestions before saving them. Include excerpts to preview a draft. Adding it to the composer does not send it.',
+  },
+  {
     title: 'Arrange the constellation',
     text: 'Working nodes show an animated activity bar, not a completion percentage. Nodes waiting for you, queued, disconnected or finished stay still; reduced-motion settings keep the indicator static. Drag nodes to arrange tasks. Pinch or use Ctrl/Cmd plus the mouse wheel to zoom around the pointer; two-finger scrolling pans. Show tools opens zoom and fit controls. Floating panels can move and collapse without rearranging nodes. Arrow keys navigate nodes; Shift plus an arrow moves the focused node. Each card says whose task it is: yours, or a subagent or workflow step of another task. F on a focused card, or Fold in the inspector, folds that task’s subtasks into its card without moving anything; a subtask that needs you stays visible. Dotted curves connect successive tasks in the same session; they show conversation order, not dependencies. Solid curves show tasks started by Muse, and dashed curves show links you added. New cards use free visible space around panels first, while saved positions stay put. Show current task reveals active work without replacing an older task you deliberately inspect. The out-of-view action reveals a hidden card; Show tools also offers Fit to view. When there is no usable room, move or collapse a panel. New positions normally save with the layout; if saved layout storage is full, they are marked temporary. The task list offers an alternative to the map.',
   },

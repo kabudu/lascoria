@@ -1,3 +1,4 @@
+import { reviewedImports } from './impactEvidence';
 import { literal, memoryContext } from './memoryContext';
 import { MemoryActivity } from './MemoryActivity';
 import type { Snapshot } from './ArchitectureHistory';
@@ -46,6 +47,7 @@ export type Book = {
 };
 type Props = {
   refreshMap: () => void;
+  memoryVersion?: number;
   showLabels: boolean;
   report: (book?: Book) => void;
   snapshot: Snapshot;
@@ -152,6 +154,7 @@ export function ProjectKnowledge(props: Props) {
 }
 function Notebook({
   visits,
+  memoryVersion,
   refreshMap,
   report,
   snapshot,
@@ -276,7 +279,7 @@ function Notebook({
     return () => {
       active.current++;
     };
-  }, []);
+  }, [memoryVersion]);
   const disabled = (key: string) => !books || books.some((b) => b.disabled.includes(key));
   useEffect(() => {
     report(books && { ...books[0], globalDriftDisabled: books[1].disabled.includes('drift') });
@@ -847,6 +850,7 @@ function Notebook({
                   rejected: editing.kind === 'Decision' ? editing.rejected : undefined,
                   confirmGlobal: confirm,
                   digest: nodes.find((n) => n.path === editing.path)?.digest,
+                  imports: reviewedImports(nodes.find((n) => n.path === editing.path)),
                 });
               }}
             >

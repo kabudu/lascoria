@@ -11,6 +11,8 @@
 //       that folder). Stop the app and supervisor using it first. Real model calls;
 //       uses your allowance.
 //
+// SCH_BENCH_IMPACT=1 compares full synthetic source against a reviewed excerpt.
+// Both variants use the default effort and the same task and independent test.
 // Options: SCH_BENCH_RUNS (default 3 per configuration), SCH_BENCH_OUTPUT (report path).
 // Configurations:
 //   baseline   Muse's default reasoning effort; the task asks Muse to run the tests itself.
@@ -29,10 +31,16 @@ import { canCompare } from './benchmark-results.js';
 
 const exec = promisify(execFile);
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+const compareImpact = process.env.SCH_BENCH_IMPACT === '1';
 const live = process.env.SCH_BENCH_LIVE === '1';
 const runs = Number(process.env.SCH_BENCH_RUNS ?? 3);
 if (!(runs >= 1 && runs <= 20)) throw Error('SCH_BENCH_RUNS must be 1..20');
-const output = resolve(process.env.SCH_BENCH_OUTPUT ?? '.dev/benchmarks/t5/token-benchmark.json');
+const output = resolve(
+  process.env.SCH_BENCH_OUTPUT ??
+    (compareImpact
+      ? '.dev/benchmarks/pi/project-intelligence.json'
+      : '.dev/benchmarks/t5/token-benchmark.json'),
+);
 const root = await mkdtemp(join(tmpdir(), 'lsc-t5-'));
 const directory = live ? resolve(process.env.SCH_BENCH_STATE ?? '') : join(root, 'state');
 if (live && !process.env.SCH_BENCH_STATE)
@@ -89,6 +97,13 @@ async function repository(name) {
     join(dir, 'test.mjs'),
     "import { sum } from './sum.mjs';\nif (sum(2, 3) !== 5) { console.error('FAIL'); process.exit(1); }\nconsole.log('PASS');\n",
   );
+  if (compareImpact)
+    await writeFile(
+      join(dir, 'catalog.mjs'),
+      Array.from({ length: 100 }, (_, i) => 'export const product' + i + ' = ' + i + ';').join(
+        '\n',
+      ),
+    );
   await exec('git', ['init', '-q', dir]);
   await exec('git', ['-C', dir, 'add', '.']);
   await exec('git', [
@@ -122,17 +137,39 @@ async function one(config, index, previousResult) {
     {
       workspace,
       name: `${config} ${index}`,
-      ...(config === 'efficient' ? { effortPreset: 'economical' } : {}),
+      ...(!compareImpact && config === 'efficient' ? { effortPreset: 'economical' } : {}),
     },
     `t5-${runId}-${config}-${index}-start`,
   );
   if (start.status !== 'applied') throw Error(`Start failed: ${JSON.stringify(start)}`);
   const sessionId = start.sessionId;
   await until(status, (s) => s.sessions.find((r) => r.id === sessionId)?.state.current, 'session');
-  const text =
+  let text =
     config === 'efficient' && previousResult
       ? `${TASK}\n\n${previousResult}\nUse this result instead of running the test before your change.`
       : `${TASK} Run the test before and after your change.`;
+  if (compareImpact) {
+    const row = (await status()).sessions.find((r) => r.id === sessionId);
+    if (config === 'baseline') {
+      const all = await Promise.all(
+        ['sum.mjs', 'test.mjs', 'catalog.mjs'].map(
+          async (path) => '[' + path + '] ' + (await readFile(join(workspace, path), 'utf8')),
+        ),
+      );
+      text = [TASK, ...all].join('\n\n');
+    } else {
+      const { contextFor } = await import('../ui/impactEvidence.ts');
+      const { results } = await request(directory, 'architecture/intelligence', {
+        query: 'sum',
+        scopes: [{ sessionId, generation: row.generation }],
+      });
+      const hit = results[0].hits.find((h) => h.path === 'sum.mjs');
+      if (!hit) throw Error('Missing fixture source');
+      const draft = contextFor(results, [{ row, name: 'Calculator' }], ['0:' + hit.id], '', TASK);
+      if (!draft.fits || !draft.content.includes('a - b')) throw Error('Incomplete excerpt');
+      text = draft.content;
+    }
+  }
   await request(directory, 'turn', { sessionId, text }, `t5-${runId}-${config}-${index}-turn`);
   const row = (
     await until(
@@ -188,6 +225,7 @@ async function one(config, index, previousResult) {
   return {
     config,
     index,
+    promptBytes: Buffer.byteLength(text),
     terminal: turn.terminal,
     correct: turn.terminal === 'completed' && check,
     totalTokens: tokens?.totalTokens ?? null,
@@ -228,6 +266,7 @@ try {
       correct: rows.filter((r) => r.correct).length,
       meanTokens: mean(known.map((r) => r.totalTokens)),
       meanModelCalls: mean(known.map((r) => r.modelCalls)),
+      meanPromptBytes: mean(rows.map((r) => r.promptBytes)),
       meanElapsedMs: mean(rows.map((r) => r.elapsedMs)),
       tokensReported: known.length,
     };
@@ -249,6 +288,7 @@ try {
       muse: (await exec(process.env.MUSE_BIN ?? 'muse', ['--version'])).stdout.trim(),
     },
     task: TASK,
+    comparison: compareImpact ? 'full-source-vs-selected-excerpt' : 'effort-and-reuse',
     results,
     baseline,
     efficient,

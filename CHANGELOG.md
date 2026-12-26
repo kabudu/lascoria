@@ -4,6 +4,8 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+- **Explore impact** in Architecture. Trace a proposed change through linked folders, follow imports and tests, review decisions that may be out of date and choose exactly which excerpts to add to your Muse draft.
+
 ## 0.18.0 - 2026-12-24
 
 - Trace local Node.js requests to source, step through a saved JavaScript file and run tests with coverage in Studio.

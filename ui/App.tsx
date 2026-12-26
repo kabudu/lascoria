@@ -5946,6 +5946,7 @@ export function App() {
         {modal === 'architecture' && session && (
           <Architecture
             studio={openStudio}
+            intelligence={status.features?.includes('projectIntelligence')}
             living={status.features?.includes('livingWorkspace')}
             initialFolder={mapFolder}
             editorError={editorError}
@@ -5976,11 +5977,17 @@ export function App() {
               dismissDialog();
               jumpWorkspace({ sessionId, folderId, turnId }, 'overlap');
             }}
-            delivery={(folderId) => {
+            delivery={(folderId, checkIds, targetId = session.id) => {
               dismissDialog();
               jumpWorkspace(
-                { sessionId: session.id, folderId, turnId: task?.turnId ?? undefined },
-                'delivery',
+                {
+                  sessionId: targetId,
+                  folderId,
+                  turnId: targetId === session.id ? (task?.turnId ?? undefined) : undefined,
+                },
+                checkIds ? undefined : 'delivery',
+                undefined,
+                checkIds,
               );
             }}
             draft={drafts[session.id] ?? ''}

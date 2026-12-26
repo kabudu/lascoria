@@ -47,6 +47,7 @@ const FEATURES: &[&str] = &[
     "livingStudio",
     "creativeWorkspace",
     "livingWorkspace",
+    "projectIntelligence",
     "storageCleanup",
     "browserVerification",
     "browserEvidence",
@@ -1856,6 +1857,11 @@ async fn connection(
         if request["operation"] == "architecture/source" {
             return timeout(Duration::from_secs(12), architecture::source(&db, &request["params"])).await
                 .context("Source read timed out")?;
+        }
+        if request["operation"] == "architecture/intelligence" {
+            ensure!(!enforced || peer_class == peer::Peer::Desktop, "Desktop required");
+            return timeout(Duration::from_secs(15), architecture::intelligence::explore(&db, &request["params"])).await
+                .context("Project scan timed out. Try fewer folders.")?;
         }
         if request["operation"] == "architecture/read" {
             return timeout(Duration::from_secs(12), architecture::read(&db, &request["params"])).await

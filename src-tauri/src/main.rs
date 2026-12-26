@@ -56,6 +56,7 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
         "creative/assets",
         "creative/job",
         "architecture/read",
+        "architecture/intelligence",
         "architecture/source",
         "architecture/knowledge",
         "architecture/memory",

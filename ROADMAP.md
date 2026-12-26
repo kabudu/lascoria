@@ -19,6 +19,8 @@ Use this table to answer what comes next. These are planning targets, with no pr
 
 ## Project Intelligence
 
+See the [implementation checklist](docs/project-intelligence.md) for current evidence.
+
 Build on [Living Architecture](docs/living-architecture.md), [Living Workspace](docs/living-workspace.md) and Studio's existing search. Start with one question: **What would replacing our authentication provider affect?**
 
 - [ ] Give newcomers a map of entry points, services, ownership and tests, with links to the source.

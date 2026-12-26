@@ -51,6 +51,18 @@ fn get(db: &Db) -> Result<Outcome> {
             tokens: 100000,
         }))
 }
+pub(crate) fn check_link(db: &Db, revision: &Value, project: &Value) -> Result<()> {
+    let plan = get(db)?;
+    ensure!(
+        revision.as_u64() == Some(plan.revision)
+            && plan
+                .members
+                .iter()
+                .any(|m| project["id"] == m.project && project["revision"] == m.revision),
+        "Linked projects changed. Review the project selection."
+    );
+    Ok(())
+}
 impl Outcome {
     fn includes(&self, id: &str) -> bool {
         self.members.iter().any(|m| m.project == id)

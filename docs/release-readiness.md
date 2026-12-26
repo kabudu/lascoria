@@ -2,6 +2,11 @@
 
 Updated 8 November 2026, after v0.3.0. This is the consolidated product/release backlog; evidence lives in the [running checklist](implementation-progress.md) and the stage documents. The repository has been public since 21 October, hosted three-OS CI runs on every pull request and master push, and versioned binaries have been public since v0.1.2. Publishing a release does not close a gate: an unchecked item stays open until its own acceptance evidence exists, and a checked subtask does not close its parent.
 
+## Project Intelligence, v0.19.0
+
+- [x] Implement [local impact exploration](project-intelligence.md) and validate the controlled three-project journey.
+- [ ] Confirm final CI and native acceptance before release.
+
 ## Living Runtime, v0.18.0
 
 - [x] Exercise the [runtime checklist](living-runtime.md) on macOS, Windows and Linux and review the implementation. See [PR #73](https://github.com/kabudu/lascoria/pull/73) for final CI and retests.
