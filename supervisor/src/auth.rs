@@ -26,7 +26,7 @@ const SERVICE: &str = "dev.lascoria.credentials";
 fn root() -> PathBuf {
     lascoria_runtime::state_dir()
 }
-fn config() -> PathBuf {
+pub(crate) fn config() -> PathBuf {
     fs::canonicalize(root())
         .unwrap_or_else(|_| env::current_dir().unwrap().join(root()))
         .join("account-config")

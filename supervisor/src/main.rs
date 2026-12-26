@@ -14,6 +14,7 @@ mod db;
 mod decisions;
 mod dedicated;
 mod delivery;
+mod ecosystem;
 mod git;
 mod insights;
 mod linked_browser;
@@ -58,6 +59,7 @@ const FEATURES: &[&str] = &[
     "desktopWindowSharing",
     #[cfg(target_os = "macos")]
     "browserComputerUseOptIn",
+    "agentEcosystem",
     "skills",
     "usage",
     "modelSelection",
@@ -235,9 +237,11 @@ impl Actor {
             return Ok(None);
         };
         const ORDER: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+        let requested = row["specialist"]["effort"].as_str().unwrap_or("");
         let Some(lowest) = variants
             .iter()
             .filter_map(Value::as_str)
+            .filter(|v| requested.is_empty() || *v == requested)
             .min_by_key(|v| ORDER.iter().position(|o| o == v).unwrap_or(ORDER.len()))
         else {
             return Ok(None);
@@ -258,7 +262,7 @@ impl Actor {
             .await?;
         ensure!(
             ["applied", "accepted"].contains(&result["status"].as_str().unwrap_or("")),
-            "Muse did not apply the lower effort"
+            "Muse did not apply the requested effort"
         );
         Ok(Some(lowest))
     }
@@ -284,6 +288,8 @@ impl Actor {
                 workspace::check_trusted_root(&row)?;
             }
         }
+        let mut outgoing = wire.unwrap_or_else(|| params.clone());
+        let briefed = ecosystem::wire(&self.db.lock().unwrap(), session, operation, &mut outgoing)?;
         let reservation = self.db.lock().unwrap().get("commands", id)?;
         let wire_id = reservation
             .as_ref()
@@ -292,6 +298,9 @@ impl Actor {
             .map(str::to_owned)
             .unwrap_or_else(|| Uuid::now_v7().to_string());
         let mut command = json!({"id":id,"operation":operation,"params":params,"sessionId":session,"commandId":wire_id,"status":"sending","createdAtMillis":db::now_ms()});
+        if briefed {
+            command["specialistBrief"] = json!(true);
+        }
         if let Some(reservation) = reservation.filter(|c| c["relayReservation"] == true) {
             command["relayMessageId"] = reservation["relayMessageId"].clone();
         }
@@ -306,7 +315,7 @@ impl Actor {
             .get_mut(session)
             .context("Muse is unavailable for this session")?;
         let response = worker
-            .call(json!({"id":wire_id,"commandId":wire_id,"operation":operation,"params":wire.unwrap_or(params)}))
+            .call(json!({"id":wire_id,"commandId":wire_id,"operation":operation,"params":outgoing}))
             .await;
         // Preserve a terminal fact that arrived before the admission response.
         let db = self.db.lock().unwrap();
@@ -346,6 +355,11 @@ impl Actor {
         }
         if prior["status"] == "applied" {
             command["status"] = json!("applied");
+        }
+        if briefed && matches!(command["status"].as_str(), Some("applied" | "accepted")) {
+            let mut row = db.get("sessions", session)?.context("Missing session")?;
+            row["specialistBriefed"] = json!(true);
+            db.put("sessions", session, &row)?;
         }
         if operation == "agentControl"
             && living_agents::branching(&command["params"])
@@ -396,6 +410,7 @@ impl Actor {
         id: &str,
         request: Option<(&str, Value)>,
         trust_workspace: bool,
+        wire: Option<Value>,
     ) -> Result<Value> {
         let mut row = self.row(id)?;
         ensure!(
@@ -451,7 +466,7 @@ impl Actor {
                     )
                 });
             let command = self
-                .dispatch(&recovery_id, "resume", params, id, None)
+                .dispatch(&recovery_id, "resume", params, id, wire)
                 .await?;
             if command["status"] == "rejected" || command["status"] == "outcomeUnknown" {
                 bail!("Resume failed: {}", command["error"]);
@@ -495,7 +510,7 @@ impl Actor {
             && row["attempts"].as_u64().unwrap_or(0) < 2
         {
             let id = row["id"].as_str().unwrap();
-            if let Err(error) = self.recover(id, None, false).await {
+            if let Err(error) = self.recover(id, None, false, None).await {
                 self.record_recovery_failure(id, &error)?;
             }
         }
@@ -640,6 +655,14 @@ impl Actor {
                     .context("Trust choice required")?;
                 let mut expected =
                     json!({"sessionId":session,"workspace":workspace,"trusted":trust});
+                let connections = params.get("agentConnections");
+                if let Some(ids) = connections {
+                    ensure!(
+                        trust && ids.is_array() && ids == &row["specialist"]["servers"],
+                        "Review specialist connections first"
+                    );
+                    expected["agentConnections"] = ids.clone();
+                }
                 if let Some(project) = row.get("projectContext") {
                     expected["projectId"] = project["id"].clone();
                     expected["projectRevision"] = project["revision"].clone();
@@ -676,7 +699,15 @@ impl Actor {
                 row["attempts"] = json!(0);
                 self.save(&row)?;
                 let result = self
-                    .recover(session, Some((id, json!({"sessionId":session}))), trust)
+                    .recover(
+                        session,
+                        Some((
+                            id,
+                            json!({"sessionId":session,"agentConnections":connections}),
+                        )),
+                        trust,
+                        None,
+                    )
                     .await;
                 if let Err(error) = &result
                     && self.row(session)?["generation"] != row["generation"]
@@ -956,7 +987,16 @@ impl Actor {
             archived["lifecycle"] = json!("archived");
             archived["state"]["current"] = json!(false);
             archived["archivedAtMillis"] = json!(db::now_ms());
-            self.save(&archived)?;
+            {
+                let db = self.db.lock().unwrap();
+                let tx = db.0.unchecked_transaction()?;
+                db.put("sessions", session, &archived)?;
+                tx.execute(
+                    "DELETE FROM presentation WHERE id=?1",
+                    [format!("agent-binding:{session}")],
+                )?;
+                tx.commit()?;
+            }
             // An archived session is read-only, so images waiting in its composer can go.
             attachments::remove_session(&lascoria_runtime::state_dir(), session);
             let result = if operation == "workspace/discard" {
@@ -1106,6 +1146,7 @@ impl Actor {
             if let Some(project) = &project {
                 projects::check_session(&json!({"projectContext":project})).await?;
             }
+            let specialist = ecosystem::bind(&self.db.lock().unwrap(), &params, project.as_ref())?;
             let initial_name = session_names::validate(params.get("name"))?;
             // Continuing archived work starts a separate session; the archive stays read-only.
             let continued_from = match params.get("continuedFrom") {
@@ -1267,6 +1308,10 @@ impl Actor {
                 row["projectContext"] = project.clone();
                 row["projectContextReceipt"] = json!({"requestId":id,"status":"requested"});
             }
+            if let Some((label, config)) = specialist {
+                row["specialist"] = label;
+                ecosystem::save_binding(&self.db.lock().unwrap(), &session, &config)?;
+            }
             self.save(&row)?;
             drop(session_slot);
             if let Err(error) = self.launch(&mut row, false, false).await {
@@ -1300,7 +1345,11 @@ impl Actor {
                 .get("permissionProfile")
                 .cloned()
                 .unwrap_or(json!(":ask-me"));
-            let economical = params["effortPreset"] == "economical";
+            let targeted = row["specialist"]["effort"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty());
+            let preset = if targeted { "specialist" } else { "economical" };
+            let economical = targeted || params["effortPreset"] == "economical";
             let result = self
                 .dispatch(id, operation, params, &session, Some(wire))
                 .await?;
@@ -1328,9 +1377,9 @@ impl Actor {
                 let db = self.db.lock().unwrap();
                 if let Some(mut row) = db.get("sessions", &session)? {
                     row["effortPreset"] = match outcome {
-                        Ok(Some(effort)) => json!({"preset":"economical","reasoningEffort":effort}),
-                        Ok(None) => json!({"preset":"economical","unavailable":true}),
-                        Err(error) => json!({"preset":"economical","error":error.to_string()}),
+                        Ok(Some(effort)) => json!({"preset":preset,"reasoningEffort":effort}),
+                        Ok(None) => json!({"preset":preset,"unavailable":true}),
+                        Err(error) => json!({"preset":preset,"error":error.to_string()}),
                     };
                     db.put("sessions", &session, &row)?;
                 }
@@ -1366,6 +1415,10 @@ impl Actor {
             projects::settle_pending(&self.db.lock().unwrap(), session)?;
             row = self.row(session)?;
             replacement = projects::replacement(&self.db.lock().unwrap(), &row, &params)?;
+            ensure!(
+                replacement.is_none() || row["specialist"].is_null(),
+                "Start a new specialist session to change project folders"
+            );
             match &replacement {
                 Some(project) => {
                     projects::check_session(&json!({"projectContext":project})).await?
@@ -1419,8 +1472,16 @@ impl Actor {
             row["attempts"] = json!(0);
             self.save(&row)?;
             let session = session.to_owned();
+            // Preserve only an already active, complete grant on an idle, current host.
+            // Recovery from a lost host still requires explicit workspace consent.
+            // The durable receipt must still match the original caller payload.
+            let wire = (retain_workspace_trust && ecosystem::connections_active(&row)).then(|| {
+                let mut outgoing = params.clone();
+                outgoing["agentConnections"] = row["specialist"]["servers"].clone();
+                outgoing
+            });
             let result = self
-                .recover(&session, Some((id, params)), retain_workspace_trust)
+                .recover(&session, Some((id, params)), retain_workspace_trust, wire)
                 .await;
             if let Err(error) = &result {
                 self.record_recovery_failure(&session, error)?;
@@ -1432,6 +1493,10 @@ impl Actor {
             "Session state is not current; recover before issuing commands"
         );
         if operation == "agentControl" {
+            ensure!(
+                row["specialist"].is_null() || !living_agents::branching(&params),
+                "Start a new specialist session to review its access"
+            );
             living_agents::validate(&row, &params)?;
             let _reference = if living_agents::branching(&params) {
                 Some(storage_cleanup::workspace_reference()?)
@@ -1858,6 +1923,10 @@ async fn connection(
             return timeout(Duration::from_secs(12), architecture::source(&db, &request["params"])).await
                 .context("Source read timed out")?;
         }
+        if request["operation"].as_str().is_some_and(|op|op.starts_with("agent/")) || request["params"].get("specialist").is_some(){
+            ensure!(!enforced || peer_class==peer::Peer::Desktop,"Desktop required");
+            ensure!(request["id"].as_str().is_some_and(|s|!s.is_empty()&&s.len()<=100&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"-_.".contains(&b))),"Request ID required");
+        }
         if request["operation"] == "architecture/intelligence" {
             ensure!(!enforced || peer_class == peer::Peer::Desktop, "Desktop required");
             return timeout(Duration::from_secs(15), architecture::intelligence::explore(&db, &request["params"])).await
@@ -2233,6 +2302,16 @@ async fn supervisor_main() -> Result<()> {
                     continue;
                 }
                 if let Some(id) = &id { in_flight.insert(id.clone()); }
+                if call.request["operation"].as_str().is_some_and(|op|op.starts_with("agent/")) {
+                    let db=db.clone();
+                    tasks.spawn(async move {
+                        let _permit=permit;
+                        let result=ecosystem::handle(db,call.request).await;
+                        let _=call.response.send(result);
+                        id
+                    });
+                    continue;
+                }
                 let target = (!matches!(call.request["operation"].as_str(), Some("start" | "mission/alternativeStart")))
                     .then(|| call.request["params"]["sessionId"].as_str()).flatten();
                 let lane = if let Some(target) = target {

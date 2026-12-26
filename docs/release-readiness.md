@@ -2,6 +2,11 @@
 
 Updated 8 November 2026, after v0.3.0. This is the consolidated product/release backlog; evidence lives in the [running checklist](implementation-progress.md) and the stage documents. The repository has been public since 21 October, hosted three-OS CI runs on every pull request and master push, and versioned binaries have been public since v0.1.2. Publishing a release does not close a gate: an unchecked item stays open until its own acceptance evidence exists, and a checked subtask does not close its parent.
 
+## Agent Ecosystem, v0.20.0
+
+- [x] Implement the specialist library, controlled plugin management, connection review and team handoffs.
+- [ ] Complete the [acceptance checklist](agent-ecosystem.md) and review the candidate before release.
+
 ## Project Intelligence, v0.19.0
 
 - [x] Implement [local impact exploration](project-intelligence.md) and validate the controlled three-project journey.

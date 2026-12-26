@@ -6,12 +6,14 @@ const profiles = [':ask-me', ':auto-review', ':read-only', ':unrestricted'];
 export function PermissionProfileField({
   value,
   onChange,
+  fixed = false,
   disabled = false,
   name,
   confirmation,
 }: {
   value: string;
   onChange?: (value: string) => void;
+  fixed?: boolean;
   disabled?: boolean;
   name?: string;
   confirmation: { checked: boolean; onChange: (checked: boolean) => void; label: string };
@@ -25,7 +27,7 @@ export function PermissionProfileField({
         aria-describedby={`${id}-help`}
         name={name}
         value={value}
-        disabled={disabled}
+        disabled={disabled || fixed}
         onChange={(e) => onChange?.(e.target.value)}
       >
         {profiles.map((id) => (

@@ -1,3 +1,5 @@
+import { AgentEcosystem } from './AgentEcosystem';
+import { Access, AgentPicker, type Launch, type Choice } from './AgentPicker';
 import { LivingAgents, Clarification } from './LivingAgents';
 import { UsageInsights } from './UsageInsights';
 import { CreativeWorkspace, type CreativeJob } from './CreativeWorkspace';
@@ -383,6 +385,10 @@ export function App() {
   const [showArchived, setShowArchived] = useState(false);
   const [settingsTarget, setSettingsTarget] = useState('');
   const [permissionsTarget, setPermissionsTarget] = useState('');
+  const [agentLaunch, beginAgent] = useState<Launch>();
+  const [specialist, pickAgent] = useState<Choice>(),
+    [agentModel, pickModel] = useState(''),
+    [initial, setInitial] = useState('');
   const [startProfile, setStartProfile] = useState(prefs.defaultPermissionProfile ?? ':ask-me');
   const [startProfileConfirmed, setStartProfileConfirmed] = useState(false);
   const needsStartConfirmation =
@@ -533,6 +539,7 @@ export function App() {
       | 'update'
       | 'updates'
       | 'efficiency'
+      | 'ecosystem'
       | 'decisions'
       | null
     >(null),
@@ -545,13 +552,17 @@ export function App() {
   );
   useEffect(() => {
     if (modal === 'start') {
+      pickAgent(undefined);
+      pickModel('');
+      setInitial(isolatedStart?.prompt ?? reproductionStart?.prompt ?? '');
       setStartProfile(latestPrefs.current.defaultPermissionProfile ?? ':ask-me');
       setStartProfileConfirmed(false);
     } else {
+      beginAgent(undefined);
       setReproductionStart(undefined);
       setIsolatedStart(undefined);
     }
-  }, [modal]);
+  }, [modal, startKind]);
   const [updateCheckRequest, setUpdateCheckRequest] = useState(0);
   function openUpdates() {
     setUpdateCheckRequest((request) => request + 1);
@@ -2816,7 +2827,13 @@ export function App() {
                   onClick={() => chooseSession(s)}
                 >
                   <span className="eyebrow">SESSION · {short(s.id)}</span>
-                  {s.state.modelRoute?.modelId && <small>{s.state.modelRoute.modelId}</small>}
+                  {(s.specialist || s.state.modelRoute?.modelId) && (
+                    <small>
+                      {[s.specialist?.name, s.state.modelRoute?.modelId]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </small>
+                  )}
                   <strong title={sessionName(s)}>{sessionName(s)}</strong>
                   <span>
                     {s.state.current ? (s.state.activeTurnId ? 'Running' : 'Idle') : s.lifecycle} ·{' '}
@@ -3937,6 +3954,34 @@ export function App() {
                       </button>
                     )}
                   </div>
+                  {session.specialist && (
+                    <Access
+                      busy={busy}
+                      key={session.id}
+                      session={session}
+                      archive={() => {
+                        setArchiveTarget(session.id);
+                        setModal('archive');
+                      }}
+                      trust={() =>
+                        void mutate('relay/workspaceTrust', {
+                          sessionId: session.id,
+                          workspace: session.workspace,
+                          trusted: !session.state.relayWorkspaceTrusted,
+                          ...(!session.state.relayWorkspaceTrusted
+                            ? { agentConnections: session.specialist.servers }
+                            : {}),
+                          ...(session.projectContext
+                            ? {
+                                projectId: session.projectContext.id,
+                                projectRevision: session.projectContext.revision,
+                                generation: session.generation,
+                              }
+                            : {}),
+                        })
+                      }
+                    />
+                  )}
                   {session.lifecycle !== 'archived' &&
                     status.features?.includes('livingAgents') && (
                       <LivingAgents
@@ -5455,17 +5500,19 @@ export function App() {
             section={modal}
             open={setModal}
             available={(id) =>
-              id === 'computer'
-                ? computerFeature
-                : id === 'browser'
-                  ? previewFeature
-                  : id === 'decisions'
-                    ? Boolean(status.features?.includes('decisionAssistance'))
-                    : id === 'data'
-                      ? Boolean(status.features?.includes('dataLifecycle'))
-                      : id === 'support'
-                        ? Boolean(status.features?.includes('supportReport'))
-                        : true
+              id === 'ecosystem'
+                ? Boolean(status.features?.includes('agentEcosystem'))
+                : id === 'computer'
+                  ? computerFeature
+                  : id === 'browser'
+                    ? previewFeature
+                    : id === 'decisions'
+                      ? Boolean(status.features?.includes('decisionAssistance'))
+                      : id === 'data'
+                        ? Boolean(status.features?.includes('dataLifecycle'))
+                        : id === 'support'
+                          ? Boolean(status.features?.includes('supportReport'))
+                          : true
             }
           >
             <h3 className="settings-heading">
@@ -5473,6 +5520,16 @@ export function App() {
                 ? 'Desktop notifications'
                 : SETTINGS_SECTIONS.find(([id]) => id === modal)?.[1]}
             </h3>
+            {modal === 'ecosystem' && status.features?.includes('agentEcosystem') && (
+              <AgentEcosystem
+                sessions={status.sessions}
+                launch={(intent) => {
+                  beginAgent(intent);
+                  setStartKind(intent.project ? 'project' : 'session');
+                  setModal('start');
+                }}
+              />
+            )}
             {modal === 'general' && <GeneralSettings prefs={prefs} update={updatePrefs} />}
             {modal === 'browser' && (
               <BrowserSettings
@@ -5655,13 +5712,19 @@ export function App() {
             <div className="segmented" role="group" aria-label="Start type">
               <button
                 aria-pressed={startKind === 'session'}
-                onClick={() => setStartKind('session')}
+                onClick={() => {
+                  beginAgent(undefined);
+                  setStartKind('session');
+                }}
               >
                 Session
               </button>
               <button
                 aria-pressed={startKind === 'project'}
-                onClick={() => setStartKind('project')}
+                onClick={() => {
+                  beginAgent(undefined);
+                  setStartKind('project');
+                }}
               >
                 Project
               </button>
@@ -5669,6 +5732,9 @@ export function App() {
           )}
         {modal === 'start' && startKind === 'project' && status.features?.includes('projects') && (
           <ProjectStart
+            sessions={status.sessions}
+            launch={agentLaunch}
+            ecosystem={status.features?.includes('agentEcosystem')}
             openMission={
               status.features?.includes('projectMission')
                 ? (projectId) => {
@@ -5711,7 +5777,7 @@ export function App() {
                 e.preventDefault();
                 if (folderPicking || needsStartConfirmation) return;
                 const form = new FormData(e.currentTarget);
-                const modelId = String(form.get('model') ?? '');
+                const modelId = specialist ? agentModel : String(form.get('model') ?? '');
                 const result = await mutate('start', {
                   workspace:
                     isolatedStart?.workspace ??
@@ -5731,6 +5797,7 @@ export function App() {
                           : {}),
                       }
                     : {}),
+                  ...(specialist ? { specialist } : {}),
                   ...(modelId ? { modelId } : {}),
                   ...(prefs.efficiency?.preset === 'economical' &&
                   status.features?.includes('effortPresets')
@@ -5778,42 +5845,67 @@ export function App() {
                     ? 'The isolated task starts from committed files. Existing uncommitted changes stay in the original checkout.'
                     : 'Isolated tasks are unavailable. This session will use your current working folder.'}
                 </p>
-                <label htmlFor="session-model">Model</label>
-                <select
-                  id="session-model"
-                  name="model"
-                  defaultValue=""
-                  disabled={!status.features?.includes('modelSelection')}
-                >
-                  <InitialModelOptions />
-                </select>
+                {status.features?.includes('agentEcosystem') &&
+                  status.features?.includes('sessionPermissions') && (
+                    <AgentPicker
+                      sessions={status.sessions}
+                      launch={agentLaunch}
+                      task={initial}
+                      draft={(v) => setInitial((s) => [s, v].filter(Boolean).join('\n\n'))}
+                      disabled={busy}
+                      select={(c, p) => {
+                        pickAgent(c);
+                        pickModel(p?.model ?? '');
+                        setStartProfile(
+                          p?.permission ?? prefs.defaultPermissionProfile ?? ':ask-me',
+                        );
+                        setStartProfileConfirmed(false);
+                      }}
+                    />
+                  )}
+                {!specialist && (
+                  <>
+                    <label htmlFor="session-model">Model</label>
+                    <select
+                      id="session-model"
+                      name="model"
+                      defaultValue=""
+                      disabled={!status.features?.includes('modelSelection')}
+                    >
+                      <InitialModelOptions />
+                    </select>
+                  </>
+                )}
                 {!status.features?.includes('modelSelection') && (
                   <p className="muted">
                     Model selection is unavailable. This session will use the default model.
                   </p>
                 )}
-                {status.features?.includes('sessionPermissions') && (
-                  <PermissionProfileField
-                    value={startProfile}
-                    onChange={(profile) => {
-                      setStartProfile(profile);
-                      setStartProfileConfirmed(false);
-                    }}
-                    disabled={busy}
-                    confirmation={{
-                      checked: startProfileConfirmed,
-                      onChange: setStartProfileConfirmed,
-                      label: 'Confirm Unrestricted for this session',
-                    }}
-                  />
-                )}
+                {status.features?.includes('sessionPermissions') &&
+                  (!specialist || startProfile === ':unrestricted') && (
+                    <PermissionProfileField
+                      fixed={!!specialist}
+                      value={startProfile}
+                      onChange={(profile) => {
+                        setStartProfile(profile);
+                        setStartProfileConfirmed(false);
+                      }}
+                      disabled={busy}
+                      confirmation={{
+                        checked: startProfileConfirmed,
+                        onChange: setStartProfileConfirmed,
+                        label: 'Confirm Unrestricted for this session',
+                      }}
+                    />
+                  )}
                 <label>
                   Initial task
                   <textarea
                     name="initial"
                     required
                     maxLength={16000}
-                    defaultValue={isolatedStart?.prompt ?? reproductionStart?.prompt}
+                    value={initial}
+                    onChange={(e) => setInitial(e.target.value)}
                     placeholder="What should Muse work on?"
                   />
                 </label>
