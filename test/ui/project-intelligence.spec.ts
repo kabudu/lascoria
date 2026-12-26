@@ -41,7 +41,21 @@ for (const width of [1440, 480, 375, 820]) {
         pid: 1,
         appVersion: '0.19.0',
         features: ['architecture', 'livingWorkspace', 'projectIntelligence'],
-        commands: [],
+        commands: [3, 2, 1].map((n) => ({
+          id: 'receipt-' + n,
+          operation: 'workspace/run',
+          sessionId: 's0',
+          status: 'applied',
+          params: { command: 'node main.test.ts', folderId: 'src', projectRevision: 1 },
+          result: {
+            contentUnchanged: true,
+            endFilesFingerprint: 'files' + n,
+            startedAtMillis: n * 1000,
+            completedAtMillis: n * 1000 + 100,
+            exitCode: n === 2 ? 0 : 1,
+            outcome: n === 2 ? 'passed' : 'failed',
+          },
+        })),
         sessions,
       };
       const nodes = ['auth/login.ts', 'main.ts', 'main.test.ts'].map((path, i, paths) => ({
@@ -55,7 +69,7 @@ for (const width of [1440, 480, 375, 820]) {
         kind: 'Decision',
         digest: 'abc',
         path: 'auth/login.ts',
-        note: '// Decision: Use OIDC for customer sign-in',
+        note: 'Use OIDC for customer sign-in',
         line: 3,
       };
       const probe = ((window as any).pi = { revision: 1, changed: false, saved: false });
@@ -94,6 +108,10 @@ for (const width of [1440, 480, 375, 820]) {
                     : [],
               },
             };
+          if (a?.operation === 'architecture/intelligence' && a.params.validateOnly) {
+            if (probe.revision !== 1) throw Error('Linked projects changed');
+            return { authority: 'fixture' };
+          }
           if (a?.operation === 'architecture/intelligence')
             return {
               authority: 'fixture',
@@ -150,6 +168,9 @@ for (const width of [1440, 480, 375, 820]) {
     await pane.getByRole('button', { name: 'Explore', exact: true }).click();
     await expect(pane.locator('article')).toHaveCount(2);
     await pane.getByRole('button', { name: 'Include auth/login.ts' }).first().click();
+    await pane.getByRole('button', { name: 'Remove auth/login.ts' }).first().click();
+    await expect(pane.locator('pre')).toHaveCount(0);
+    await pane.getByRole('button', { name: 'Include auth/login.ts' }).first().click();
     await expect(pane.locator('pre')).toContainText('login(customer)');
     await expect(pane.locator('pre')).not.toContainText('identity(user)');
     await page.screenshot({ path: info.outputPath('overview.png') });
@@ -163,12 +184,26 @@ for (const width of [1440, 480, 375, 820]) {
     await expect(pane.getByLabel('Simulate changes to').first()).toHaveValue('main.ts');
     await page.screenshot({ path: info.outputPath('map.png') });
     await pane.getByText('Explore connections').first().click();
+    await expect(pane.getByText('Simulating a change to main.ts')).toBeVisible();
+    await pane.getByRole('button', { name: 'Reset simulation' }).click();
     await pane
       .getByText(/needs? review/)
       .first()
       .click();
     await expect(pane.getByText(/New imports/).first()).toBeVisible();
-    await checkEnd(pane, 'impact');
+    await pane.getByText('Checks failing again').click();
+    await expect(pane.getByText(/The same check for this test/)).toBeVisible();
+    await expect(pane.getByRole('button', { name: 'Review checks' })).toBeEnabled();
+    await pane.getByRole('button', { name: /Review draft/ }).click();
+    const draftBox = pane.locator('#pi-draft');
+    await expect(draftBox).toBeFocused();
+    const inset = await draftBox.evaluate((footer) => {
+      const dialog = footer.closest('dialog')!;
+      return dialog.getBoundingClientRect().bottom - footer.getBoundingClientRect().bottom;
+    });
+    expect(inset).toBeGreaterThanOrEqual(14);
+    await page.screenshot({ path: info.outputPath('draft.png') });
+    await checkEnd(page.locator('dialog.architecture-dialog'), 'impact');
     const axe = await new AxeBuilder({ page }).include('.pi').analyze();
     expect(axe.violations.map((v) => [v.id, v.nodes.map((n) => n.target)])).toEqual([]);
     if (width === 1440) {
@@ -186,6 +221,7 @@ for (const width of [1440, 480, 375, 820]) {
       await page.screenshot({ path: info.outputPath('review.png') });
       await pane.getByText('Save to memory').click();
       await expect.poll(() => page.evaluate(() => (window as any).pi.saved)).toBe(true);
+      await expect(pane.getByText('Saved to project memory.')).toBeVisible();
       await page.evaluate(() => {
         (window as any).pi.revision++;
         window.dispatchEvent(new Event('focus'));

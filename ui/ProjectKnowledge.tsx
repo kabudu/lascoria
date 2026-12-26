@@ -47,6 +47,7 @@ export type Book = {
 };
 type Props = {
   refreshMap: () => void;
+  memoryVersion?: number;
   showLabels: boolean;
   report: (book?: Book) => void;
   snapshot: Snapshot;
@@ -153,6 +154,7 @@ export function ProjectKnowledge(props: Props) {
 }
 function Notebook({
   visits,
+  memoryVersion,
   refreshMap,
   report,
   snapshot,
@@ -277,7 +279,7 @@ function Notebook({
     return () => {
       active.current++;
     };
-  }, []);
+  }, [memoryVersion]);
   const disabled = (key: string) => !books || books.some((b) => b.disabled.includes(key));
   useEffect(() => {
     report(books && { ...books[0], globalDriftDisabled: books[1].disabled.includes('drift') });

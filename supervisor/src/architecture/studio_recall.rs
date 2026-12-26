@@ -114,12 +114,16 @@ fn references(root: &Path, map: &Value, query: &str, focus: &str) -> Result<Scan
 }
 
 pub(super) fn check_scope(db: &crate::db::Db, input: &Value) -> Result<Value> {
+    check_generation(db, input)?;
+    knowledge::recall_scope(db, input)
+}
+pub(super) fn check_generation(db: &crate::db::Db, input: &Value) -> Result<()> {
     let generation = input["generation"]
         .as_i64()
         .context("Refresh the session")?;
     let current:bool=db.0.query_row("SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND json_extract(value,'$.generation')=?2)", rusqlite::params![input["sessionId"].as_str(),generation],|r|r.get(0)).context("Cannot check this session")?;
     ensure!(current, "Refresh the session");
-    knowledge::recall_scope(db, input)
+    Ok(())
 }
 
 fn message_for(item: &Value, id: &str) -> bool {

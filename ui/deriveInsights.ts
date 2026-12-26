@@ -268,7 +268,8 @@ export function relatedChecks(
 ) {
   const evidence = [];
   for (const [command, runs] of scopedRuns(commands, session, folder)) {
-    const path = paths.find((p) => command.split(/[\s'"]+/).some((t) => t === p || t === './' + p));
+    const tokens = new Set(command.replaceAll('\\', '/').split(/[\s'"]+/));
+    const path = paths.find((p) => tokens.has(p) || tokens.has('./' + p));
     if (!path) continue;
     const latest = runs[0];
     if (!comparable(latest) || latest.result.outcome !== 'failed') continue;

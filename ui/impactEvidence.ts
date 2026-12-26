@@ -20,6 +20,7 @@ export type Result = {
   hits: Hit[];
   key: string;
   bytes: number;
+  scanned?: number;
   checked: number;
   revision: number;
   partial: boolean;
@@ -35,6 +36,7 @@ export function scopes(
   name: (s: SessionRow) => string,
 ) {
   const project = row.projectContext;
+  folder ??= project?.folders[0]?.id;
   const member = (s: SessionRow) =>
     plan?.members.some(
       (m) => m.project === s.projectContext?.id && m.revision === s.projectContext.revision,
@@ -49,7 +51,9 @@ export function scopes(
     },
   ];
   if (!project) return result;
-  for (const other of [row, ...rows]) {
+  // Prefer one current session per linked project, never combine its worktrees.
+  const preferred = rows.filter((s) => s.state.current && s.lifecycle === 'connected');
+  for (const other of [row, ...preferred, ...rows]) {
     const p = other.projectContext;
     if (
       !p ||
@@ -96,13 +100,13 @@ export function contextFor(
           ? hit.path + ':' + hit.line
           : hit.kind + ' · ' + hit.topic + (hit.path ? ' (' + hit.path + ')' : '');
       const text =
-        '[' +
-        sources[i].name +
+        '> [' +
+        sources[i].name.replace(/[\r\n]+/g, ' ') +
         ' / ' +
         label +
         '] ' +
-        hit.note +
-        (hit.why ? '\nReason: ' + hit.why : '');
+        hit.note.replaceAll('\n', '\n> ') +
+        (hit.why ? '\n> Reason: ' + hit.why.replaceAll('\n', '\n> ') : '');
       if (draft.includes(text) || excerpts.has(text)) {
         duplicates++;
         return;

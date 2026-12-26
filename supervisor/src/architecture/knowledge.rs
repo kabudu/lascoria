@@ -13,6 +13,14 @@ fn text(p: &Value, field: &str, max: usize) -> Result<Option<String>> {
 }
 
 pub(super) fn rank(key: &str, entries: &[Value], query: String) -> Result<Vec<Value>> {
+    ranked(key, entries, query, 8)
+}
+pub(super) fn ranked(
+    key: &str,
+    entries: &[Value],
+    query: String,
+    limit: usize,
+) -> Result<Vec<Value>> {
     let scope = MemoryScope {
         tenant_id: "local".into(),
         namespace: key.into(),
@@ -85,7 +93,7 @@ pub(super) fn rank(key: &str, entries: &[Value], query: String) -> Result<Vec<Va
     Ok(hits
         .into_iter()
         .filter(|h| !h.matched_terms.is_empty())
-        .take(8)
+        .take(limit)
         .map(|h| json!({"id":h.hit.record.id,"matches":h.matched_terms}))
         .collect())
 }
@@ -234,7 +242,10 @@ pub(crate) fn knowledge(db: &Db, p: &Value) -> Result<Value> {
                         );
                         entry["path"] = json!(path);
                         entry["digest"] = json!(digest);
-                        if let Some(paths) = p.get("imports").and_then(Value::as_array) {
+                        if !p["imports"].is_null() {
+                            let paths = p["imports"]
+                                .as_array()
+                                .context("Invalid reviewed imports")?;
                             ensure!(
                                 paths.len() <= 16
                                     && paths.iter().all(|v| v
@@ -419,14 +430,20 @@ pub(crate) fn knowledge(db: &Db, p: &Value) -> Result<Value> {
 }
 
 pub(super) fn recall_scope(db: &Db, p: &Value) -> Result<Value> {
-    let notebook = load(db, p)?;
+    let row = exploration_scope(db, p)?;
     ensure!(
-        [&notebook.policy, &notebook.peer]
-            .iter()
-            .all(|settings| !disabled(settings, "recall") && !disabled(settings, "suggestions")),
+        row["allowNotes"] == true && row["allowExamples"] == true,
         "Recall or suggestions are off in Settings"
     );
+    Ok(row)
+}
+
+pub(super) fn exploration_scope(db: &Db, p: &Value) -> Result<Value> {
+    let notebook = load(db, p)?;
+    let allowed = |key| !disabled(&notebook.policy, key) && !disabled(&notebook.peer, key);
     let mut row = notebook.row;
+    row["allowNotes"] = json!(allowed("recall"));
+    row["allowExamples"] = json!(allowed("suggestions"));
     row["recallVersion"] = json!([
         notebook.book["revision"],
         notebook.policy["revision"],

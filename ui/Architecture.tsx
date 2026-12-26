@@ -99,6 +99,7 @@ function MapView({
   const [history, browse] = useState<string>();
   const [pivot, focus] = useState('');
   const [lens, changeLens] = useState<Lens>('Dependencies');
+  const [memoryVersion, refreshMemory] = useState(0);
   const [book, report] = useState<Book>();
   const [exploring, explore] = useState(false);
   const [map, showMap] = useState(true);
@@ -315,9 +316,11 @@ function MapView({
               History
             </button>
           )}
-          <button disabled={busy} onClick={reload}>
-            {busy ? 'Refreshing…' : 'Refresh'}
-          </button>
+          {!exploring && (
+            <button disabled={busy} onClick={reload}>
+              {busy ? 'Refreshing…' : 'Refresh'}
+            </button>
+          )}
         </div>
         {exploring && !history && !source && (
           <ProjectIntelligence
@@ -338,6 +341,7 @@ function MapView({
             read={inspect}
             memory={() => {
               explore(false);
+              refreshMemory((n) => n + 1);
               changeLens('Knowledge');
               requestAnimationFrame(() => {
                 const panel = document.querySelector<HTMLDetailsElement>(
@@ -588,6 +592,7 @@ function MapView({
             ))}
             {living && (
               <ProjectKnowledge
+                memoryVersion={memoryVersion}
                 refreshMap={reload}
                 showLabels={lens === 'Knowledge' || lens === 'Risk'}
                 report={report}

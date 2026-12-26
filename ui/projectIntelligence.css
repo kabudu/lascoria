@@ -23,7 +23,7 @@
   background: var(--bg);
 }
 .pi form > label:first-child,
-.pi article header strong,
+.pi article header h3,
 .pi footer strong {
   font-size: 16px;
   font-weight: 650;
@@ -134,7 +134,7 @@
   color: var(--accent);
   font-weight: 600;
   background: none;
-  min-height: 28px;
+  min-height: 36px;
   padding: 0;
   text-align: left;
   border: none;
@@ -208,4 +208,21 @@
 }
 .pi form.pi-review {
   scroll-margin-block: 16px;
+}
+
+.pi footer {
+  scroll-margin-block: 20px;
+}
+.pi form.pi-review {
+  max-width: 46rem;
+  width: 100%;
+  justify-self: center;
+}
+.pi .pi-flow > div {
+  overflow-wrap: anywhere;
+}
+
+.pi article header h3 {
+  margin: 0;
+  min-width: 0;
 }

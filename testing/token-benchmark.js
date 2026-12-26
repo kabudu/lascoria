@@ -266,6 +266,7 @@ try {
       correct: rows.filter((r) => r.correct).length,
       meanTokens: mean(known.map((r) => r.totalTokens)),
       meanModelCalls: mean(known.map((r) => r.modelCalls)),
+      meanPromptBytes: mean(rows.map((r) => r.promptBytes)),
       meanElapsedMs: mean(rows.map((r) => r.elapsedMs)),
       tokensReported: known.length,
     };

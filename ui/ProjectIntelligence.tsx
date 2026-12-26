@@ -59,45 +59,72 @@ export function ProjectIntelligence(props: Props) {
     void update();
     const timer = setInterval(update, 15000);
     window.addEventListener('focus', update);
+    document.addEventListener('visibilitychange', update);
     return () => {
       active = false;
       clearInterval(timer);
       window.removeEventListener('focus', update);
+      document.removeEventListener('visibilitychange', update);
     };
   }, [session.id, session.projectContext?.revision]);
   const options = scopes(session, folder, sessions, plan, sessionName);
+  const [included, change] = useState<string[]>([]);
+  const keys = options.map((s) => JSON.stringify(params(s)));
+  const chosen = [0, ...included.map((id) => keys.indexOf(id)).filter((i) => i > 0)];
+  const selected = chosen.map((i) => keys[i]);
+  const revision = chosen.some((i) => options[i].row.id !== session.id)
+    ? plan?.revision
+    : undefined;
+  useEffect(() => {
+    change((old) =>
+      old.every((id) => keys.includes(id)) ? old : old.filter((id) => keys.includes(id)),
+    );
+  }, [JSON.stringify(keys)]);
   return (
     <Explore
       {...props}
       query={query}
       ask={ask}
       options={options}
-      revision={plan?.revision}
-      key={JSON.stringify([plan?.revision, options.map(params)])}
+      chosen={chosen}
+      select={(choices) => change(choices.slice(1).map((i) => keys[i]))}
+      revision={revision}
+      key={JSON.stringify([revision, selected])}
     />
   );
 }
 function Explore({
   options,
+  chosen,
+  select,
   revision,
   query,
   ask,
   ...props
-}: Props & { query: string; ask: (s: string) => void; options: Scope[]; revision?: number }) {
-  const [chosen, select] = useState<number[]>([0]);
+}: Props & {
+  chosen: number[];
+  select: (choices: number[]) => void;
+  query: string;
+  ask: (s: string) => void;
+  options: Scope[];
+  revision?: number;
+}) {
   const [results, set] = useState<Result[]>([]);
   const [authority, verify] = useState<string>();
   const [picked, pick] = useState<string[]>([]);
   const [busy, wait] = useState(false);
   const [error, fail] = useState('');
+  const [saved, notify] = useState(false);
   const [editing, edit] = useState<Example>();
   const current = useRef(true);
+  const trigger = useRef<HTMLButtonElement>(null);
   const last = useRef(props);
   last.current = props;
   const sources = chosen.map((i) => options[i]);
   const input = { scopes: sources.map(params), query: query.trim(), outcomeRevision: revision };
   const context = contextFor(results, sources, picked, props.draft, query.trim());
   const reset = () => {
+    notify(false);
     move({});
     verify(undefined);
     set([]);
@@ -138,7 +165,7 @@ function Explore({
       document.removeEventListener('visibilitychange', validate);
     };
   }, [authority, scopeKey, busy]);
-  async function run(add = false) {
+  async function run(add = false, afterSave = false) {
     wait(true);
     fail('');
     try {
@@ -168,12 +195,23 @@ function Explore({
         return;
       }
       reset();
+      notify(afterSave);
       verify(response.authority);
       set(fresh);
-    } catch {
+    } catch (reason) {
       if (current.current) {
         reset();
-        fail('Couldn’t verify these folders. Check access and memory settings, then try again.');
+        const message = String(reason);
+        const advice = [
+          'Name a component or behaviour',
+          'Shorten the question',
+          'Select fewer folders',
+          'Another search is running',
+          'A map is already being prepared',
+          'Project scan timed out. Try fewer folders.',
+          'Linked projects changed. Review the project selection.',
+        ].find((s) => message.includes(s));
+        fail(advice ?? 'Couldn’t verify these folders. Check project access and try again.');
       }
     } finally {
       if (current.current) wait(false);
@@ -189,12 +227,15 @@ function Explore({
   const cards = results.map((result, index) => {
     const scope = sources[index];
     const paths = [...new Set(result.hits.flatMap((hit) => (hit.path ? [hit.path] : [])))];
+    const pivot = pivots[index];
     const { affected, via } = impact(result.nodes, pivots[index] ? [pivots[index]] : paths);
     const related = result.nodes.filter((n) => affected.has(n.path));
     const tests = related.filter((n) => isTest(n.path));
     const services = new Set(related.map((n) => n.service).filter((v) => v != null));
     const source = (path: string, line?: number) =>
-      index === 0 ? (
+      !result.nodes.some((n) => n.path === path && n.digest) ? (
+        <code>{path} · Preview unavailable</code>
+      ) : index === 0 ? (
         <button
           className="pi-source"
           onClick={() => (props.studio ? props.studio(path, scope.folder, line) : props.read(path))}
@@ -242,19 +283,32 @@ function Explore({
     return (
       <article key={index}>
         <header>
-          <strong>{scope.name}</strong>
+          <h3>{scope.name}</h3>
           <small>Scanned {new Date(result.checked).toLocaleTimeString()}</small>
         </header>
         <small>
-          {result.nodes.length} {result.nodes.length === 1 ? 'file' : 'files'} checked ·{' '}
+          {result.nodes.length} {result.nodes.length === 1 ? 'file' : 'files'} mapped ·{' '}
+          {result.scanned !== undefined && result.scanned !== result.nodes.length && (
+            <>{result.scanned} searched · </>
+          )}
           {result.partial ? 'Partial scan · ' : ''}
           {index === 0 ? 'Current folder' : 'Included by you'}
         </small>
-        {result.hits.length > 0 ? (
+        {pivot && (
+          <div className="pi-route">
+            <strong>Simulating a change to {pivot}</strong>
+            <button onClick={() => move({ ...pivots, [index]: '' })}>Reset simulation</button>
+          </div>
+        )}
+        {result.hits.length > 0 && !paths.length ? (
+          <small>Only saved notes matched. No source connections to trace.</small>
+        ) : result.hits.length > 0 ? (
           <>
             <div className="pi-flow">
               {[
-                [paths.length, paths.length === 1 ? 'Match' : 'Matches'],
+                pivot
+                  ? [1, 'Selected file']
+                  : [paths.length, paths.length === 1 ? 'Match' : 'Matches'],
                 [via.size, via.size === 1 ? 'Importer' : 'Importers'],
                 [tests.length, tests.length === 1 ? 'Test' : 'Tests'],
               ].map(([count, label]) => (
@@ -271,7 +325,7 @@ function Explore({
           </>
         ) : (
           <p>
-            {query
+            {query.trim()
               ? 'No matches in the scanned files or current notes.'
               : 'No recognised entry point. Search for a component.'}
           </p>
@@ -306,14 +360,16 @@ function Explore({
                 new Map(
                   result.nodes.map((n) => [
                     n.path,
-                    owners.get(n.path) ??
-                      (isTest(n.path)
-                        ? 'Test'
-                        : paths.includes(n.path)
-                          ? 'Match'
-                          : affected.has(n.path)
-                            ? 'Possible impact'
-                            : 'Dependency'),
+                    pivot === n.path
+                      ? 'Simulated change'
+                      : (owners.get(n.path) ??
+                        (isTest(n.path)
+                          ? 'Test'
+                          : paths.includes(n.path)
+                            ? 'Match'
+                            : affected.has(n.path)
+                              ? 'Possible impact'
+                              : 'Dependency')),
                   ]),
                 )
               }
@@ -336,7 +392,7 @@ function Explore({
                 )}
                 <small>
                   {hit.kind === 'Source'
-                    ? (query ? 'Matched “' + hit.matched + '”' : 'Possible entry point') +
+                    ? (query.trim() ? 'Matched “' + hit.matched + '”' : 'Possible entry point') +
                       (hit.path && owners.has(hit.path) ? ' · ' + owners.get(hit.path) : '')
                     : hit.kind +
                       ' · ' +
@@ -349,7 +405,7 @@ function Explore({
                 {hit.kind !== 'Source' && hit.path && source(hit.path)}
               </div>
               <button
-                disabled={busy}
+                disabled={busy || !!editing}
                 aria-pressed={selected}
                 aria-label={
                   (selected ? 'Remove ' : 'Include ') +
@@ -400,7 +456,11 @@ function Explore({
                 )}
               </div>
             ))}
-            {index === 0 && <button onClick={props.memory}>Review memory</button>}
+            {index === 0 ? (
+              <button onClick={props.memory}>Review memory</button>
+            ) : (
+              <small>Open {scope.name} and review its project memory to update these notes.</small>
+            )}
           </details>
         )}
         {index === 0 && !!result.examples.length && (
@@ -412,8 +472,10 @@ function Explore({
                 <p>{e.note}</p>
                 <button
                   disabled={busy || !!editing}
-                  onClick={() => {
+                  onClick={(event) => {
+                    trigger.current = event.currentTarget;
                     fail('');
+                    notify(false);
                     edit(e);
                     requestAnimationFrame(() => {
                       document
@@ -480,11 +542,17 @@ function Explore({
             }}
           />
           <button className="primary" disabled={busy || props.blocked || !!editing}>
-            {busy ? 'Checking…' : query.trim() ? 'Explore' : 'Find entry points'}
+            {busy
+              ? 'Checking…'
+              : results.length
+                ? 'Refresh results'
+                : query.trim()
+                  ? 'Explore'
+                  : 'Find entry points'}
           </button>
         </div>
         {options.length > 1 ? (
-          <details>
+          <details open={chosen.length > 1}>
             <summary>
               {chosen.length} of {options.length} folders · Choose scope
             </summary>
@@ -510,15 +578,19 @@ function Explore({
         )}
       </form>
       {error && <p role="alert">{error}</p>}
+      {saved && <p role="status">Saved to project memory.</p>}
       {editing && (
         <Review
           example={editing}
           scope={sources[0]}
           result={results[0]}
-          close={() => edit(undefined)}
+          close={() => {
+            edit(undefined);
+            requestAnimationFrame(() => trigger.current?.focus());
+          }}
           saved={() => {
             edit(undefined);
-            void run();
+            void run(false, true);
           }}
         />
       )}
@@ -539,8 +611,8 @@ function Explore({
               className="pi-jump"
               onClick={() => {
                 const el = document.getElementById('pi-draft');
-                el?.focus();
-                el?.scrollIntoView({ block: 'end' });
+                el?.focus({ preventScroll: true });
+                el?.scrollIntoView({ block: 'start' });
               }}
             >
               Review draft · {picked.length} selected
@@ -554,9 +626,14 @@ function Explore({
             ) : (
               <>
                 <small>
-                  About {context.estimate} tokens · {context.duplicates} already included
+                  About {context.estimate} tokens
+                  {context.duplicates > 0 && ' · ' + context.duplicates + ' already included'}
                 </small>
-                <pre>{context.content}</pre>
+                {context.content ? (
+                  <pre>{context.content}</pre>
+                ) : (
+                  <p>These excerpts are already in your draft.</p>
+                )}
                 {!context.fits && (
                   <p role="alert">Remove an excerpt or shorten the existing draft.</p>
                 )}
@@ -678,6 +755,13 @@ function LinkedSource({
   const [busy, wait] = useState(false);
   const [text, show] = useState('');
   const [error, fail] = useState(false);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   async function peek() {
     if (text) {
       show('');
@@ -694,13 +778,16 @@ function LinkedSource({
     };
     try {
       await validate();
+      if (!mounted.current) return;
       const file = await request<{ path: string; text: string }>('architecture/source', {
         ...params(scope),
         path,
         digest,
       });
+      if (!mounted.current) return;
       if (file.path !== path) throw Error();
       await validate();
+      if (!mounted.current) return;
       const start = Math.max(0, line - 4);
       show(
         file.text

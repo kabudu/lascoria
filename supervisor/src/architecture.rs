@@ -56,6 +56,11 @@ pub async fn visit(db: &SharedDb, p: &Value) -> Result<Value> {
 }
 
 pub async fn read(db: &SharedDb, p: &Value) -> Result<Value> {
+    Ok(read_map(db, p, false).await?.0)
+}
+
+// Source buffers are separate from the serializable map and never enter the link cache.
+async fn read_map(db: &SharedDb, p: &Value, capture: bool) -> Result<(Value, intelligence::Texts)> {
     let slot = ADMISSION
         .try_acquire()
         .context("A map is already being prepared")?;
@@ -85,7 +90,7 @@ pub async fn read(db: &SharedDb, p: &Value) -> Result<Value> {
         row["id"].as_str().context("Session ID missing")?,
         p["folderId"].as_str(),
     )?;
-    let (mut result, validation) = if let Some(commit) = selected {
+    let (mut result, validation, texts) = if let Some(commit) = selected {
         let tree = history::tree(&root, commit, !checks.is_empty()).await?;
         let state = history::validation(&checks, tree.fingerprint.as_deref(), true);
         let map = tokio::task::spawn_blocking(move || {
@@ -96,6 +101,7 @@ pub async fn read(db: &SharedDb, p: &Value) -> Result<Value> {
                 &tree.changed,
                 &mut Index::new(),
                 Some(&tree.files),
+                None,
             )?;
             if tree.partial {
                 map["partial"] = json!(true);
@@ -103,7 +109,7 @@ pub async fn read(db: &SharedDb, p: &Value) -> Result<Value> {
             Ok::<Value, anyhow::Error>(map)
         })
         .await??;
-        (map, state)
+        (map, state, intelligence::Texts::default())
     } else {
         let run = |args| {
             git::run_with(
@@ -139,12 +145,14 @@ pub async fn read(db: &SharedDb, p: &Value) -> Result<Value> {
             workspace::files_fingerprint(&root).await.ok()
         };
         let state = history::validation(&checks, files.as_deref(), false);
-        let map = tokio::task::spawn_blocking(move || {
+        let (map, texts) = tokio::task::spawn_blocking(move || {
             let _lease = lease;
-            inventory(&root, &names, &changes)
+            let mut texts = intelligence::Texts::default();
+            let map = inventory(&root, &names, &changes, capture.then_some(&mut texts))?;
+            Ok::<_, anyhow::Error>((map, texts))
         })
         .await??;
-        (map, state)
+        (map, state, texts)
     };
     ensure!(
         scope(&db.lock().unwrap(), p)? == row,
@@ -162,7 +170,7 @@ pub async fn read(db: &SharedDb, p: &Value) -> Result<Value> {
     }
     result["validation"] = validation;
     result["observedAtMillis"] = json!(crate::db::now_ms());
-    Ok(result)
+    Ok((result, texts))
 }
 
 fn valid(path: &str) -> bool {
@@ -278,9 +286,14 @@ fn references(paths: &BTreeSet<&str>, path: &str, bytes: &[u8]) -> (Vec<Value>, 
     }
     (links, false)
 }
-fn inventory(root: &Path, names: &[u8], changes: &[u8]) -> Result<Value> {
+fn inventory(
+    root: &Path,
+    names: &[u8],
+    changes: &[u8],
+    texts: Option<&mut intelligence::Texts>,
+) -> Result<Value> {
     let mut previous = std::mem::take(&mut *LAST.lock().unwrap());
-    let result = index(root, names, changes, &mut previous, None);
+    let result = index(root, names, changes, &mut previous, None, texts);
     *LAST.lock().unwrap() = previous;
     result
 }
@@ -290,6 +303,7 @@ fn index(
     changes: &[u8],
     previous: &mut Index,
     historical: Option<&BTreeMap<String, Vec<u8>>>,
+    mut texts: Option<&mut intelligence::Texts>,
 ) -> Result<Value> {
     let mut next = Index::new();
     let mut seed = Sha256::new();
@@ -405,6 +419,11 @@ fn index(
             break;
         };
         output_budget = remaining;
+        if let Some(texts) = texts.as_deref_mut()
+            && node["digest"].is_string()
+        {
+            texts.capture(path, bytes);
+        }
         nodes.push(node);
     }
     *previous = next;
@@ -426,11 +445,11 @@ mod tests {
         std::fs::write(root.join("core/auth.rs"), "")?;
         let mut cache = Index::new();
         let names = b"core/Cargo.toml\0core/Dockerfile\0core/lib.rs\0core/auth.rs\0";
-        let first = index(&root, names, b"", &mut cache, None)?;
-        let repeated = index(&root, names, b"", &mut cache, None)?;
-        let removed = index(&root, b"core/lib.rs\0", b"", &mut cache, None)?;
+        let first = index(&root, names, b"", &mut cache, None, None)?;
+        let repeated = index(&root, names, b"", &mut cache, None, None)?;
+        let removed = index(&root, b"core/lib.rs\0", b"", &mut cache, None, None)?;
         std::fs::write(&file, "pub mod data;")?;
-        let edited = index(&root, names, b"core/lib.rs\0", &mut cache, None)?;
+        let edited = index(&root, names, b"core/lib.rs\0", &mut cache, None, None)?;
         std::fs::remove_dir_all(&root)?;
         assert_eq!(first, repeated);
         assert_ne!(first["revisionKey"], removed["revisionKey"]);
@@ -464,7 +483,7 @@ mod tests {
             let mut cache = Index::new();
             for pass in 0..3 {
                 let start = std::time::Instant::now();
-                let map = index(&root, &files, b"", &mut cache, None)?;
+                let map = index(&root, &files, b"", &mut cache, None, None)?;
                 let elapsed = start.elapsed();
                 let bytes = serde_json::to_vec(&map)?.len();
                 eprintln!("dense map {pass}: {elapsed:?}, {bytes} bytes");
@@ -502,7 +521,7 @@ mod tests {
             "// sensitive fixture\nimport { x } from './b';",
         )?;
         std::fs::write(root.join("b.ts"), "export const x = 1")?;
-        let snapshot = inventory(&root, b"a.ts\0b.ts\0", b"b.ts\0");
+        let snapshot = inventory(&root, b"a.ts\0b.ts\0", b"b.ts\0", None);
         std::fs::remove_dir_all(&root)?;
         let snapshot = snapshot?;
         assert_eq!(

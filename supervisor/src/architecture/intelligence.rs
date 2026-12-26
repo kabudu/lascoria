@@ -1,9 +1,29 @@
 //! An explicit, ephemeral comparison. Each folder keeps its own notebook and trust boundary.
-use super::{knowledge, source, studio_recall, workspace};
+use super::{knowledge, source, studio_recall};
 use crate::{db::Db, mission::outcome, studio::files, worker::SharedDb};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, path::Path};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Default)]
+pub(super) struct Texts {
+    files: BTreeMap<String, String>,
+    bytes: usize,
+}
+impl Texts {
+    pub(super) fn capture(&mut self, path: &str, bytes: Vec<u8>) {
+        if self.files.len() >= 128
+            || self.bytes + bytes.len() > 2 * 1024 * 1024
+            || files::validate(path).is_err()
+        {
+            return;
+        }
+        if let Ok(text) = String::from_utf8(bytes) {
+            self.bytes += text.len();
+            self.files.insert(path.into(), text);
+        }
+    }
+}
 
 const CONCEPTS: &[&[&str]] = &[
     &[
@@ -36,10 +56,7 @@ const CONCEPTS: &[&[&str]] = &[
     &["logging", "logger", "logs", "telemetry", "tracing"],
 ];
 fn concepts(query: &str) -> Vec<String> {
-    let query = query
-        .to_lowercase()
-        .replace("sign in", "signin")
-        .replace("log in", "login");
+    let query = normalize(query);
     let mut words = Vec::new();
     for word in query
         .split(|c: char| !c.is_alphanumeric())
@@ -94,12 +111,16 @@ fn concepts(query: &str) -> Vec<String> {
 fn authorise(db: &Db, inputs: &[Value], revision: &Value) -> Result<Vec<Value>> {
     let rows = inputs
         .iter()
-        .map(|p| studio_recall::check_scope(db, p))
+        .map(|p| {
+            studio_recall::check_generation(db, p)?;
+            knowledge::exploration_scope(db, p)
+        })
         .collect::<Result<Vec<_>>>()?;
     let first = &rows[0];
     let cross = rows
         .iter()
         .any(|r| r["projectContext"]["id"] != first["projectContext"]["id"]);
+    let mut sessions = BTreeMap::new();
     let mut keys = BTreeSet::new();
     for (row, input) in rows.iter().zip(inputs) {
         ensure!(
@@ -108,6 +129,11 @@ fn authorise(db: &Db, inputs: &[Value], revision: &Value) -> Result<Vec<Value>> 
         );
         if cross {
             outcome::check_link(db, revision, &row["projectContext"])?;
+            let previous = sessions.insert(row["projectContext"]["id"].as_str(), &row["id"]);
+            ensure!(
+                previous.is_none_or(|id| id == &row["id"]),
+                "Choose one session per project"
+            );
         } else {
             ensure!(row["id"] == first["id"], "Choose folders in this session");
         }
@@ -115,28 +141,35 @@ fn authorise(db: &Db, inputs: &[Value], revision: &Value) -> Result<Vec<Value>> 
     Ok(rows)
 }
 
+fn normalize(s: &str) -> String {
+    let mut lower = String::new();
+    let mut chars = s.chars().peekable();
+    let mut previous = ' ';
+    while let Some(c) = chars.next() {
+        if c.is_uppercase()
+            && (previous.is_lowercase()
+                || (previous.is_uppercase() && chars.peek().is_some_and(|x| x.is_lowercase())))
+            || previous.is_ascii_digit() != c.is_ascii_digit()
+        {
+            lower.push(' ');
+        }
+        lower.extend(c.to_lowercase());
+        previous = c;
+    }
+    lower
+        .replace("sign in", "signin")
+        .replace("log in", "login")
+}
 fn find<'a>(s: &str, terms: &'a [String]) -> Option<&'a str> {
     if terms.is_empty() {
         return None;
     }
-    let mut lower = String::new();
-    let mut previous = false;
-    for c in s.chars() {
-        if previous && c.is_uppercase() {
-            lower.push(' ');
-        }
-        lower.extend(c.to_lowercase());
-        previous = c.is_lowercase();
-    }
-    let lower = lower
-        .replace("sign in", "signin")
-        .replace("log in", "login");
-    lower
+    normalize(s)
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .find_map(|word| terms.iter().find(|t| word == *t).map(String::as_str))
 }
-fn analyse(root: &Path, map: &Value, book: &Value, key: &str, terms: &[String]) -> Result<Value> {
+fn analyse(texts: &Texts, map: &Value, book: &Value, key: &str, terms: &[String]) -> Result<Value> {
     let nodes = map["nodes"].as_array().context("Map unavailable")?;
     let mut partial = map["partial"] == true;
     let mut records = vec![];
@@ -150,6 +183,8 @@ fn analyse(root: &Path, map: &Value, book: &Value, key: &str, terms: &[String]) 
             Some("Conflicting guidance")
         } else if note["stale"] == true {
             Some("Project changed")
+        } else if note["path"].is_string() && !node.is_some_and(|n| n["digest"].is_string()) {
+            Some("Source unavailable")
         } else if note["path"].is_string()
             && !node.is_some_and(|n| n["digest"].is_string() && n["digest"] == note["digest"])
         {
@@ -172,7 +207,7 @@ fn analyse(root: &Path, map: &Value, book: &Value, key: &str, terms: &[String]) 
                     );
                 }
                 for link in links {
-                    if !old.contains(&link["path"]) {
+                    if !old.contains(&link["path"]) && !added.contains(&&link["path"]) {
                         added.push(&link["path"]);
                     }
                 }
@@ -193,62 +228,56 @@ fn analyse(root: &Path, map: &Value, book: &Value, key: &str, terms: &[String]) 
             records.push(entry);
         }
     }
-    let mut remaining = 2 * 1024 * 1024usize;
-    let mut inspected = 0;
-    let mut scanned_bytes = 0;
     let mut graph = Vec::new();
     for node in nodes {
         let Some(path) = node["path"].as_str().filter(|s| files::validate(s).is_ok()) else {
-            continue;
-        };
-        if inspected >= 128 || remaining == 0 {
-            partial = true;
-            break;
-        }
-        if !node["digest"].is_string() {
-            partial = true;
-            continue;
-        }
-        inspected += 1;
-        let Ok(file) = files::read_bounded(root, path, remaining) else {
             partial = true;
             continue;
         };
-        remaining = remaining.saturating_sub(file.text.len());
-        if node["digest"] != source::fingerprint(file.text.as_bytes()) {
-            partial = true;
-            continue;
-        }
-        scanned_bytes += file.text.len();
         graph.push(node);
-        let mut hit = find(path, terms).map(|w| (w, 1, path));
-        for (i, line) in file.text.lines().enumerate() {
+        let text = texts.files.get(path);
+        partial |= text.is_none();
+        if !node["digest"].is_string() {
+            continue;
+        }
+        let mut hit = None;
+        let mut comment = None;
+        for (i, line) in text.into_iter().flat_map(|t| t.lines()).enumerate() {
             if line.len() > 256 {
                 partial |= !terms.is_empty() && hit.is_none();
                 continue;
             }
             let line = line.trim();
-            if let Some((kind, body)) = proposal(line) {
-                if !book["entries"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .any(|e| e["path"] == path && e["kind"] == kind)
-                    && examples.len() < 6
-                {
-                    examples.push(json!({
-                        "path":path, "digest":node["digest"], "line":i+1,
-                        "kind":kind, "note":body
-                    }));
-                }
-                continue;
+            if book["examplesAllowed"] == true
+                && examples.len() < 6
+                && let Some((kind, body)) = proposal(line)
+                && !book["entries"].as_array().into_iter().flatten().any(|e| {
+                    e["path"] == path
+                        && e["kind"] == kind
+                        && e["expired"] != true
+                        && e["note"]
+                            .as_str()
+                            .is_some_and(|n| n.trim().eq_ignore_ascii_case(body))
+                })
+            {
+                examples.push(json!({
+                    "path":path, "digest":node["digest"], "line":i+1,
+                    "kind":kind, "note":body
+                }));
             }
-            if hit.is_none_or(|(_, _, s)| s == path)
+            if hit.is_none()
                 && let Some(w) = find(line, terms)
             {
-                hit = Some((w, i + 1, line));
+                if line.starts_with("//") || line.starts_with('#') {
+                    comment.get_or_insert((w, i + 1, line));
+                } else {
+                    hit = Some((w, i + 1, line));
+                }
             }
         }
+        let hit = hit
+            .or(comment)
+            .or_else(|| find(path, terms).map(|w| (w, 1, path)));
         let name = path
             .rsplit('/')
             .next()
@@ -256,10 +285,13 @@ fn analyse(root: &Path, map: &Value, book: &Value, key: &str, terms: &[String]) 
             .split('.')
             .next()
             .unwrap_or("");
-        let entry = matches!(
-            name,
-            "main" | "app" | "index" | "server" | "lib" | "App" | "__main__"
-        );
+        let entry = !path
+            .split(['/', '.', '-', '_'])
+            .any(|s| matches!(s, "test" | "tests" | "spec" | "specs"))
+            && matches!(
+                name,
+                "main" | "app" | "index" | "server" | "lib" | "App" | "__main__"
+            );
         if let Some((word, line, snippet)) =
             hit.or_else(|| (terms.is_empty() && entry).then_some(("entry point", 1, path)))
         {
@@ -288,7 +320,9 @@ fn analyse(root: &Path, map: &Value, book: &Value, key: &str, terms: &[String]) 
         records.sort_by_key(|r| (r["kind"] != "Source", r["pinned"] != true));
         hits.extend(records.iter().take(8).cloned());
     } else {
-        for h in knowledge::rank(key, &records, terms.join(" "))? {
+        let ranked = knowledge::ranked(key, &records, terms.join(" "), 13)?;
+        partial |= ranked.len() > 12;
+        for h in ranked.into_iter().take(12) {
             if let Some(n) = records.iter().find(|n| n["id"] == h["id"]) {
                 let mut item = n.clone();
                 item["matches"] = h["matches"].clone();
@@ -305,7 +339,7 @@ fn analyse(root: &Path, map: &Value, book: &Value, key: &str, terms: &[String]) 
     partial |= records.iter().filter(|r| r["kind"] == "Source").count()
         > hits.iter().filter(|r| r["kind"] == "Source").count();
     Ok(json!({
-        "nodes":graph, "partial":partial, "bytes":scanned_bytes, "hits":hits,
+        "nodes":graph, "partial":partial, "bytes":texts.bytes,"scanned":texts.files.len(), "hits":hits,
         "examples":examples, "warnings":warnings, "key":map["revisionKey"],
         "checked":map["observedAtMillis"], "revision":book["revision"]
     }))
@@ -324,7 +358,12 @@ fn proposal(line: &str) -> Option<(&'static str, &str)> {
         ("Prefer ", "Convention"),
     ] {
         if comment.starts_with(prefix) && comment.len() > prefix.len() {
-            return Some((kind, comment));
+            let body = if prefix.ends_with(':') {
+                comment[prefix.len()..].trim()
+            } else {
+                comment
+            };
+            return (!body.is_empty()).then_some((kind, body));
         }
     }
     None
@@ -357,7 +396,11 @@ pub async fn explore(db: &SharedDb, p: &Value) -> Result<Value> {
             })
         })
         .collect();
-    let check = || authorise(&db.lock().unwrap(), &inputs, &p["outcomeRevision"]);
+    let lock = || {
+        db.lock()
+            .map_err(|_| anyhow::anyhow!("Session unavailable"))
+    };
+    let check = || authorise(&*lock()?, &inputs, &p["outcomeRevision"]);
     let rows = check()?;
     let authority = source::fingerprint(&serde_json::to_vec(&rows)?);
     if p["validateOnly"] == true {
@@ -365,29 +408,30 @@ pub async fn explore(db: &SharedDb, p: &Value) -> Result<Value> {
     }
     static SEARCH: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let permit = std::sync::Arc::new(SEARCH.try_acquire().context("Another search is running")?);
+    let mut budget = 1024usize * 1024 - 256;
     let mut results = vec![];
     for (input, row) in inputs.iter().zip(&rows) {
-        let map = super::read(db, input).await?;
-        let scoped = workspace::scoped(row, input["folderId"].as_str())?;
-        let path = Path::new(scoped["workspace"].as_str().context("Missing workspace")?);
-        let root = std::fs::canonicalize(path)?;
-        ensure!(dunce::simplified(&root) == path, "Folder moved");
-        let book = knowledge::knowledge(&db.lock().unwrap(), input)?;
+        let (map, texts) = super::read_map(db, input, true).await?;
+        let mut book = if row["allowNotes"] == true {
+            knowledge::knowledge(&*lock()?, input)?
+        } else {
+            json!({"entries":[],"revision":0})
+        };
+        book["examplesAllowed"] = json!(row["allowExamples"] == true && row["allowNotes"] == true);
         let terms = terms.clone();
         let key = super::memory_key(row, input)?;
         let lease = permit.clone();
         let value = tokio::task::spawn_blocking(move || {
             let _lease = lease;
-            analyse(&root, &map, &book, &key, &terms)
+            analyse(&texts, &map, &book, &key, &terms)
         })
         .await??;
+        budget = budget
+            .checked_sub(serde_json::to_vec(&value)?.len() + 1)
+            .context("Select fewer folders")?;
         results.push(value);
     }
     ensure!(check()? == rows, "Access or guidance changed. Refresh.");
-    ensure!(
-        serde_json::to_vec(&results)?.len() <= 1024 * 1024,
-        "Select fewer folders"
-    );
     Ok(json!({"results":results,"authority":authority}))
 }
 
@@ -395,9 +439,43 @@ pub async fn explore(db: &SharedDb, p: &Value) -> Result<Value> {
 mod tests {
     use super::*;
     #[test]
+    fn graph_survives_text_budget_and_oversize_sources() -> Result<()> {
+        let mut texts = Texts::default();
+        let mut nodes = vec![];
+        for i in 0..130 {
+            let path = format!("a{i}.ts");
+            texts.capture(&path, b"export const login = true;".to_vec());
+            nodes.push(json!({"path":path,"digest":"safe","links":[]}));
+        }
+        nodes.push(json!({"path":"big.ts","digest":null,"links":[{"path":"a129.ts","line":1}]}));
+        let map = json!({"nodes":nodes});
+        let book = json!({"entries":[{"path":"a129.ts","digest":"safe","eligible":true,"id":"d","updated":1,"kind":"Decision","note":"login"},
+            {"path":"big.ts","digest":"old","topic":"Large file"}]});
+        let result = analyse(&texts, &map, &book, "test", &concepts("authentication"))?;
+        assert_eq!(texts.files.len(), 128);
+        assert_eq!(result["nodes"].as_array().unwrap().len(), 131);
+        assert_eq!(result["warnings"][0]["reason"], "Source unavailable");
+        assert_eq!(result["partial"], true);
+        assert!(
+            result["hits"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|h| h["id"] == "d")
+        );
+        Ok(())
+    }
+    #[test]
     fn search_matches_concepts_at_symbol_boundaries() {
+        assert_eq!(
+            find("verifyToken", &concepts("verifyToken")),
+            Some("verify")
+        );
         let terms = concepts("sign in");
         assert_eq!(find("const loginUser = true", &terms), Some("login"));
+        assert_eq!(find("OIDCProvider", &terms), Some("oidc"));
+        assert_eq!(find("SSOClient", &terms), Some("sso"));
+        assert_eq!(find("oauth2Client", &terms), Some("oauth"));
         assert_eq!(find("auth_token", &terms), Some("auth"));
         assert_eq!(find("author associated with this change", &terms), None);
     }

@@ -1374,6 +1374,12 @@ test(
     }
     assert.ok(!JSON.stringify(initial).includes('privateLoginMarker'));
     assert.equal(initial.results[1].examples[0].kind, 'Convention');
+    assert.match(
+      initial.results[0].hits.find((h) => h.path === 'shared.ts').note,
+      /export const login/,
+    );
+    const comments = await scan([scopes[0]], 'short');
+    assert.equal(comments.results[0].hits.find((h) => h.path === 'shared.ts').line, 1);
     assert.ok((await scan([scopes[0]], '')).results[0].hits.some((h) => h.path === 'app.ts'));
     const save = {
       ...scopes[0],
@@ -1388,7 +1394,34 @@ test(
       digest: initial.results[0].examples[0].digest,
       imports: [],
     };
+    await assert.rejects(
+      call('architecture/knowledge', { ...save, imports: 'invalid' }),
+      /Invalid reviewed imports/,
+    );
     const stored = await call('architecture/knowledge', save);
+    const verify = () =>
+      call('architecture/intelligence', {
+        query,
+        scopes: scopes.slice(0, 2),
+        outcomeRevision: 1,
+        validateOnly: true,
+      });
+    const policy = async (settingsRevision, disabled) =>
+      call('architecture/knowledge', {
+        ...scopes[0],
+        action: 'settings',
+        settingsRevision,
+        disabled,
+      });
+    const off = await policy(stored.settingsRevision, ['recall']);
+    const sourceOnly = await scan();
+    assert.ok(sourceOnly.results[0].hits.some((h) => h.kind === 'Source'));
+    assert.ok(!JSON.stringify(sourceOnly).includes(save.note));
+    assert.deepEqual(await verify(), { authority: sourceOnly.authority });
+    const noSuggestions = await policy(off.settingsRevision, ['suggestions']);
+    assert.notEqual((await verify()).authority, sourceOnly.authority);
+    assert.deepEqual((await scan()).results[0].examples, []);
+    await policy(noSuggestions.settingsRevision, []);
     const before = await scan();
     assert.ok(before.results[0].hits.some((h) => h.note === save.note));
     await writeFile(join(repos.app, 'shared.ts'), "import './app';\nexport const login=true;\n");
@@ -1428,6 +1461,7 @@ test(
     assert.equal(history.entries[0].history.at(-1).note, save.note);
     await call('workspace/outcome', { action: 'clear', confirm: true, revision: 1 });
     await assert.rejects(scan(), /Linked projects changed/);
+    await assert.rejects(verify(), /Linked projects changed/);
     assert.equal(model.requests.length, beforeExploring);
     assert.deepEqual(
       await Promise.all(roots.map((path) => git(path, 'status', '--porcelain'))),
