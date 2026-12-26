@@ -1707,7 +1707,16 @@ test(
     await chat(2);
     assert.ok(methods.includes('tools/list'));
     assert.ok(JSON.stringify(model.requests.at(-1)).includes('read_example'));
-    await call('resume', { sessionId });
+    const resumeId = randomUUID();
+    const resume = () => request(directory, 'resume', { sessionId }, resumeId);
+    const receipt = await resume();
+    const generation = find(await status()).generation;
+    assert.equal((await resume()).commandId, receipt.commandId);
+    assert.equal(find(await status()).generation, generation);
+    await assert.rejects(
+      request(directory, 'resume', { sessionId, computerUse: true }, resumeId),
+      /different payload/,
+    );
     await chat(3);
     assert.ok(JSON.stringify(model.requests.at(-1)).includes('read_example'));
     await trust(false);

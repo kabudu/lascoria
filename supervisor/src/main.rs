@@ -410,6 +410,7 @@ impl Actor {
         id: &str,
         request: Option<(&str, Value)>,
         trust_workspace: bool,
+        wire: Option<Value>,
     ) -> Result<Value> {
         let mut row = self.row(id)?;
         ensure!(
@@ -465,7 +466,7 @@ impl Actor {
                     )
                 });
             let command = self
-                .dispatch(&recovery_id, "resume", params, id, None)
+                .dispatch(&recovery_id, "resume", params, id, wire)
                 .await?;
             if command["status"] == "rejected" || command["status"] == "outcomeUnknown" {
                 bail!("Resume failed: {}", command["error"]);
@@ -509,7 +510,7 @@ impl Actor {
             && row["attempts"].as_u64().unwrap_or(0) < 2
         {
             let id = row["id"].as_str().unwrap();
-            if let Err(error) = self.recover(id, None, false).await {
+            if let Err(error) = self.recover(id, None, false, None).await {
                 self.record_recovery_failure(id, &error)?;
             }
         }
@@ -705,6 +706,7 @@ impl Actor {
                             json!({"sessionId":session,"agentConnections":connections}),
                         )),
                         trust,
+                        None,
                     )
                     .await;
                 if let Err(error) = &result
@@ -1472,11 +1474,14 @@ impl Actor {
             let session = session.to_owned();
             // Preserve only an already active, complete grant on an idle, current host.
             // Recovery from a lost host still requires explicit workspace consent.
-            if retain_workspace_trust && ecosystem::connections_active(&row) {
-                params["agentConnections"] = row["specialist"]["servers"].clone();
-            }
+            // The durable receipt must still match the original caller payload.
+            let wire = (retain_workspace_trust && ecosystem::connections_active(&row)).then(|| {
+                let mut outgoing = params.clone();
+                outgoing["agentConnections"] = row["specialist"]["servers"].clone();
+                outgoing
+            });
             let result = self
-                .recover(&session, Some((id, params)), retain_workspace_trust)
+                .recover(&session, Some((id, params)), retain_workspace_trust, wire)
                 .await;
             if let Err(error) = &result {
                 self.record_recovery_failure(&session, error)?;
