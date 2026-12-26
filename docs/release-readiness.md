@@ -5,7 +5,7 @@ Updated 8 November 2026, after v0.3.0. This is the consolidated product/release 
 ## Project Intelligence, v0.19.0
 
 - [x] Implement [local impact exploration](project-intelligence.md) and validate the controlled three-project journey.
-- [ ] Confirm final CI and native acceptance before release.
+- [x] Confirm local and hosted CI, native macOS and Linux walkthroughs, hosted Windows checks and the live subscription trial for [PR #76](https://github.com/kabudu/lascoria/pull/76).
 
 ## Living Runtime, v0.18.0
 
