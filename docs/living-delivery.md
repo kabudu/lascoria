@@ -94,6 +94,6 @@ Refresh history to reconcile an interrupted request. An unknown or unverified ou
 - [x] Chromium and WebKit checks for three widths, keyboard-accessible controls, contrast and scroll-end clearance on synthetic data.
 - [x] Native macOS light and dark screenshots for all five views. Verified focus and spacing when opening browser verification from a completed task on a synthetic staging profile.
 - [x] Local CI and hosted platform checks passed at 4e65eb8. See the pull request for validation of subsequent changes.
-- [ ] Separate live sandbox acceptance with a compatible GitHub environment. No live release or deployment is authorised by this build.
+- [x] Private GitHub sandbox with two synthetic versions. Verified both deployments, blocked rollback before rehearsal, confirmed rehearsal left the active revision unchanged and verified a fresh rollback receipt against the restored revision.
 
 Final review follow-up. Integration sessions remain reserved even after a new rehearsal replaces them. An oversized or non-text first diff no longer prevents choosing a different file. Packaged acceptance seeds a completed turn before restarting Muse. Unused installed filter drivers no longer block a trusted commit. Driver commands remain disabled, including when the commit uses the restricted execution environment.

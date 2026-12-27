@@ -53,3 +53,7 @@ windows-sys = { version = "0.101.0", features = ["Win32_System_Threading", "Win3
 
 [target.'cfg(target_os = "macos")'.build-dependencies]
 cc = "1"
+
+[patch.crates-io]
+# RUSTSEC-2026-0724 backport for consumers still requiring the 5.x API.
+zbus = { path = "../vendor/zbus5" }

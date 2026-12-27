@@ -5,7 +5,8 @@
 // Fails on any known vulnerability in the npm or Rust dependency graphs, on an advisory warning
 // that has not been reviewed below, and on any third-party licence outside the allowed set.
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync, lstatSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -108,6 +109,38 @@ export function rustLicenceAllowed(pkg) {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main();
 
+// Advisory data identifies packages by version, including path dependencies.
+// Only accept this exact reviewed local backport, never a registry copy.
+export function fixedHeaderDecoder(v, packages) {
+  if (
+    v.advisory.id !== 'RUSTSEC-2026-0724' ||
+    v.package.source !== null ||
+    v.package.name !== 'zbus' ||
+    v.package.version !== '5.19.0'
+  )
+    return false;
+  const dir = join(root, 'vendor/zbus5');
+  const matches = packages.filter((p) => p.name === 'zbus' && p.version === '5.19.0');
+  if (
+    matches.length !== 1 ||
+    matches[0].source !== null ||
+    matches[0].manifest_path !== join(dir, 'Cargo.toml') ||
+    matches[0].license !== 'MIT'
+  )
+    return false;
+  const hash = createHash('sha256');
+  for (const file of readdirSync(dir, { recursive: true })
+    .map((f) => f.replaceAll('\\', '/'))
+    .sort()) {
+    const path = join(dir, file);
+    const stat = lstatSync(path);
+    if (stat.isDirectory()) continue;
+    if (!stat.isFile()) return false;
+    hash.update(file + '\0' + createHash('sha256').update(readFileSync(path)).digest('hex') + '\n');
+  }
+  return hash.digest('hex') === '24152a1316ddf60d37ac1b3fe1a7b7ed0c1df840c4992be139b92a307f005932';
+}
+
 function main() {
   const problems = [];
   const run = (cmd, args, cwd = root) => {
@@ -154,10 +187,12 @@ function main() {
     const report = JSON.parse(
       run('cargo', ['audit', '--json', '--file', `${manifest}/Cargo.lock`]),
     );
-    for (const v of report.vulnerabilities.list)
+    for (const v of report.vulnerabilities.list) {
+      if (fixedHeaderDecoder(v, metadata.packages)) continue;
       problems.push(
         `${manifest}: ${v.advisory.id} ${v.package.name} ${v.package.version} ${v.advisory.title}`,
       );
+    }
     for (const list of Object.values(report.warnings ?? {}))
       for (const w of list) {
         const id = w.advisory?.id ?? `${w.kind} ${w.package.name}`;

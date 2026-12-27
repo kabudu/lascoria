@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { licenceAllowed, rustLicenceAllowed } from '../scripts/check-supply-chain.js';
+import { fileURLToPath } from 'node:url';
+import {
+  fixedHeaderDecoder,
+  licenceAllowed,
+  rustLicenceAllowed,
+} from '../scripts/check-supply-chain.js';
 
 test('licence expressions pass only when allowed terms can satisfy them', () => {
   for (const ok of [
@@ -36,4 +41,23 @@ test('IJG review applies only to the encoder version covered by the shipped noti
   assert.ok(!rustLicenceAllowed({ ...reviewed, name: 'other-encoder' }));
   assert.ok(!rustLicenceAllowed({ ...reviewed, version: '0.7.2' }));
   assert.ok(!rustLicenceAllowed({ ...reviewed, license: 'IJG AND GPL-3.0-only' }));
+});
+
+test('only the pinned local D-Bus decoder qualifies for the header backport', () => {
+  const pkg = { name: 'zbus', version: '5.19.0', source: null };
+  const advisory = { id: 'RUSTSEC-2026-0724' };
+  const local = {
+    ...pkg,
+    license: 'MIT',
+    manifest_path: fileURLToPath(new URL('../vendor/zbus5/Cargo.toml', import.meta.url)),
+  };
+  const item = { package: pkg, advisory };
+  assert.ok(fixedHeaderDecoder(item, [local]));
+  assert.equal(
+    fixedHeaderDecoder({ ...item, package: { ...pkg, source: 'registry' } }, [local]),
+    false,
+  );
+  assert.equal(fixedHeaderDecoder(item, [{ ...local, manifest_path: 'other' }]), false);
+  assert.equal(fixedHeaderDecoder({ ...item, advisory: { id: 'another' } }, [local]), false);
+  assert.equal(fixedHeaderDecoder(item, [local, { ...local, source: 'registry' }]), false);
 });
