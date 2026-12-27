@@ -400,7 +400,21 @@ test('browser verification captures before launch, then routes a native browser 
   tabLinked = false;
   endedLinks = 0;
   await sharedPreview.getByText('Check a shared preview', { exact: true }).click();
-  await page.getByText('Verify in browser', { exact: true }).click();
+  const verification = page.getByText('Verify in browser', { exact: true });
+  await verification.focus();
+  await verification.press('Enter');
+  const form = page.locator('#creative-verification form');
+  await expect(form).toBeVisible();
+  expect(
+    await form.evaluate((element) => {
+      const summary = element.previousElementSibling!;
+      const style = getComputedStyle(summary);
+      const edge =
+        summary.getBoundingClientRect().bottom +
+        Math.max(0, parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth));
+      return element.getBoundingClientRect().top - edge;
+    }),
+  ).toBeGreaterThanOrEqual(8);
   await expect(page.getByText(/Computer Use is unavailable in this session/)).toBeVisible();
   await expect(
     page.getByRole('button', { name: 'Capture revision and open preview' }),

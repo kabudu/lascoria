@@ -31,6 +31,7 @@ mod review;
 mod screenshots;
 mod search;
 mod session_names;
+mod ship;
 mod staging;
 mod storage_cleanup;
 mod studio;
@@ -60,6 +61,7 @@ const FEATURES: &[&str] = &[
     #[cfg(target_os = "macos")]
     "browserComputerUseOptIn",
     "agentEcosystem",
+    "livingDelivery",
     "skills",
     "usage",
     "modelSelection",
@@ -796,6 +798,19 @@ impl Actor {
             };
             if operation == "workspace/files" || operation == "workspace/file" {
                 return workspace::files(&row, &params).await;
+            }
+            if operation == "workspace/ship" {
+                return timeout(
+                    Duration::from_secs(55),
+                    ship::handle(
+                        &self.db,
+                        &row,
+                        &params,
+                        request["id"].as_str().unwrap_or_default(),
+                    ),
+                )
+                .await
+                .context("Delivery timed out. Refresh before deciding what to do next.")?;
             }
             if operation == "workspace/inspect" {
                 return workspace::inspect(&row).await;
@@ -1730,6 +1745,16 @@ async fn connection(
         )?;
         if request["operation"].as_str().is_some_and(|op| op.starts_with("studio/")) {
             ensure!(!enforced || peer_class == peer::Peer::Desktop, "Studio requires the desktop app");
+        }
+        if request["operation"]=="workspace/ship"{
+            ensure!(!enforced||peer_class==peer::Peer::Desktop,"Delivery requires the desktop app");
+            let params=&request["params"];
+            if matches!(params["action"].as_str(),Some("map"|"compare"|"conflict"|"checks"|"jobs"|"log"|"artifacts"|"history")){
+                let session=params["sessionId"].as_str().context("Session required")?;
+                let full=db.lock().unwrap().get("sessions",session)?.context("Unknown session")?;
+                let row=workspace::scoped(&full,params["folderId"].as_str())?;
+                return timeout(Duration::from_secs(52),ship::handle(&db,&row,params,"")).await.context("Delivery check timed out")?;
+            }
         }
         if peer_class == peer::Peer::RelayHelper && enforced {
             // Every helper operation names the helper's own session (relay_mcp sets it from

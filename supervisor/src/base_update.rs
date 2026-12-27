@@ -57,7 +57,7 @@ pub(crate) async fn run(root: &Path, args: &[&str], index: Option<&Path>) -> Res
     Ok(())
 }
 
-async fn git_path(root: &Path, file: &str) -> Result<PathBuf> {
+pub(crate) async fn git_path(root: &Path, file: &str) -> Result<PathBuf> {
     let name = read(
         root,
         &["rev-parse", "--path-format=absolute", "--git-path", file],
@@ -127,6 +127,9 @@ pub(crate) async fn guards(root: &Path) -> Result<()> {
             "Finish the existing Git operation first"
         );
     }
+    safe_config(root).await
+}
+pub(crate) async fn safe_config(root: &Path) -> Result<()> {
     // An attributes entry can select a configured external custom merge driver.
     // Ask for the full set of keys with a command that succeeds even for an empty config.
     let names = read(root, &["config", "--null", "--name-only", "--list"]).await?;

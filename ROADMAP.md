@@ -1,6 +1,6 @@
 # Lascoria roadmap
 
-**Next: v0.20.0, Agent Ecosystem.** [Project Intelligence](https://github.com/kabudu/lascoria/releases/tag/v0.19.0) shipped in v0.19.0.
+**Next: v0.21.0, Living Delivery.** [Agent Ecosystem](https://github.com/kabudu/lascoria/releases/tag/v0.20.0) shipped in v0.20.0.
 
 Our goal for v1.0.0 is a **Spatial Development Environment**. Select a component on the map, describe a change, see how work spreads across projects, intervene and verify the outcome. A developer should be able to take over from an agent at any point and return weeks later to understand why a decision was made.
 
@@ -49,6 +49,8 @@ See the [implementation and acceptance checklist](docs/agent-ecosystem.md).
 **Acceptance journey.** Import a review template into one project, inspect its access, run it, disable a capability and verify that another project is unaffected. Keep Muse Code as the execution engine.
 
 ## Living Delivery
+
+See the [35-item implementation and acceptance checklist](docs/living-delivery.md).
 
 Extend [selective staging](docs/staging.md), [review to delivery](docs/review-to-delivery.md), [PR follow-through](docs/pr-follow-through.md) and [parallel delivery](docs/parallel-delivery.md).
 
@@ -136,3 +138,4 @@ Before changing a target, record the proposed change separately. When the projec
 | 2026-12-25 | Retained the sequence proposed before v0.18.0. Earlier Production Workspace and Continuous Delivery ideas span Living Delivery and Living Operations. Personal development and extensibility span Personal Workspace and Agent Ecosystem. |
 | 2026-12-25 | Kept the later alternative v0.19.0 to v0.25.0 sequence as proposals. It would have displaced Project Intelligence with Living Changes and dropped a dedicated operations milestone without an agreed change. |
 | 2026-12-26 | After v0.19.0 shipped, start the agreed 30 Agent Ecosystem improvements in v0.20.0. The sequence to v1.0.0 is unchanged. |
+| 2026-12-27 | Begin Living Delivery with the agreed 35 improvements, including selected Git history and recovery capabilities from Living Changes. No release sequence change. |

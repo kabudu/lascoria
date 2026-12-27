@@ -1,6 +1,6 @@
 [package]
 name = "constellation-supervisor"
-version = "0.20.0"
+version = "0.21.0"
 edition = "2024"
 license = "Apache-2.0"
 rust-version = "1.100"
@@ -31,3 +31,7 @@ security-framework = "3.7"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 keyring = "4.2"
+
+[patch.crates-io]
+# RUSTSEC-2026-0724 backport for consumers still requiring the 5.x API.
+zbus = { path = "../vendor/zbus5" }

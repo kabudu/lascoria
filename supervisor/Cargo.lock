@@ -408,7 +408,7 @@ checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
 name = "constellation-supervisor"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -1211,7 +1211,7 @@ dependencies = [
 
 [[package]]
 name = "lascoria-runtime"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "dunce",
  "getrandom 0.4.4",
@@ -2979,8 +2979,6 @@ dependencies = [
 [[package]]
 name = "zbus"
 version = "5.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907"
 dependencies = [
  "async-broadcast",
  "async-executor",
