@@ -1942,8 +1942,18 @@ main {
 .browser-task-card > p {
   margin: 0;
 }
-.browser-verification-form {
+#creative-verification > summary {
+  border-radius: 6px;
+  padding-inline: 8px;
+  margin-inline: -8px;
+  outline-offset: -3px;
+}
+.layout-controls .browser-verification-form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 10px;
+  font-size: 0.8rem;
+  line-height: 1.5;
   gap: 10px;
 }
 .browser-verification-form p {
