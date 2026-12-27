@@ -4,6 +4,10 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+## 0.21.0 - 2026-12-27
+
+- **Living Delivery** connects branch history, change review, checks, releases and deployments to the work on your canvas.
+
 ## 0.20.0 - 2026-12-26
 
 - **Agents & integrations** in Settings lets you equip a specialist with reusable instructions, choose a model and review access before launch. Save team steps and pass selected results to the next session.

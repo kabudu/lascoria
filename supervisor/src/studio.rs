@@ -105,6 +105,9 @@ pub fn reserve_change(row: &Value) -> Result<Change> {
         .extend(roots.into_iter().map(|root| (id, root)));
     Ok(Change(id))
 }
+pub(crate) fn check_delivery(db: &SharedDb, root: &std::path::Path) -> Result<()> {
+    check_others(db, &canonical(root))
+}
 fn check_others(db: &SharedDb, file: &std::path::Path) -> Result<()> {
     ensure!(
         !CHANGES

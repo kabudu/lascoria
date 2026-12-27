@@ -42,7 +42,7 @@ async function until(fn, predicate, attempts = 200) {
   throw new Error('Architecture fixture did not converge');
 }
 
-async function fixture(t) {
+async function fixture(t, extra = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'la-map-')));
   const directory = join(root, 'state');
   const repos = { app: join(root, 'app'), api: join(root, 'api') };
@@ -71,6 +71,7 @@ async function fixture(t) {
       env: {
         ...process.env,
         ...model.env,
+        ...extra,
         SCH_STATE_DIR: directory,
         SCH_PROVIDER: 'meta',
         SCH_AUTH_MANAGED: '0',
@@ -1813,5 +1814,211 @@ test(
     await apply('installAvailable', { market: 'demo', name });
     await apply('remove', { name });
     await apply('marketRemove', { name: 'demo' });
+  },
+);
+
+test(
+  'Living Delivery binds a review to a task, rejects stale approvals and recovers a conflict',
+  { timeout: 180000 },
+  async (t) => {
+    const { directory, repos, status } = await fixture(t);
+    const root = repos.app;
+    const g = (...args) => git(root, ...args);
+    await g('config', 'user.name', 'QA');
+    await g('config', 'user.email', 'qa@example.test');
+    const branch = await g('branch', '--show-current');
+    await g('checkout', '-qb', 'other');
+    const file = join(root, 'shared.ts');
+    await writeFile(file, 'export const key=2;\n');
+    await g('commit', '-qam', 'feat: other');
+    await g('checkout', branch);
+    await writeFile(file, 'export const key=3;\n');
+    await g('commit', '-qam', 'fix: current');
+    const { sessionId } = await request(directory, 'start', { workspace: root }, randomUUID());
+    await until(status, (s) => s.sessions.some((v) => v.id === sessionId && v.state.current));
+    const call = (action, params = {}, id = randomUUID()) =>
+      request(directory, 'workspace/ship', { action, sessionId, ...params }, id);
+    async function apply(action, p = {}) {
+      const { confirm } = await call(action, p);
+      assert.ok(confirm);
+      const id = randomUUID();
+      const receipt = await call(action, { ...p, confirm }, id);
+      assert.equal(receipt.status, 'applied', JSON.stringify(receipt));
+      assert.deepEqual(await call(action, { ...p, confirm }, id), receipt);
+      return receipt.result;
+    }
+    const map = await call('map');
+    assert.equal(map.branch, branch);
+    const diff = await call('compare', { from: 'HEAD', to: 'other' });
+    assert.deepEqual(diff.overlap, ['shared.ts']);
+    await apply('comment', {
+      from: diff.from,
+      to: diff.to,
+      path: diff.path,
+      line: 5,
+      text: 'Two branches edit the same export.',
+    });
+    assert.equal((await call('map')).notes.length, 1);
+    const { confirm } = await call('merge', { target: 'other' });
+    await writeFile(file, 'keep me');
+    await assert.rejects(call('merge', { target: 'other', confirm }));
+    await apply('stash');
+    const stash = (await call('map')).stashes[0][1];
+    await apply('applyStash', { target: stash });
+    assert.equal(await readFile(file, 'utf8'), 'keep me');
+    await apply('stash');
+    assert.equal((await apply('merge', { target: 'other' })).conflicts, true);
+    const info = await call('conflict', { path: 'shared.ts' });
+    assert.match(info.ours, /key=3/);
+    assert.match(info.theirs, /key=2/);
+    await apply('resolve', {
+      path: 'shared.ts',
+      revision: info.revision,
+      text: 'export const key=4;\n',
+    });
+    await apply('continue');
+    assert.equal((await call('map')).dirty, false);
+    await apply('restore', { target: map.head, path: 'shared.ts' });
+    assert.match(await readFile(file, 'utf8'), /key=3/);
+    await apply('stash');
+    await apply('create', { name: 'example' });
+    await apply('rename', { name: 'example', newName: 'another' });
+    await apply('delete', { name: 'another' });
+    await assert.rejects(call('create', { name: 'lascoria/other' }));
+    await g('checkout', '-qb', 'replay', map.head);
+    assert.equal((await apply('rebase', { target: 'other' })).conflicts, true);
+    const rebase = await call('conflict', { path: 'shared.ts' });
+    await apply('resolve', {
+      path: 'shared.ts',
+      revision: rebase.revision,
+      text: 'export const key=5;\n',
+    });
+    await apply('continue');
+    assert.equal((await call('map')).branch, 'replay');
+    const ref = (await call('map')).refs.find(([r]) =>
+      r.startsWith('refs/lascoria/checkpoints/'),
+    )[0];
+    await apply('forget', { reference: ref });
+    await assert.rejects(call('forget', { reference: 'refs/heads/other' }));
+  },
+);
+
+test(
+  'Living Delivery reconciles lost dispatch across restart and requires fresh rollback evidence',
+  { skip: process.platform === 'win32', timeout: 240000 },
+  async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'ship-test-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const file = join(dir, 'journal.json');
+    const { directory, repos, status, restart } = await fixture(t, {
+      SCH_GH_BIN: resolve('testing/delivery-github.js'),
+      SCH_SHIP_FIXTURE: file,
+    });
+    const g = (...args) => git(repos.app, ...args);
+    await g('remote', 'add', 'origin', 'https://github.com/example/store.git');
+    await writeFile(
+      file,
+      JSON.stringify({ failed: true, sha: await g('rev-parse', 'HEAD'), runs: [], tags: {} }),
+    );
+    const state = async () => JSON.parse(await readFile(file, 'utf8'));
+    const { sessionId } = await request(directory, 'start', { workspace: repos.app }, randomUUID());
+    await until(status, (s) => s.sessions.some((v) => v.id === sessionId && v.state.current));
+    const call = (action, params = {}, id = randomUUID()) =>
+      request(directory, 'workspace/ship', { action, sessionId, ...params }, id);
+    async function apply(action, p = {}, expected = 'applied') {
+      const { confirm } = await call(action, p);
+      assert.ok(confirm);
+      const id = randomUUID();
+      const receipt = await call(action, { ...p, confirm }, id);
+      assert.equal(receipt.status, expected, JSON.stringify(receipt));
+      assert.deepEqual(await call(action, { ...p, confirm }, id), receipt);
+    }
+    assert.equal((await call('checks')).runs[0].conclusion, 'failure');
+    assert.equal((await call('jobs', { run: 1 })).jobs[0].failed[0], 'checkout');
+    const log = (await call('log', { job: 2 })).text;
+    assert.match(log, /checkout.ts:32/);
+    assert.doesNotMatch(log, /hidden-value/);
+    const first = { mode: 'deploy', environment: 'staging', tag: 'v1.0.0' };
+    const release = { tag: first.tag, notes: 'First release' };
+    await assert.rejects(call('publish', release));
+    await apply('rerun', { run: 1 });
+    await apply('publish', release);
+    await apply('configure', { environment: 'staging', workflow: 'site.yml' });
+    await apply('dispatch', first, 'outcomeUnknown');
+    await restart();
+    const history = async () => (await call('history')).history;
+    assert.equal((await history())[0].state, 'verified');
+    assert.equal((await state()).runs.length, 1);
+    await assert.rejects(call('dispatch', first));
+    const row = (await status()).sessions.find((v) => v.id === sessionId);
+    if (!row.state.current) await request(directory, 'resume', { sessionId }, randomUUID());
+    await until(status, (s) => s.sessions.some((v) => v.id === sessionId && v.state.current));
+    await g(
+      '-c',
+      'user.name=QA',
+      '-c',
+      'user.email=qa@example.test',
+      'commit',
+      '--allow-empty',
+      '-qm',
+      'fix: next',
+    );
+    await apply('publish', { tag: 'v1.0.1', notes: 'Change' });
+    await apply('dispatch', { ...first, tag: 'v1.0.1' });
+    assert.equal((await history())[0].state, 'verified');
+    const rollback = { ...first, mode: 'rollback' };
+    await assert.rejects(call('dispatch', rollback));
+    await apply('dispatch', { ...first, mode: 'rehearse' });
+    assert.equal((await history())[0].state, 'rehearsed');
+    await apply('dispatch', rollback);
+    await writeFile(file, JSON.stringify({ ...(await state()), hideLast: true }));
+    assert.equal((await history())[0].state, 'unverified');
+    await writeFile(file, JSON.stringify({ ...(await state()), hideLast: false }));
+    assert.equal((await history())[0].state, 'verified');
+    assert.equal((await state()).runs.length, 4);
+  },
+);
+test(
+  'Living Delivery binds one trusted commit to a staged tree and the exact hook',
+  { timeout: 120000, skip: process.platform === 'win32' },
+  async (t) => {
+    const { directory, repos, status } = await fixture(t);
+    const { sessionId } = await request(
+      directory,
+      'start',
+      { workspace: repos.app, isolated: true },
+      randomUUID(),
+    );
+    const s = await until(status, (s) =>
+      s.sessions.some((v) => v.id === sessionId && v.state.current),
+    );
+    const work = s.sessions.find((v) => v.id === sessionId).managedWorkspace.path;
+    const g = (...args) => git(work, ...args);
+    await g('config', 'user.name', 'QA');
+    await g('config', 'user.email', 'qa@example.test');
+    const hooks = join(repos.app, '.git', 'qa-hooks');
+    await mkdir(hooks);
+    await g('config', 'core.hooksPath', hooks);
+    const hook = join(hooks, 'pre-commit');
+    await writeFile(hook, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    await writeFile(join(work, 'shared.ts'), 'export const price=1;\n');
+    await g('add', 'shared.ts');
+    const call = (extra = {}) =>
+      request(
+        directory,
+        'workspace/ship',
+        { action: 'commit', sessionId, message: 'fix: price', trust: true, ...extra },
+        randomUUID(),
+      );
+    await assert.rejects(call({ trust: false }));
+    await g('config', 'gpg.ssh.defaultKeyCommand', 'ignored');
+    await assert.rejects(call());
+    await g('config', '--unset', 'gpg.ssh.defaultKeyCommand');
+    const before = await call();
+    await writeFile(hook, '#!/bin/sh\necho changed > shared.ts\ngit add shared.ts\n');
+    await assert.rejects(call({ confirm: before.confirm }));
+    const result = await call({ confirm: (await call()).confirm });
+    assert.equal(result.status, 'applied', JSON.stringify(result));
+    assert.equal(result.result.changed, true);
   },
 );

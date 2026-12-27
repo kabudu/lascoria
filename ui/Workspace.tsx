@@ -32,6 +32,7 @@ export function resultText(run: Json, reused: boolean) {
 }
 
 export function Workspace({
+  perspective,
   session,
   commands,
   busy,
@@ -47,6 +48,7 @@ export function Workspace({
   parallel,
   missionIntegration,
 }: {
+  perspective?: (folder?: string) => void;
   session: SessionRow;
   commands: Json[];
   busy: boolean;
@@ -179,6 +181,7 @@ export function Workspace({
         )}
         <h3>{managed?.branch ?? 'Existing checkout'}</h3>
         <code className="workspace-path">{selectedRoot}</code>
+        {perspective && <button onClick={() => perspective(folderId)}>Open Delivery</button>}
         {folders && (
           <p className="muted">
             Each folder is a separate repository: changes, tests and commits here apply to{' '}

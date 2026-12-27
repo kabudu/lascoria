@@ -49,6 +49,7 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
         "workspace/commit",
         "workspace/discard",
         "workspace/delivery",
+        "workspace/ship",
         "studio/edit",
         "studio/runtime",
         "studio/insert",
@@ -239,7 +240,9 @@ async fn request(operation: &str, params: Value, id: String) -> Result<Value, St
     } else if ["decision/evaluate", "decision/test"].contains(&operation) {
         // Vault (10s), two capture checks (10s each) and HTTP (20s), plus IPC overhead.
         Duration::from_secs(65)
-    } else if operation == "workspace/delivery" || operation.starts_with("workspace/base") {
+    } else if matches!(operation, "workspace/delivery" | "workspace/ship")
+        || operation.starts_with("workspace/base")
+    {
         // A remote and a GitHub check (20s each); the supervisor bounds it at 55 seconds.
         Duration::from_secs(65)
     } else if operation.starts_with("storage/") {

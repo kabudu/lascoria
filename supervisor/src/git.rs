@@ -33,11 +33,17 @@ async fn output(
     if input.is_some() {
         command.stdin(Stdio::piped());
     }
+    #[cfg(unix)]
+    command.process_group(0);
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()?;
+    #[cfg(unix)]
+    let _group = crate::workspace::ProcessGroup(child.id().context("Git process missing")?);
+    #[cfg(windows)]
+    let _group = lascoria_runtime::process::attach_kill_on_close_job(&child)?;
     let stdin = child.stdin.take();
     let mut stdout = child.stdout.take().unwrap().take(limit as u64 + 1);
     let mut stderr = child.stderr.take().unwrap().take(8193);
@@ -132,13 +138,24 @@ pub async fn run_with_limit(
     options: Options<'_>,
     limit: usize,
 ) -> Result<Vec<u8>> {
+    run_checked(root, args, deadline, options, limit, false).await
+}
+async fn run_checked(
+    root: &Path,
+    args: &[&str],
+    deadline: Duration,
+    options: Options<'_>,
+    limit: usize,
+    trusted: bool,
+) -> Result<Vec<u8>> {
     let read_only = options.read_only;
     timeout(deadline, async {
         let mut config = base(root);
         config.args(["config", "--null", "--name-only", "--get-regexp", r"^filter\..*\.(clean|smudge|process)$"]);
         let (status, names, error) = output(config, 16384, None).await?;
         ensure!(status.success() || status.code() == Some(1), "Git configuration could not be read: {}", String::from_utf8_lossy(&error));
-        let mut command = base(root);
+        let mut command = if trusted {trusted_git(root)}else{base(root)};
+        command.env("GIT_EDITOR",":").env("GIT_SEQUENCE_EDITOR",":").env("GIT_PAGER","cat");
         let mut budget = 0;
         let configured = drivers(&names)?;
         let has_filters = !configured.is_empty();
@@ -168,6 +185,126 @@ pub async fn run_with_limit(
     }).await.context("Git operation timed out")?
 }
 
+fn trusted_git(root: &Path) -> Command {
+    let mut cmd = lascoria_runtime::command("git");
+    cmd.env_clear();
+    for k in [
+        "PATH",
+        "HOME",
+        "USERPROFILE",
+        "SYSTEMROOT",
+        "TMP",
+        "TEMP",
+        "TMPDIR",
+        "LANG",
+        "GNUPGHOME",
+        "SSH_AUTH_SOCK",
+        "XDG_CONFIG_HOME",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "USER",
+        "USERNAME",
+        "COMSPEC",
+        "PATHEXT",
+    ] {
+        if let Some(v) = std::env::var_os(k) {
+            cmd.env(k, v);
+        }
+    }
+    cmd.args([
+        "-c",
+        "gc.auto=0",
+        "-c",
+        "maintenance.auto=false",
+        "-c",
+        "core.fsmonitor=false",
+        "-C",
+    ])
+    .arg(dunce::simplified(root))
+    .env("GIT_TERMINAL_PROMPT", "0")
+    .stdin(Stdio::null());
+    cmd
+}
+async fn inspect_trust(root: &Path, args: &[&str]) -> Result<String> {
+    let mut cmd = trusted_git(root);
+    cmd.args(args);
+    let (status, out, _) = timeout(Duration::from_secs(4), output(cmd, 65536, None)).await??;
+    ensure!(
+        status.success() || status.code() == Some(1),
+        "Cannot inspect Git configuration"
+    );
+    Ok(String::from_utf8(out)?)
+}
+pub(super) async fn commit_policy(root: &Path) -> Result<serde_json::Value> {
+    use sha2::{Digest, Sha256};
+    let raw=inspect_trust(root,&["config","--null","--show-origin","--show-scope","--get-regexp",r"^(core\.hookspath|commit\.gpgsign|gpg(\..*)?\.(program|format|defaultkeycommand)|user\.signingkey|filter\..*|hook\..*)$"]).await?;
+    let fields = raw.split_terminator('\0').collect::<Vec<_>>();
+    ensure!(
+        fields.len().is_multiple_of(3),
+        "Malformed Git configuration"
+    );
+    let mut config = String::new();
+    for entry in fields.as_chunks::<3>().0 {
+        let (key, value) = entry[2]
+            .split_once('\n')
+            .context("Review Git configuration")?;
+        ensure!(
+            !key.starts_with("hook.")
+                && !key.starts_with("filter.")
+                && !(matches!(entry[0], "local" | "worktree")
+                    && (key.ends_with(".program") || key.ends_with(".defaultkeycommand"))),
+            "Use Git directly for custom signing programs, configured hook commands or filters"
+        );
+        config.push_str(&format!(
+            "{} · {} · {} = {}\n",
+            entry[0], entry[1], key, value
+        ));
+    }
+    let path = inspect_trust(
+        root,
+        &["rev-parse", "--path-format=absolute", "--git-path", "hooks"],
+    )
+    .await?;
+    let directory = Path::new(path.trim_end());
+    let mut hooks = vec![];
+    for name in [
+        "pre-commit",
+        "prepare-commit-msg",
+        "commit-msg",
+        "post-commit",
+        "reference-transaction",
+        "post-index-change",
+    ] {
+        let file = directory.join(name);
+        if file.try_exists()? {
+            let meta = file.symlink_metadata()?;
+            ensure!(
+                meta.is_file() && meta.len() <= 256 * 1024,
+                "Review linked or large hooks in Git"
+            );
+            let mut bytes = Vec::new();
+            tokio::fs::File::open(&file)
+                .await?
+                .take(256 * 1024 + 1)
+                .read_to_end(&mut bytes)
+                .await?;
+            hooks.push(serde_json::json!({"name":name,"digest":crate::delivery::hex(&Sha256::digest(bytes)),"mode":lascoria_runtime::fingerprint_mode(&meta)}));
+        }
+    }
+    Ok(serde_json::json!({"directory":directory,"hooks":hooks,"config":config}))
+}
+pub(super) async fn trusted_commit(
+    root: &Path,
+    message: &str,
+    policy: &serde_json::Value,
+) -> Result<()> {
+    ensure!(
+        commit_policy(root).await? == *policy,
+        "Commit configuration changed"
+    );
+    run_checked(root,&["commit","-m",message],Duration::from_secs(30),Options{local_objects:true,..Default::default()},65536,true).await.map_err(|_|anyhow::anyhow!("Git, signing or a hook did not finish successfully. Inspect HEAD and staged files before retrying."))?;
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::*;

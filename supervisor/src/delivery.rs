@@ -74,7 +74,7 @@ fn reject(message: impl Into<String>) -> anyhow::Error {
     Rejected(message.into()).into()
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -430,7 +430,7 @@ fn gh_path() -> Option<PathBuf> {
 
 /// Runs the GitHub CLI with its own stored sign-in and no prompts. Output is bounded and
 /// returned without credentials.
-async fn gh(
+pub(crate) async fn gh(
     root: &Path,
     args: &[&str],
     input: Option<&[u8]>,
