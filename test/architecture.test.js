@@ -1830,6 +1830,8 @@ test(
     await g('checkout', '-qb', 'other');
     const file = join(root, 'shared.ts');
     await writeFile(file, 'export const key=2;\n');
+    await writeFile(join(root, 'a-large.txt'), 'x'.repeat(530000));
+    await g('add', 'a-large.txt');
     await g('commit', '-qam', 'feat: other');
     await g('checkout', branch);
     await writeFile(file, 'export const key=3;\n');
@@ -1849,7 +1851,10 @@ test(
     }
     const map = await call('map');
     assert.equal(map.branch, branch);
-    const diff = await call('compare', { from: 'HEAD', to: 'other' });
+    const first = await call('compare', { from: 'HEAD', to: 'other' });
+    assert.deepEqual(first.files, ['a-large.txt', 'shared.ts']);
+    assert.equal(first.patch, '');
+    const diff = await call('compare', { from: 'HEAD', to: 'other', path: 'shared.ts' });
     assert.deepEqual(diff.overlap, ['shared.ts']);
     await apply('comment', {
       from: diff.from,
@@ -1944,6 +1949,13 @@ test(
     await apply('rerun', { run: 1 });
     await apply('publish', release);
     await apply('configure', { environment: 'staging', workflow: 'site.yml' });
+    // A session with no completed turn may not be retained by Muse.
+    await request(directory, 'turn', { sessionId, text: 'Inspect shared.ts' }, randomUUID());
+    await until(
+      status,
+      (s) =>
+        s.sessions.find((v) => v.id === sessionId)?.state.turns?.at(-1)?.terminal === 'completed',
+    );
     await apply('dispatch', first, 'outcomeUnknown');
     await restart();
     const history = async () => (await call('history')).history;
@@ -1999,6 +2011,8 @@ test(
     const hooks = join(repos.app, '.git', 'qa-hooks');
     await mkdir(hooks);
     await g('config', 'core.hooksPath', hooks);
+    // Installed filter drivers on unrelated paths must not veto an ordinary commit.
+    await g('config', 'filter.unused.clean', 'false');
     const hook = join(hooks, 'pre-commit');
     await writeFile(hook, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     await writeFile(join(work, 'shared.ts'), 'export const price=1;\n');

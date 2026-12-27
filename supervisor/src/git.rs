@@ -150,7 +150,7 @@ async fn run_checked(
 ) -> Result<Vec<u8>> {
     let read_only = options.read_only;
     timeout(deadline, async {
-        let mut config = base(root);
+        let mut config = if trusted {trusted_git(root)}else{base(root)};
         config.args(["config", "--null", "--name-only", "--get-regexp", r"^filter\..*\.(clean|smudge|process)$"]);
         let (status, names, error) = output(config, 16384, None).await?;
         ensure!(status.success() || status.code() == Some(1), "Git configuration could not be read: {}", String::from_utf8_lossy(&error));
@@ -237,7 +237,7 @@ async fn inspect_trust(root: &Path, args: &[&str]) -> Result<String> {
 }
 pub(super) async fn commit_policy(root: &Path) -> Result<serde_json::Value> {
     use sha2::{Digest, Sha256};
-    let raw=inspect_trust(root,&["config","--null","--show-origin","--show-scope","--get-regexp",r"^(core\.hookspath|commit\.gpgsign|gpg(\..*)?\.(program|format|defaultkeycommand)|user\.signingkey|filter\..*|hook\..*)$"]).await?;
+    let raw=inspect_trust(root,&["config","--null","--show-origin","--show-scope","--get-regexp",r"^(core\.hookspath|commit\.gpgsign|gpg(\..*)?\.(program|format|defaultkeycommand)|user\.signingkey|hook\..*)$"]).await?;
     let fields = raw.split_terminator('\0').collect::<Vec<_>>();
     ensure!(
         fields.len().is_multiple_of(3),
@@ -250,10 +250,9 @@ pub(super) async fn commit_policy(root: &Path) -> Result<serde_json::Value> {
             .context("Review Git configuration")?;
         ensure!(
             !key.starts_with("hook.")
-                && !key.starts_with("filter.")
                 && !(matches!(entry[0], "local" | "worktree")
                     && (key.ends_with(".program") || key.ends_with(".defaultkeycommand"))),
-            "Use Git directly for custom signing programs, configured hook commands or filters"
+            "Use Git directly for custom signing programs or configured hook commands"
         );
         config.push_str(&format!(
             "{} · {} · {} = {}\n",

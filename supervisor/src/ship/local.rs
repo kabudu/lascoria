@@ -109,6 +109,8 @@ impl Scope<'_> {
         if let Some(path) = selected
             && files::validate(path).is_ok()
         {
+            // A large or non-text file must not hide the rest of the comparison.
+            // Notes still require a real patch line in note().
             patch = self
                 .read(&[
                     "diff",
@@ -121,7 +123,8 @@ impl Scope<'_> {
                     "--",
                     path,
                 ])
-                .await?;
+                .await
+                .unwrap_or_default();
         }
         let mut overlap = None;
         if let Ok(base) = self.read(&["merge-base", &from, &to]).await {

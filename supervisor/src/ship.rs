@@ -98,6 +98,29 @@ impl Scope<'_> {
             .await
     }
 }
+// A superseded rehearsal and its secondary folders are still reserved. Only
+// the current default integration may use mission-gated delivery actions.
+fn check_scope(db: &SharedDb, row: &Value, action: &str) -> Result<()> {
+    if mission::integration_session(db, row)? {
+        ensure!(
+            mission::integration_worktree(db, row)?
+                && matches!(
+                    action,
+                    "comment"
+                        | "removeNote"
+                        | "abandon"
+                        | "rerun"
+                        | "configure"
+                        | "publish"
+                        | "dispatch"
+                ),
+            "Use the current mission integration and its default folder for delivery"
+        );
+        workspace::local_idle(db, row)
+    } else {
+        workspace::idle(db, row)
+    }
+}
 pub async fn handle(db: &SharedDb, row: &Value, p: &Value, id: &str) -> Result<Value> {
     ensure!(
         p.to_string().len() < 60 * 1024
@@ -184,24 +207,7 @@ pub async fn handle(db: &SharedDb, row: &Value, p: &Value, id: &str) -> Result<V
         row["missionAlternative"].is_null(),
         "Carry the selected approach into the integration first"
     );
-    if mission::integration_worktree(db, row)? {
-        ensure!(
-            matches!(
-                action,
-                "comment"
-                    | "removeNote"
-                    | "abandon"
-                    | "rerun"
-                    | "configure"
-                    | "publish"
-                    | "dispatch"
-            ),
-            "Use the mission controls for integration changes"
-        );
-        workspace::local_idle(db, row)?;
-    } else {
-        workspace::idle(db, row)?
-    }
+    check_scope(db, row, action)?;
     ensure!(
         !delivery::running(db, session)?,
         "Wait for the current delivery to finish"
@@ -242,6 +248,7 @@ pub async fn handle(db: &SharedDb, row: &Value, p: &Value, id: &str) -> Result<V
             && s.read(&["branch", "--show-current"]).await?.trim() == s.branch,
         "Branch changed. Review again"
     );
+    check_scope(db, row, action)?;
     if let Some(old) = workspace::begin(db, id, "workspace/ship", &receipt, session)? {
         return Ok(old);
     }
@@ -251,4 +258,25 @@ pub async fn handle(db: &SharedDb, row: &Value, p: &Value, id: &str) -> Result<V
         s.apply(action, p, &plan).await
     };
     workspace::finish(db, id, result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn superseded_integrations_remain_reserved() -> Result<()> {
+        let db = std::sync::Arc::new(std::sync::Mutex::new(db::Db::open(Path::new(":memory:"))?));
+        let row = json!({"id":"previous","state":{"current":true},"projectContext":{"id":"fixture"},"managedWorkspace":{"path":"second"},"managedWorkspaces":[{"path":"first"},{"path":"second"}]});
+        check_scope(&db, &row, "stash")?;
+        db.lock().unwrap().put("presentation","mission:fixture",&json!({"revision":2,"goal":"Review only","tasks":[],"supersededIntegrations":["previous"]}))?;
+        for action in ["merge", "stash", "commit", "publish", "dispatch"] {
+            assert!(
+                check_scope(&db, &row, action)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("current mission")
+            );
+        }
+        Ok(())
+    }
 }

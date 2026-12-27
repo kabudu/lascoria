@@ -95,3 +95,5 @@ Refresh history to reconcile an interrupted request. An unknown or unverified ou
 - [ ] Native desktop visual confirmation, including the browser handoff on a completed task.
 - [ ] Full final local CI and hosted platform checks. Record the revision and results in the pull request.
 - [ ] Separate live sandbox acceptance with a compatible GitHub environment. No live release or deployment is authorised by this build.
+
+Final review follow-up. Integration sessions remain reserved even after a new rehearsal replaces them. An oversized or non-text first diff no longer prevents choosing a different file. Packaged acceptance seeds a completed turn before restarting Muse. Unused installed filter drivers no longer block a trusted commit. Driver commands remain disabled, including when the commit uses the restricted execution environment.
