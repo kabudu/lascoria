@@ -21,6 +21,7 @@ mod linked_browser;
 mod living_agents;
 mod metrics;
 mod mission;
+mod operations;
 mod peer;
 mod project_browser_checks;
 mod projects;
@@ -62,6 +63,7 @@ const FEATURES: &[&str] = &[
     "browserComputerUseOptIn",
     "agentEcosystem",
     "livingDelivery",
+    "livingOperations",
     "skills",
     "usage",
     "modelSelection",
@@ -1746,6 +1748,10 @@ async fn connection(
         if request["operation"].as_str().is_some_and(|op| op.starts_with("studio/")) {
             ensure!(!enforced || peer_class == peer::Peer::Desktop, "Studio requires the desktop app");
         }
+        if request["operation"]=="workspace/operations"{
+            ensure!(!enforced||peer_class==peer::Peer::Desktop,"Operations requires the desktop app");
+            return timeout(Duration::from_secs(18),operations::handle(&db,&request["params"])).await.context("Operations timed out")?;
+        }
         if request["operation"]=="workspace/ship"{
             ensure!(!enforced||peer_class==peer::Peer::Desktop,"Delivery requires the desktop app");
             let params=&request["params"];
@@ -2168,6 +2174,7 @@ async fn supervisor_main() -> Result<()> {
         }
     });
     // R10 background triage: idle until the user enables it for a provider and workspace.
+    let retention = tokio::spawn(operations::retention(db.clone()));
     let triage = tokio::spawn(decisions::triage_loop(db.clone()));
     // R7: retry session updates that a full disk refused, so a session never stays stale.
     let unsaved_db = db.clone();
@@ -2457,6 +2464,7 @@ async fn supervisor_main() -> Result<()> {
         broker.stop().await;
     }
     account_monitor.abort();
+    retention.abort();
     triage.abort();
     unsaved_retry.abort();
     // Storage may fail after the initial stop check, including while workers checkpoint.

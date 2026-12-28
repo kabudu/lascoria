@@ -224,6 +224,8 @@ function MissionGraph({
 }
 
 export function ProjectMission({
+  investigation,
+  consume,
   projectId,
   returnTask,
   rememberAlternative,
@@ -237,6 +239,8 @@ export function ProjectMission({
   openSession,
   sendFinding,
 }: {
+  investigation?: string;
+  consume?: () => void;
   projectId: string;
   returnTask?: string;
   rememberAlternative: (id?: string) => void;
@@ -613,6 +617,50 @@ export function ProjectMission({
         <p className="mission-error" role="alert">
           {error}
         </p>
+      )}
+      {investigation && !edit && (
+        <div className="mission-actions">
+          <button
+            className="primary"
+            disabled={busy || tasks.length > 10}
+            onClick={() => {
+              const id = crypto.randomUUID();
+              setEdit({
+                goal: data.plan.goal || 'Investigate and verify recovery',
+                tasks: [
+                  ...tasks,
+                  {
+                    id,
+                    title: 'Reproduce the incident',
+                    brief: investigation,
+                    criteria: 'Show a failing regression test and compare remedies.',
+                    dependsOn: [],
+                    sessionId: null,
+                  },
+                  {
+                    id: crypto.randomUUID(),
+                    title: 'Independently verify the fix',
+                    brief:
+                      'Review the reproduction, check affected services and verify recovery against the original baseline. Do not deploy.',
+                    criteria: 'Confirm the regression passes and record remaining risk.',
+                    dependsOn: [id],
+                    sessionId: null,
+                  },
+                ],
+              });
+              setView('plan');
+              setSelected(id);
+              consume?.();
+            }}
+          >
+            Add investigation to plan
+          </button>
+          <small>
+            {tasks.length > 10
+              ? 'Make room for two tasks.'
+              : 'Assign reproduction and verification to separate sessions.'}
+          </small>
+        </div>
       )}
       <div className="mission-actions mission-navigation">
         <div className="segmented" role="group" aria-label="Mission view">

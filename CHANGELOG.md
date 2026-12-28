@@ -4,6 +4,10 @@ User-visible changes in Lascoria. Detailed development and validation records li
 
 ## Unreleased
 
+## 0.22.0 - 2026-12-28
+
+- **Living Operations** connects service health to changes on your map. Replay an incident, investigate with Muse and check whether a release restored performance.
+
 ## 0.21.0 - 2026-12-27
 
 - **Living Delivery** connects branch history, change review, checks, releases and deployments to the work on your canvas.
