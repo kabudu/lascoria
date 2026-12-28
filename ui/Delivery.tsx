@@ -536,7 +536,13 @@ export function Delivery({
       {refused && !confirm && <p role="alert">{refused}</p>}
       {step.action && !confirm && !offersBase && (
         <div className="row">
-          <button className="primary" disabled={blocked || loading} onClick={() => void act()}>
+          {/* Preserve keyboard focus on the displayed failure during a refresh.
+              This action only copies that run into an unsent draft. */}
+          <button
+            className="primary"
+            disabled={blocked || (loading && step.action !== 'askFix')}
+            onClick={() => void act()}
+          >
             {step.label}
           </button>
         </div>

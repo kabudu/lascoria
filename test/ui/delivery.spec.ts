@@ -111,6 +111,7 @@ esac
     // Hold the next push review until a status poll delivers a new local
     // receipt. The superseding read must still check the remote before review.
     let race: 'idle' | 'armed' | 'reading' | 'refreshed' = 'idle';
+    let holdRefresh: Promise<void> | undefined;
     let releaseRead: (() => void) | undefined;
     await context.exposeBinding('nativeBridge', async (_s, command, args) => {
       const input =
@@ -129,6 +130,7 @@ esac
         return fresh;
       }
       if (input.operation === 'workspace/delivery') {
+        if (holdRefresh) await holdRefresh;
         if (race === 'armed' && input.params.checkRemote) {
           race = 'reading';
           await new Promise<void>((resolve) => {
@@ -191,13 +193,28 @@ esac
     phase('run first check');
     // 2. A failing check becomes the finding to resolve, sent to Muse with its output.
     await expect(step).toContainText('Tests fail on these changes', { timeout: 20000 });
-    await expect(primary).toBeEnabled();
-    await primary.focus();
-    await page.keyboard.press('Enter');
-    await expect(page.getByRole('tab', { name: 'transcript', exact: true })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
+    // Hold an explicit refresh open to exercise the same loading transition as
+    // a background status update. Keep the keyboard focused on the failure.
+    await expect(delivery).toHaveAttribute('aria-busy', 'false');
+    const refresh = Promise.withResolvers<void>();
+    holdRefresh = refresh.promise;
+    try {
+      await primary.focus();
+      await delivery
+        .getByRole('button', { name: 'Check again', exact: true })
+        .evaluate((el) => (el as HTMLButtonElement).click());
+      await expect(delivery).toHaveAttribute('aria-busy', 'true');
+      await expect(primary).toBeEnabled();
+      await expect(primary).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('tab', { name: 'transcript', exact: true })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
+    } finally {
+      holdRefresh = undefined;
+      refresh.resolve();
+    }
     await expect(page.getByLabel('New task for this session')).toHaveValue(
       /Please fix the failing check below[\s\S]*grep -q fixed a\.txt` failed/,
     );

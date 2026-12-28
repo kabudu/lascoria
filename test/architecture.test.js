@@ -2104,7 +2104,7 @@ test(
       name: 'Checkout',
       component: 'shared.ts',
       metric: 'latency',
-      input: 'traffic.jsonl',
+      input: 'metrics/traffic.jsonl',
       series: '',
       kind: 'log',
       limit: 500,
@@ -2137,6 +2137,7 @@ test(
         detail: 'private-content',
       }),
     );
+    await mkdir(join(root, 'metrics'));
     await writeFile(join(root, config.input), [...rows, rows.at(-1), '{bad'].join('\n'));
     const created = await call('add', { config });
     const { id } = created.services[0];

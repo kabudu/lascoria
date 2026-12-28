@@ -272,7 +272,13 @@ pub(super) async fn sample(root: PathBuf, c: Config) -> Result<Vec<Point>> {
         return parse(&c, &bytes, now());
     }
     tokio::task::spawn_blocking(move || {
-        let mut file = workspace::open_contained(&root, &root.join(&c.input))?;
+        // Windows opened handles report a verbatim path. Compare that path to
+        // the native canonical root, never the display form stored by sessions.
+        let canonical = std::fs::canonicalize(&root)?;
+        ensure!(dunce::simplified(&canonical) == root, "Workspace moved");
+        let mut target = canonical.clone();
+        target.extend(c.input.split('/'));
+        let mut file = workspace::open_contained(&canonical, &target)?;
         let meta = file.metadata()?;
         let len = meta.len();
         let stamp = if c.kind == "sentryFile" {
