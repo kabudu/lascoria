@@ -39,7 +39,7 @@ for (const file of ['relay-identity.test.js', 'skills-observed.test.js', 'data-r
   await copyFile(join('test', file), join(output, 'testing', file));
 await copyFile('test/project-worktrees.test.js', join(output, 'testing/project-worktrees.test.js'));
 await mkdir(join(output, 'ui'), { recursive: true });
-for (const file of ['deriveInsights.ts', 'memoryContext.ts'])
+for (const file of ['deriveInsights.ts', 'memoryContext.ts', 'operationsModel.ts'])
   await copyFile(join('ui', file), join(output, 'ui', file));
 await mkdir(join(output, 'ui/studio'), { recursive: true });
 for (const file of ['context.ts', 'proposal.ts'])
