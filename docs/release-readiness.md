@@ -2,6 +2,10 @@
 
 Updated 8 November 2026, after v0.3.0. This is the consolidated product/release backlog; evidence lives in the [running checklist](implementation-progress.md) and the stage documents. The repository has been public since 21 October, hosted three-OS CI runs on every pull request and master push, and versioned binaries have been public since v0.1.2. Publishing a release does not close a gate: an unchecked item stays open until its own acceptance evidence exists, and a checked subtask does not close its parent.
 
+## Living Operations, v0.22.0
+
+- [ ] [Operations checklist](living-operations.md) and isolated incident recovery trial.
+
 ## Living Delivery, v0.21.0
 
 - [ ] [Living Delivery acceptance](living-delivery.md) across the local Git, GitHub workflow, browser and recovery surfaces. Keep production credentials and live deployments outside controlled tests.

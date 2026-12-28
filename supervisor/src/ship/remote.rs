@@ -243,6 +243,9 @@ impl Repo<'_> {
             }
         }
         updated["state"] = json!(state(run, r, verified));
+        if updated["state"] == "verified" {
+            updated["verifiedAt"] = json!(db::now_ms());
+        }
         updated["run"] = run["id"].clone();
         Ok(updated)
     }

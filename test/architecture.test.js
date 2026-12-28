@@ -1978,6 +1978,52 @@ test(
     await apply('publish', { tag: 'v1.0.1', notes: 'Change' });
     await apply('dispatch', { ...first, tag: 'v1.0.1' });
     assert.equal((await history())[0].state, 'verified');
+    const [fix, initial] = await history();
+    const input = 'measurements.jsonl';
+    const times = [-500, -400, -300, -200, 1, 2];
+    const values = [100, 105, 101, 600, 112, 110];
+    await delay(10);
+    await writeFile(
+      join(repos.app, input),
+      times
+        .map((n, i) =>
+          JSON.stringify({
+            at: fix.verifiedAt + n,
+            latency: values[i],
+            revision: n < 0 ? initial.sha : fix.sha,
+          }),
+        )
+        .join('\n'),
+    );
+    const config = {
+      name: 'Shop',
+      metric: 'latency',
+      component: 'app.ts',
+      input,
+      series: '',
+      kind: 'log',
+      limit: 500,
+      change: 50,
+      days: 7,
+      port: 9090,
+      auto: false,
+      notify: false,
+      environment: 'staging',
+      dependsOn: [],
+    };
+    const op = (params) =>
+      request(directory, 'workspace/operations', { sessionId, ...params }, randomUUID());
+    const added = await op({ action: 'add', revision: 0, config });
+    const sampled = await op({
+      action: 'sample',
+      revision: added.revision,
+      id: added.services[0].id,
+    });
+    const { health } = await import('../ui/operationsModel.ts');
+    const service = sampled.services[0];
+    assert.equal(service.deployments.length, 2);
+    assert.equal(health(service, fix.verifiedAt + 1).active.normal, fix.verifiedAt + 1);
+    assert.equal(health(service, Date.now()).incidents[0].verified.sha, fix.sha);
     const rollback = { ...first, mode: 'rollback' };
     await assert.rejects(call('dispatch', rollback));
     await apply('dispatch', { ...first, mode: 'rehearse' });
@@ -2034,5 +2080,82 @@ test(
     const result = await call({ confirm: (await call()).confirm });
     assert.equal(result.status, 'applied', JSON.stringify(result));
     assert.equal(result.result.changed, true);
+  },
+);
+
+test(
+  'Operations bounds, redacts and retains measurements without sending a turn',
+  { timeout: 90000 },
+  async (t) => {
+    const { directory, repos, status, restart } = await fixture(t);
+    const root = repos.app,
+      sha = await git(root, 'rev-parse', 'HEAD');
+    const { sessionId } = await request(directory, 'start', { workspace: root }, randomUUID());
+    await until(status, (s) => s.sessions.some((v) => v.id === sessionId && v.state.current));
+    let revision = 0;
+    const call = (action, p = {}) =>
+      request(
+        directory,
+        'workspace/operations',
+        { sessionId, revision, action, ...p },
+        randomUUID(),
+      );
+    const config = {
+      name: 'Checkout',
+      component: 'shared.ts',
+      metric: 'latency',
+      input: 'metrics/traffic.jsonl',
+      series: '',
+      kind: 'log',
+      limit: 500,
+      change: 40,
+      days: 7,
+      port: 9090,
+      auto: false,
+      notify: false,
+      environment: '',
+      dependsOn: [],
+    };
+    for (const patch of [
+      { input: '../traffic.jsonl' },
+      { kind: 'prometheus', input: 'foo&url=abc' },
+      { kind: 'sentry', input: 'a/b', port: 80 },
+      { days: 0 },
+      { dependsOn: ['other'] },
+    ]) {
+      await assert.rejects(call('add', { config: { ...config, ...patch } }));
+    }
+    const at = Date.now() - 10000;
+    const rows = Array.from({ length: 300 }, (_, i) =>
+      JSON.stringify({
+        service: 'Checkout',
+        at: at + i,
+        latency: i,
+        path: 'shared.ts',
+        line: 1,
+        revision: sha,
+        detail: 'private-content',
+      }),
+    );
+    await mkdir(join(root, 'metrics'));
+    await writeFile(join(root, config.input), [...rows, rows.at(-1), '{bad'].join('\n'));
+    const created = await call('add', { config });
+    const { id } = created.services[0];
+    await assert.rejects(call('remove', { id }), /changed/i);
+    revision = created.revision;
+    const sampled = await call('sample', { id });
+    const s = sampled.services[0];
+    assert.equal(s.points.length, 240);
+    assert.equal(s.points[0].value, 60);
+    assert.ok(!JSON.stringify(sampled).includes('private-content'));
+    revision = sampled.revision;
+    const trace = await call('evidence', { id, at: at + 299 });
+    assert.equal(trace.frame.text, 'export const key=1;');
+    assert.equal(trace.frame.sha, sha);
+    const saved = await call('report', { id, at: at + 299, text: 'Verify checkout' });
+    await restart();
+    assert.deepEqual(await call('read'), saved);
+    revision = saved.revision;
+    assert.deepEqual((await call('remove', { id })).services, []);
   },
 );

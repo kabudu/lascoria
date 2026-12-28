@@ -1,3 +1,4 @@
+import { health, type Service } from './operationsModel';
 import { ProjectIntelligence } from './ProjectIntelligence';
 import { mapLabels, lenses, type Lens } from './mapLens';
 import type { Book } from './ProjectKnowledge';
@@ -16,6 +17,8 @@ import type { OverlapScan } from './TaskHandoffs';
 import { ArchitectureHistory, CheckState, type Snapshot } from './ArchitectureHistory';
 import { ArchitectureReferences } from './ArchitectureReferences';
 type Props = {
+  operations?: Service[];
+  onOperations?: () => void;
   studio?: (path: string, folder?: string, line?: number) => void;
   living?: boolean;
   intelligence?: boolean;
@@ -77,6 +80,8 @@ export function Architecture(props: Props) {
 }
 
 function MapView({
+  operations,
+  onOperations,
   studio,
   intelligence,
   living,
@@ -282,6 +287,26 @@ function MapView({
         />
       )}
       <div className="arch-current" hidden={!!history || !!source}>
+        {operations
+          ?.filter((s) => (s.config.folderId ?? undefined) === folder)
+          .map((s) => {
+            const h = health(s, Date.now());
+            const changed =
+              h.incidents.length > 0 &&
+              nodes.some((n) => n.path === s.config.component && n.changed);
+            return (
+              <div className="arch-actions" key={s.id}>
+                <button onClick={onOperations}>
+                  {s.config.name} · {h.label}
+                </button>
+                {changed && (
+                  <small>
+                    Check for recurrence before shipping changes to {s.config.component}.
+                  </small>
+                )}
+              </div>
+            );
+          })}
         <div className="arch-actions">
           <button
             aria-pressed={map && !exploring}

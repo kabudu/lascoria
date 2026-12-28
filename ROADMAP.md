@@ -1,6 +1,6 @@
 # Lascoria roadmap
 
-**Next: v0.21.0, Living Delivery.** [Agent Ecosystem](https://github.com/kabudu/lascoria/releases/tag/v0.20.0) shipped in v0.20.0.
+**Next: v0.22.0, Living Operations.** [Living Delivery](https://github.com/kabudu/lascoria/releases/tag/v0.21.0) shipped in v0.21.0.
 
 Our goal for v1.0.0 is a **Spatial Development Environment**. Select a component on the map, describe a change, see how work spreads across projects, intervene and verify the outcome. A developer should be able to take over from an agent at any point and return weeks later to understand why a decision was made.
 
@@ -65,6 +65,8 @@ Extend [selective staging](docs/staging.md), [review to delivery](docs/review-to
 **Acceptance journey.** Deliver two overlapping changes through a failed check, a conflict and a test deployment. Recover a lost acknowledgement without a duplicate push or deployment. Verify rollback against the previous release.
 
 ## Living Operations
+
+See the [implementation and acceptance checklist](docs/living-operations.md).
 
 - [ ] Connect explicitly selected monitoring sources with read-only access by default. Bound retention and redact sensitive data.
 - [ ] Place service health, errors, regressions and performance changes alongside deployment history.
@@ -139,3 +141,4 @@ Before changing a target, record the proposed change separately. When the projec
 | 2026-12-25 | Kept the later alternative v0.19.0 to v0.25.0 sequence as proposals. It would have displaced Project Intelligence with Living Changes and dropped a dedicated operations milestone without an agreed change. |
 | 2026-12-26 | After v0.19.0 shipped, start the agreed 30 Agent Ecosystem improvements in v0.20.0. The sequence to v1.0.0 is unchanged. |
 | 2026-12-27 | Begin Living Delivery with the agreed 35 improvements, including selected Git history and recovery capabilities from Living Changes. No release sequence change. |
+| 2026-12-28 | Begin the 35 Living Operations improvements and scoped spatial incident replay. Personal Workspace remains next. |

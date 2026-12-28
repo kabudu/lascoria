@@ -10,6 +10,7 @@ type Props = {
   commands: Json[];
   name: (s: SessionRow) => string;
   initial?: string;
+  startPage?: string;
   task?: string;
   taskNames: Record<string, string>;
   studio?: (path: string, folder?: string, line?: number) => void;
@@ -71,6 +72,7 @@ export function LivingDelivery(props: Props) {
   );
 }
 function Perspective({
+  startPage,
   session,
   sessions,
   commands,
@@ -85,7 +87,7 @@ function Perspective({
   verify,
   isolate,
 }: Props & { folder?: { id: string; name: string; path: string } }) {
-  const [page, go] = useState('Map'),
+  const [page, go] = useState(startPage ?? 'Map'),
     [map, setMap] = useState<Json>(),
     [busy, wait] = useState(false),
     [error, fail] = useState(''),

@@ -16,7 +16,7 @@ for (const file of [
 await copyFile('test/relay-agent.test.js', join(output, 'testing/relay-agent.test.js'));
 await copyFile('test/project-worktrees.test.js', join(output, 'testing/project-worktrees.test.js'));
 await mkdir(join(output, 'ui'), { recursive: true });
-for (const file of ['deriveInsights.ts', 'memoryContext.ts'])
+for (const file of ['deriveInsights.ts', 'memoryContext.ts', 'operationsModel.ts'])
   await copyFile(join('ui', file), join(output, 'ui', file));
 await mkdir(join(output, 'ui/studio'), { recursive: true });
 for (const file of ['context.ts', 'proposal.ts', 'trace.ts'])

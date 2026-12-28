@@ -1,0 +1,310 @@
+dialog.operations-dialog {
+  width: min(52rem, 94vw);
+  padding-bottom: 1.75rem;
+}
+.ship.operations {
+  padding: 0.4rem 0.38rem 0.65rem;
+  gap: 1.15rem;
+  line-height: 1.5;
+}
+.operations .op-empty {
+  max-width: 32rem;
+  margin: auto;
+  display: grid;
+  gap: 1rem;
+  justify-items: start;
+  padding-block: 2rem;
+}
+.operations :is(.op-stack, .op-fields, .op-chart) {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+}
+.operations .op-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.operations :is(.op-row, .op-actions, .op-replay) {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.operations .op-row {
+  justify-content: space-between;
+}
+.operations h3 {
+  font-size: 1.05rem;
+  line-height: 1.45;
+}
+.operations p {
+  font-size: 0.93rem;
+  line-height: 1.55;
+}
+.operations small {
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.5;
+  display: block;
+}
+.operations .op-map {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
+  gap: 1.6rem;
+}
+.op-map svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.operations .op-map button {
+  position: relative;
+  text-align: start;
+  background: var(--raised);
+  color: var(--ink);
+  display: grid;
+  gap: 0.32rem;
+  border-radius: 0.8rem;
+  padding: 0.9rem 1rem;
+  min-width: 0;
+  align-content: start;
+  border: 1px solid var(--line);
+}
+.operations .op-map button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-surface);
+}
+.operations .op-map span {
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.operations .op-warning {
+  color: var(--error);
+}
+.operations .op-chart {
+  gap: 0.3rem;
+}
+.op-chart svg {
+  width: 100%;
+  display: block;
+}
+.operations .op-replay input[type='range'] {
+  flex: 1;
+  min-width: 6rem;
+  padding: 0;
+  accent-color: var(--accent);
+}
+.operations .op-incident {
+  background: var(--bg);
+  border: 0;
+  border-radius: 0.95rem;
+  padding: 1rem;
+  gap: 0.75rem;
+}
+.operations details {
+  padding: 0.8rem 0.12rem 0.25rem;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  min-width: 0;
+}
+.operations summary {
+  font-size: 0.89rem;
+  font-weight: 550;
+  color: var(--ink);
+  cursor: pointer;
+}
+.operations pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 15rem;
+  overflow: auto;
+  font-size: 0.82rem;
+  padding: 0.85rem;
+  background: var(--raised);
+  border-radius: 0.6rem;
+}
+.operations label.toggle-switch {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+@container (max-width: 33rem) {
+  .operations .op-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .operations .op-incident {
+    padding: 0.8rem;
+  }
+  .operations .op-actions button {
+    flex: 1 1 auto;
+  }
+  .operations .op-chart small {
+    font-size: 0.74rem;
+  }
+}
+.operations .op-map svg {
+  overflow: visible;
+}
+.operations .op-incident pre {
+  background: var(--surface, var(--accent-surface));
+  line-height: 1.6;
+}
+.operations details[open] > summary {
+  margin-bottom: 0;
+}
+.operations .op-replay {
+  gap: 1rem;
+}
+.operations .op-incident [role='status']:empty {
+  display: none;
+}
+.operations .op-map {
+  margin: 0.5rem 0.4rem 0;
+}
+.ship.operations details[open] > * + * {
+  margin-block-start: 0;
+}
+.operations .op-replay input[type='range'] {
+  background: transparent;
+  border: 0;
+}
+dialog.operations-dialog {
+  padding-top: 0;
+  scroll-padding-block: 5.5rem 5.75rem;
+  scrollbar-gutter: stable;
+}
+.operations-dialog .dialog-heading {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--panel);
+  padding: 1rem 0;
+  margin: 0 0 0.25rem;
+  border-bottom: 1px solid var(--line);
+}
+.operations-dialog .dialog-heading h2 {
+  font-size: 1.15rem;
+}
+.operations .op-footer {
+  position: sticky;
+  bottom: -1.75rem;
+  box-shadow: 0 1rem var(--panel);
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  padding: 1rem 0 1.3rem;
+  z-index: 2;
+}
+.operations .op-wide {
+  grid-column: 1/-1;
+}
+.operations .op-remove {
+  color: var(--error);
+  background: transparent;
+}
+.operations .op-key {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.9rem;
+  margin-top: 0.35rem;
+}
+.operations .op-key span:first-child::before,
+.operations .op-base::before {
+  content: '';
+  display: inline-block;
+  width: 1.1rem;
+  vertical-align: middle;
+  margin-inline-end: 0.3rem;
+  border-top: 2px dashed var(--muted);
+}
+.operations .op-key .op-base::before {
+  border-top: 2px solid var(--success);
+}
+.operations .op-updates {
+  color: var(--accent);
+}
+.operations .op-replay input[type='range'] {
+  appearance: none;
+  min-height: 2rem;
+  cursor: pointer;
+}
+.operations .op-replay input[type='range']::-webkit-slider-runnable-track {
+  height: 0.35rem;
+  background: var(--muted);
+  border-radius: 1rem;
+}
+.operations .op-replay input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  width: 1.14rem;
+  height: 1.14rem;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--panel);
+  margin-top: -0.4rem;
+}
+.operations :is(input, select, textarea):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.operations .op-fields {
+  gap: 1.15rem;
+}
+@container (max-width:28rem) {
+  .operations .op-map {
+    gap: 1.15rem;
+  }
+  .operations .op-map button {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 0.65rem 0.8rem;
+    gap: 0.14rem 0.4rem;
+  }
+  .operations .op-map button small {
+    grid-column: 1/-1;
+  }
+  .operations .op-map button span {
+    grid-row: 1;
+    grid-column: 2;
+    align-self: center;
+    max-width: 7rem;
+  }
+  .operations .op-chart svg {
+    min-height: 4.7rem;
+  }
+  .operations .op-actions button {
+    min-height: 2.6rem;
+  }
+}
+@media (max-height: 440px) {
+  .operations-dialog .dialog-heading,
+  .operations .op-footer {
+    position: static;
+  }
+}
+
+.operations .op-chart {
+  position: relative;
+}
+.operations .op-scale {
+  position: absolute;
+  inset: 0 auto auto 0;
+  font-variant-numeric: tabular-nums;
+}
+.operations .op-chart svg {
+  margin-top: 0.65rem;
+}
+.operations .op-key span {
+  white-space: normal;
+}
+.operations :is(input, select, textarea, button) {
+  scroll-margin-block: 0.6rem;
+}
+.operations details[open]::details-content {
+  display: grid;
+  gap: 0.85rem;
+}

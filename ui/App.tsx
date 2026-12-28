@@ -1,3 +1,5 @@
+import { Operations } from './Operations';
+import { useOperations } from './operationsSource';
 import { LivingDelivery } from './LivingDelivery';
 import { AgentEcosystem } from './AgentEcosystem';
 import { Access, AgentPicker, type Launch, type Choice } from './AgentPicker';
@@ -519,6 +521,7 @@ export function App() {
       | 'insights'
       | 'usageInsights'
       | 'creative'
+      | 'operations'
       | 'ship'
       | 'architecture'
       | 'storageCleanup'
@@ -637,6 +640,20 @@ export function App() {
     visibleSessions.find((s) => s.id === prefs.sessionId) ??
     visibleSessions.find((s) => s.lifecycle !== 'archived') ??
     visibleSessions[0];
+  const operationsEnabled =
+    !!session &&
+    session.lifecycle !== 'archived' &&
+    !session.workspaceDiscarded &&
+    status.features?.includes('livingOperations');
+  const monitor = useOperations(operationsEnabled ? session : undefined, modal === 'operations');
+  const [seed, setSeed] = useState<string>();
+  const [destination, route] = useState<string>();
+  useEffect(() => {
+    if (modal === 'operations' && !operationsEnabled) setModal(null);
+    if (modal !== 'mission') setSeed(undefined);
+    if (modal !== 'ship') route(undefined);
+  }, [modal, operationsEnabled]);
+
   useEffect(() => {
     if (studio && studio.sessionId !== session?.id) setStudio(undefined);
   }, [studio, session?.id]);
@@ -3020,6 +3037,11 @@ export function App() {
                   Project Mission
                 </button>
               )}
+              {!!monitor.alerts.length && (
+                <button className="attention-jump" onClick={() => setModal('operations')}>
+                  {monitor.alerts.length} service {monitor.alerts.length === 1 ? 'alert' : 'alerts'}
+                </button>
+              )}
               {waiting.length > 0 && (
                 <button
                   className="attention-jump"
@@ -3074,6 +3096,9 @@ export function App() {
               <div className="canvas-tools" hidden={!!prefs.canvasControlsCollapsed}>
                 {status.features?.includes('livingWorkspace') && (
                   <button onClick={() => setModal('overview')}>Overview</button>
+                )}
+                {operationsEnabled && (
+                  <button onClick={() => setModal('operations')}>Operations</button>
                 )}
                 {session && status.features?.includes('livingDelivery') && (
                   <button
@@ -5238,21 +5263,23 @@ export function App() {
               ? 'creative-dialog'
               : modal === 'overview'
                 ? 'overview-dialog'
-                : modal === 'ship'
-                  ? 'ship-dialog'
-                  : modal === 'architecture'
-                    ? 'architecture-dialog'
-                    : isSettingsSection(modal)
-                      ? 'settings-dialog'
-                      : modal === 'update'
-                        ? 'update-dialog'
-                        : modal === 'mission'
-                          ? 'mission-dialog'
-                          : modal === 'start' && startKind === 'session'
-                            ? 'start-session-dialog'
-                            : modal === 'storageCleanup'
-                              ? 'storage-dialog'
-                              : undefined
+                : modal === 'operations'
+                  ? 'operations-dialog'
+                  : modal === 'ship'
+                    ? 'ship-dialog'
+                    : modal === 'architecture'
+                      ? 'architecture-dialog'
+                      : isSettingsSection(modal)
+                        ? 'settings-dialog'
+                        : modal === 'update'
+                          ? 'update-dialog'
+                          : modal === 'mission'
+                            ? 'mission-dialog'
+                            : modal === 'start' && startKind === 'session'
+                              ? 'start-session-dialog'
+                              : modal === 'storageCleanup'
+                                ? 'storage-dialog'
+                                : undefined
         }
       >
         <div className="dialog-heading">
@@ -5263,45 +5290,47 @@ export function App() {
                 ? 'Creative Workspace'
                 : modal === 'overview'
                   ? 'Workspace overview'
-                  : modal === 'ship'
-                    ? 'Delivery'
-                    : modal === 'architecture'
-                      ? 'Architecture'
-                      : isSettingsSection(modal)
-                        ? 'Settings'
-                        : modal === 'mission'
-                          ? 'Project Mission'
-                          : modal === 'update'
-                            ? 'Update Lascoria'
-                            : modal === 'archive'
-                              ? 'Archive session'
-                              : modal === 'rename'
-                                ? 'Rename session'
-                                : modal === 'inbox'
-                                  ? 'New local messages'
-                                  : modal === 'help'
-                                    ? 'Lascoria help'
-                                    : modal === 'search'
-                                      ? 'Search history'
-                                      : modal === 'relay'
-                                        ? 'Local session messages'
-                                        : modal === 'account'
-                                          ? 'Your Muse connection'
-                                          : modal === 'start'
-                                            ? 'Start a Muse session'
-                                            : modal === 'stop'
-                                              ? 'Log out of Lascoria'
-                                              : modal === 'diagnostics'
-                                                ? 'Performance diagnostics'
-                                                : modal === 'permissions'
-                                                  ? 'Session permissions'
-                                                  : modal === 'settings'
-                                                    ? 'Session model and effort'
-                                                    : modal === 'storageCleanup'
-                                                      ? 'Clean up storage'
-                                                      : modal === 'insights'
-                                                        ? 'Workspace insights'
-                                                        : 'Command palette'}
+                  : modal === 'operations'
+                    ? 'Operations'
+                    : modal === 'ship'
+                      ? 'Delivery'
+                      : modal === 'architecture'
+                        ? 'Architecture'
+                        : isSettingsSection(modal)
+                          ? 'Settings'
+                          : modal === 'mission'
+                            ? 'Project Mission'
+                            : modal === 'update'
+                              ? 'Update Lascoria'
+                              : modal === 'archive'
+                                ? 'Archive session'
+                                : modal === 'rename'
+                                  ? 'Rename session'
+                                  : modal === 'inbox'
+                                    ? 'New local messages'
+                                    : modal === 'help'
+                                      ? 'Lascoria help'
+                                      : modal === 'search'
+                                        ? 'Search history'
+                                        : modal === 'relay'
+                                          ? 'Local session messages'
+                                          : modal === 'account'
+                                            ? 'Your Muse connection'
+                                            : modal === 'start'
+                                              ? 'Start a Muse session'
+                                              : modal === 'stop'
+                                                ? 'Log out of Lascoria'
+                                                : modal === 'diagnostics'
+                                                  ? 'Performance diagnostics'
+                                                  : modal === 'permissions'
+                                                    ? 'Session permissions'
+                                                    : modal === 'settings'
+                                                      ? 'Session model and effort'
+                                                      : modal === 'storageCleanup'
+                                                        ? 'Clean up storage'
+                                                        : modal === 'insights'
+                                                          ? 'Workspace insights'
+                                                          : 'Command palette'}
           </h2>
           <button onClick={dismissDialog} disabled={storageCleaning} aria-label="Close dialog">
             ×
@@ -5328,6 +5357,8 @@ export function App() {
           ))}
         {modal === 'mission' && missionProject && (
           <ProjectMission
+            investigation={seed}
+            consume={() => setSeed(undefined)}
             key={missionProject}
             projectId={missionProject}
             returnTask={
@@ -6061,8 +6092,60 @@ export function App() {
             }
           />
         )}
+        {modal === 'operations' && session && (
+          <Operations
+            key={session.id + ':' + session.projectContext?.revision}
+            session={session}
+            m={monitor}
+            commands={status.commands}
+            tasks={Object.fromEntries(nodes.map((n) => [n.id, n.label]))}
+            draft={appendToComposer}
+            mission={
+              session.projectContext && status.features?.includes('projectMission')
+                ? (brief) => {
+                    setSeed(brief);
+                    setMissionProject(session.projectContext!.id);
+                    setModal('mission');
+                  }
+                : undefined
+            }
+            isolate={
+              status.features?.includes('taskWorkspaces') &&
+              !session.managedWorkspace &&
+              !session.managedWorkspaces?.length
+                ? (prompt, folder) => {
+                    const workspace = folder
+                      ? session.projectContext?.folders.find((f) => f.id === folder)?.path
+                      : session.workspace;
+                    if (workspace) {
+                      setStartKind('session');
+                      setIsolatedStart({ workspace, prompt });
+                      setModal('start');
+                    }
+                  }
+                : undefined
+            }
+            studio={
+              openStudio &&
+              ((path, folder, line) => {
+                dismissDialog();
+                openStudio(path, folder, line);
+              })
+            }
+            delivery={
+              !status.features?.includes('livingDelivery')
+                ? undefined
+                : (page, folder) => {
+                    setMapFolder(folder);
+                    route(page);
+                    setModal('ship');
+                  }
+            }
+          />
+        )}
         {modal === 'ship' && session && (
           <LivingDelivery
+            startPage={destination}
             key={session.id}
             session={session}
             sessions={status.sessions}
@@ -6120,6 +6203,8 @@ export function App() {
         )}
         {modal === 'architecture' && session && (
           <Architecture
+            operations={monitor.data?.services}
+            onOperations={() => setModal('operations')}
             studio={openStudio}
             intelligence={status.features?.includes('projectIntelligence')}
             living={status.features?.includes('livingWorkspace')}
